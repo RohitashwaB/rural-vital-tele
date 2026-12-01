@@ -1,0 +1,29 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "drivers/i2c_sensors.c"
+        "drivers/pn532_nfc.c"
+        "triage/news2_engine.c"
+        "crypto/cbor_encoder.c"
+        "crypto/ecdsa_signer.c"
+        "ble/gatt_triage_service.c"
+        "storage/nvs_ring_buffer.c"
+
+    INCLUDE_DIRS
+        "include"
+        "drivers"
+        "crypto"
+        "ble"
+        "storage"
+        "triage"
+
+    REQUIRES
+        driver
+        esp_system
+        nvs_flash
+        freertos
+        esp_log
+        esp_timer
+        esp_ble_nimble
+        mbedtls
+)

@@ -1,0 +1,334 @@
+import { decode, encode } from 'cbor-x';
+import { getCachedJWKS, isKeyRevoked } from './offlineJwksCache';
+
+import type { Vitals } from '@/types';
+
+export interface CborVitals {
+  spo2: number;
+  hr: number;
+  temp: number;
+  bp_sys: number;
+  bp_dia: number;
+  rr: number;
+  acvpu: 'A' | 'C' | 'V' | 'P' | 'U';
+  o2_therapy: boolean;
+}
+
+export interface CBORPayload {
+  patient_uid: string;
+  vitals: CborVitals;
+  timestamp: number;
+  kid: string;
+  sig: Uint8Array;
+}
+
+export interface VerificationResult {
+  valid: boolean;
+  payload: CBORPayload | null;
+  verifiedAt: number;
+  keyId: string;
+  error?: string;
+}
+
+export interface VitalsWithSQI extends CborVitals {
+  sqi: {
+    spo2: number;
+    hr: number;
+    temp: number;
+    bp: number;
+    rr: number;
+  };
+}
+
+function extractPublicKey(jwk: JsonWebKey): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['verify']
+  );
+}
+
+/**
+ * Reconstructs the EXACT unsigned CBOR byte sequence that was signed by the ESP32.
+ * The ESP32 signs the CBOR map WITHOUT the 'sig' field. We must CBOR-encode
+ * the remaining fields in the same deterministic order to verify the signature.
+ */
+function reconstructUnsignedCborBytes(payload: CBORPayload): Uint8Array {
+  const { sig, ...unsignedPayload } = payload;
+  // Sort keys for deterministic CBOR encoding (matches ESP32's map key order)
+  // ESP32 typically encodes map keys in insertion order: patient_uid, vitals, timestamp, kid
+  const orderedPayload = {
+    patient_uid: unsignedPayload.patient_uid,
+    vitals: unsignedPayload.vitals,
+    timestamp: unsignedPayload.timestamp,
+    kid: unsignedPayload.kid,
+  };
+  return encode(orderedPayload);
+}
+
+async function verifySignature(
+  publicKey: CryptoKey,
+  signature: Uint8Array,
+  data: Uint8Array
+): Promise<boolean> {
+  return crypto.subtle.verify(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    publicKey,
+    signature,
+    data
+  );
+}
+
+function validateVitalsRanges(vitals: CBORPayload['vitals']): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+
+  if (vitals.spo2 < 0 || vitals.spo2 > 100) errors.push('SpO2 out of range (0-100)');
+  if (vitals.hr < 30 || vitals.hr > 250) errors.push('HR out of range (30-250)');
+  if (vitals.temp < 30.0 || vitals.temp > 45.0) errors.push('Temperature out of range (30-45°C)');
+  if (vitals.bp_sys < 50 || vitals.bp_sys > 300) errors.push('BP Sys out of range (50-300)');
+  if (vitals.bp_dia < 30 || vitals.bp_dia > 200) errors.push('BP Dia out of range (30-200)');
+  if (vitals.rr < 0 || vitals.rr > 60) errors.push('RR out of range (0-60)');
+  if (!['A', 'C', 'V', 'P', 'U'].includes(vitals.acvpu)) errors.push('Invalid ACVPU value');
+
+  return { valid: errors.length === 0, errors };
+}
+
+function validateTimestamp(timestamp: number): { valid: boolean; error?: string } {
+  const now = Date.now();
+  const fiveMinutesAgo = now - 5 * 60 * 1000;
+  const oneHourFuture = now + 60 * 60 * 1000;
+
+  if (timestamp < fiveMinutesAgo) {
+    return { valid: false, error: `Timestamp too old: ${new Date(timestamp).toISOString()}` };
+  }
+  if (timestamp > oneHourFuture) {
+    return { valid: false, error: `Timestamp in future: ${new Date(timestamp).toISOString()}` };
+  }
+  return { valid: true };
+}
+
+export async function verifyCborCardPayload(cborBytes: Uint8Array): Promise<VerificationResult> {
+  let payload: CBORPayload;
+
+  try {
+    const decoded = decode(cborBytes) as {
+      patient_uid: string;
+      vitals: {
+        spo2: number;
+        hr: number;
+        temp: number;
+        bp_sys: number;
+        bp_dia: number;
+        rr: number;
+        acvpu: 'A' | 'C' | 'V' | 'P' | 'U';
+        o2_therapy: boolean;
+      };
+      timestamp: number;
+      kid: string;
+      sig: Uint8Array | number[];
+    };
+    // Handle both array-of-numbers and Uint8Array from cbor-x
+    const sigValue = decoded.sig;
+    let sig: Uint8Array;
+    if (sigValue instanceof Uint8Array) {
+      sig = sigValue;
+    } else if (Array.isArray(sigValue)) {
+      sig = new Uint8Array(sigValue);
+    } else {
+      throw new Error('Signature field is not a byte string or array');
+    }
+
+    payload = {
+      patient_uid: decoded.patient_uid,
+      vitals: {
+        spo2: decoded.vitals.spo2,
+        hr: decoded.vitals.hr,
+        temp: decoded.vitals.temp,
+        bp_sys: decoded.vitals.bp_sys,
+        bp_dia: decoded.vitals.bp_dia,
+        rr: decoded.vitals.rr,
+        acvpu: decoded.vitals.acvpu,
+        o2_therapy: decoded.vitals.o2_therapy,
+      },
+      timestamp: decoded.timestamp,
+      kid: decoded.kid,
+      sig,
+    };
+  } catch (e) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: '',
+      error: `CBOR decode failed: ${e instanceof Error ? e.message : 'Unknown error'}`,
+    };
+  }
+
+  if (!payload.patient_uid || !payload.kid || !payload.sig || payload.sig.length !== 64) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid ?? '',
+      error: 'Invalid payload structure: missing required fields or signature not 64 bytes',
+    };
+  }
+
+  const vitalsValidation = validateVitalsRanges(payload.vitals);
+  if (!vitalsValidation.valid) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid,
+      error: `Vitals validation failed: ${vitalsValidation.errors.join(', ')}`,
+    };
+  }
+
+  // Payload timestamp is Unix seconds from DS3231 RTC; convert to ms for comparison
+  const payloadTimestampMs = payload.timestamp * 1000;
+  const timestampValidation = validateTimestamp(payloadTimestampMs);
+  if (!timestampValidation.valid) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid,
+      error: timestampValidation.error,
+    };
+  }
+
+  // Check key revocation: reject if key was revoked BEFORE or AT the payload signing time
+  const revoked = await isKeyRevoked(payload.kid);
+  if (revoked) {
+    // isKeyRevoked only returns boolean; we need to compare timestamps
+    // Fetch full JWKS to get revocation timestamp
+    const jwks = await getCachedJWKS();
+    const revokedAt = jwks?.revokedAt?.[payload.kid];
+    if (revokedAt && revokedAt <= payloadTimestampMs) {
+      return {
+        valid: false,
+        payload: null,
+        verifiedAt: Date.now(),
+        keyId: payload.kid,
+        error: `Key ${payload.kid} was revoked at ${new Date(revokedAt).toISOString()} (payload signed at ${new Date(payloadTimestampMs).toISOString()})`,
+      };
+    }
+  }
+
+  const jwks = await getCachedJWKS();
+  if (!jwks) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid,
+      error: 'JWKS not cached. Online verification required.',
+    };
+  }
+
+  const key = jwks.keys.find((k) => (k as { kid?: string })['kid'] === payload.kid);
+  if (!key) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid,
+      error: `Key ID ${payload.kid} not found in cached JWKS`,
+    };
+  }
+
+  try {
+    const publicKey = await extractPublicKey(key);
+    // Verify against the EXACT CBOR bytes (without sig) that ESP32 signed
+    const dataToVerify = reconstructUnsignedCborBytes(payload);
+    const isValid = await verifySignature(publicKey, payload.sig, dataToVerify);
+
+    return {
+      valid: isValid,
+      payload: isValid ? payload : null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid,
+      error: isValid ? undefined : 'ECDSA P-256 signature verification failed',
+    };
+  } catch (e) {
+    return {
+      valid: false,
+      payload: null,
+      verifiedAt: Date.now(),
+      keyId: payload.kid,
+      error: `Crypto operation failed: ${e instanceof Error ? e.message : 'Unknown error'}`,
+    };
+  }
+}
+
+/**
+ * NEWS2 Scoring - Exact match to STITCH_SOURCE_OF_TRUTH v1.0 threshold matrix
+ * 
+ * Score >= 5 => RED, 1-4 => YELLOW, 0 => GREEN
+ * 
+ * Thresholds (from spec):
+ * | Parameter | RED (3) | YELLOW (1-2) | GREEN (0) |
+ * |-----------|---------|--------------|-----------|
+ * | SpO₂ (%)  | ≤91     | 92-93        | ≥94       |
+ * | HR (bpm)  | ≤40 or ≥131 | 41-50 or 111-130 | 51-110 |
+ * | Temp (°C) | ≤35.0 or ≥39.1 | 35.1-36.0 or 38.1-39.0 | 36.1-38.0 |
+ * | BP Sys    | ≤90 or ≥220 | 91-100 or 200-219 | 101-199 |
+ * | RR        | ≤8 or ≥25 | 9-11 or 21-24 | 12-20 |
+ * | ACVPU     | U       | V, P         | A, C      |
+ * | O₂ Therapy| Yes     | —            | No        |
+ */
+export function calculateNews2Score(vitals: Vitals): number {
+  let score = 0;
+
+  // SpO₂: RED ≤91 (3), YELLOW 92-93 (1), GREEN ≥94 (0)
+  if (vitals.spo2 <= 91) score += 3;
+  else if (vitals.spo2 <= 93) score += 1;
+  // ≥94 => +0 (GREEN)
+
+  // HR: RED ≤40 or ≥131 (3), YELLOW 41-50 or 111-130 (2), GREEN 51-110 (0)
+  if (vitals.hr <= 40 || vitals.hr >= 131) score += 3;
+  else if ((vitals.hr >= 41 && vitals.hr <= 50) || (vitals.hr >= 111 && vitals.hr <= 130)) score += 2;
+  // 51-110 => +0 (GREEN)
+
+  // Temp: RED ≤35.0 or ≥39.1 (3), YELLOW 35.1-36.0 or 38.1-39.0 (1), GREEN 36.1-38.0 (0)
+  if (vitals.temp <= 35.0 || vitals.temp >= 39.1) score += 3;
+  else if ((vitals.temp >= 35.1 && vitals.temp <= 36.0) || (vitals.temp >= 38.1 && vitals.temp <= 39.0)) score += 1;
+  // 36.1-38.0 => +0 (GREEN)
+
+  // BP Sys: RED ≤90 or ≥220 (3), YELLOW 91-100 or 200-219 (2), GREEN 101-199 (0)
+  if (vitals.bpSys <= 90 || vitals.bpSys >= 220) score += 3;
+  else if ((vitals.bpSys >= 91 && vitals.bpSys <= 100) || (vitals.bpSys >= 200 && vitals.bpSys <= 219)) score += 2;
+  // 101-199 => +0 (GREEN)
+
+  // RR: RED ≤8 or ≥25 (3), YELLOW 9-11 or 21-24 (2), GREEN 12-20 (0)
+  if (vitals.rr <= 8 || vitals.rr >= 25) score += 3;
+  else if ((vitals.rr >= 9 && vitals.rr <= 11) || (vitals.rr >= 21 && vitals.rr <= 24)) score += 2;
+  // 12-20 => +0 (GREEN)
+
+  // ACVPU: RED U (3), YELLOW V/P (2), GREEN A/C (0)
+  if (vitals.acvpu === 'U') score += 3;
+  else if (vitals.acvpu === 'V' || vitals.acvpu === 'P') score += 2;
+  // A, C => +0 (GREEN)
+
+  // O₂ Therapy: RED Yes (2), GREEN No (0)
+  if (vitals.o2Therapy) score += 2;
+
+  return score;
+}
+
+export function getNews2Tier(score: number): 'RED' | 'YELLOW' | 'GREEN' {
+  if (score >= 5) return 'RED';
+  if (score >= 1) return 'YELLOW';
+  return 'GREEN';
+}
+
+export function getNews2Color(tier: 'RED' | 'YELLOW' | 'GREEN'): string {
+  switch (tier) {
+    case 'RED': return 'var(--news2-red)';
+    case 'YELLOW': return 'var(--news2-yellow)';
+    case 'GREEN': return 'var(--news2-green)';
+  }
+}
