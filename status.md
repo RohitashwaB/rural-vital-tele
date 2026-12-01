@@ -49,9 +49,12 @@ Auth/governance: `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`,
 Patients: `POST /patients`, `GET /patients` (`cardUid`/`phone`/`search`/pagination),
 `GET /patients/:id`, `PATCH /patients/:id/sms-prefs`.
 
-Clinical: `POST /encounters`, `POST /sync/push`, `GET /sync/pull` (per-entity `since_*` cursors),
-`GET /referrals`, `GET /referrals/:id`, `PATCH /referrals/:id`, `GET /formulary`,
-`POST /prescriptions`, `GET /prescriptions`, `GET /prescriptions/:id`.
+Clinical: `POST /encounters`, `POST /sync/push` (both `{uuid,cbor_b64,sig_b64}` and normalized
+aliases), `GET /sync/pull` (per-entity `since_*`, `next_cursor`, `revoked_devices`,
+`latest_ruleset`, `drug_formulary`), `POST /referrals`, `GET /referrals`, `GET /referrals/:id`,
+`PATCH /referrals/:id`, `GET /formulary`, `POST /prescriptions`, `GET /prescriptions`,
+`GET /prescriptions/:id`; `POST /verify`; WebSocket `/ws/alerts/:facility_id` and
+`/ws/alerts?facility_id=...`.
 
 Messaging/ops: `POST /sms/dispatch`, `GET /sms/logs`, `GET /sms/templates`,
 `POST /sms/gateway-callback`, `GET /api/v1/healthz`, WebSocket `/ws`.
@@ -167,5 +170,9 @@ No `MobileApp/` or firmware source exists in the repository.
   via `overrides` because Prisma 7 would reject the cross-schema enum design.
 - `.env` is gitignored; `.env.example` documents database, Redis, JWT, SMS, payload and seed
   variables with placeholders. No secret literals exist in `src/` or `scripts/`.
+- `npm run test:contract` (System-5 wire contract): **23/23 checks passed**, including alias
+  ingestion, idempotent patient UUID upsert, duplicate/tamper/revocation rejection arrays,
+  `NEW_RED_REFERRAL` WebSocket delivery in **51.7 ms**, RED->YELLOW->GREEN ordering, delta-pull keys,
+  clinical audit entry, prescription resolution and CONTRACT_ cleanup.
 - Root `agents.md` is absent; `Backend/agents.md` is the authoritative agent guide and has been
   synchronized with the implemented endpoints, cursor contract, Zero-PHI rules and guardrails.

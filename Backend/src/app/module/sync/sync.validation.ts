@@ -8,28 +8,49 @@ const hex128 = z
   .string()
   .regex(/^[0-9a-fA-F]{128}$/, 'must be a 128-character (64-byte) raw ECDSA r||s signature');
 
-const encounterSyncItemSchema = z.object({
-  encounter_id: z.string().uuid(),
-  device_id: z.string().uuid(),
-  cbor_payload_b64: z
-    .string()
-    .min(4)
-    .max(MAX_CBOR_CHARS, `cbor_payload_b64 exceeds the ${MAX_CBOR_CHARS} character payload budget`),
-  payload_sha256_hex: hex64,
-  ecdsa_sig_raw_hex: hex128,
-  recorded_at_rtc: z.coerce.date(),
-  ruleset_id: z.string().uuid(),
-});
+const encounterSyncItemSchema = z
+  .object({
+    encounter_id: z.string().uuid().optional(),
+    uuid: z.string().uuid().optional(),
+    device_id: z.string().uuid().optional(),
+    cbor_payload_b64: z
+      .string()
+      .min(4)
+      .max(MAX_CBOR_CHARS, `cbor_payload_b64 exceeds the ${MAX_CBOR_CHARS} character payload budget`)
+      .optional(),
+    cbor_b64: z
+      .string()
+      .min(4)
+      .max(MAX_CBOR_CHARS, `cbor_b64 exceeds the ${MAX_CBOR_CHARS} character payload budget`)
+      .optional(),
+    payload_sha256_hex: hex64.optional(),
+    ecdsa_sig_raw_hex: hex128.optional(),
+    sig_b64: z.string().min(8).max(512).optional(),
+    sig_hex: z.string().min(16).max(256).optional(),
+    recorded_at_rtc: z.coerce.date().optional(),
+    ruleset_id: z.string().uuid().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.encounter_id && !value.uuid) {
+      ctx.addIssue({ code: 'custom', path: ['uuid'], message: 'uuid (or encounter_id) is required' });
+    }
+    if (!value.cbor_payload_b64 && !value.cbor_b64) {
+      ctx.addIssue({ code: 'custom', path: ['cbor_b64'], message: 'cbor_b64 (or cbor_payload_b64) is required' });
+    }
+    if (!value.ecdsa_sig_raw_hex && !value.sig_hex && !value.sig_b64) {
+      ctx.addIssue({ code: 'custom', path: ['sig_b64'], message: 'sig_b64 (or sig_hex/ecdsa_sig_raw_hex) is required' });
+    }
+  });
 
 const syncPushBaseSchema = z.object({
-  client_device_uuid: z.string().trim().min(4).max(96),
+  client_device_uuid: z.string().trim().min(4).max(96).optional(),
   encounters: z.array(encounterSyncItemSchema).min(1).max(50),
 });
 
 export const syncPushValidation = {
   body: syncPushBaseSchema.superRefine((value, ctx) => {
     const totalPayloadChars = value.encounters.reduce(
-      (sum, encounter) => sum + encounter.cbor_payload_b64.length,
+      (sum, encounter) => sum + (encounter.cbor_payload_b64 ?? encounter.cbor_b64 ?? '').length,
       0,
     );
 

@@ -18,12 +18,27 @@ export interface EncounterSyncItem {
   ruleset_id: string;
 }
 
+export interface EncounterSyncItemInput {
+  encounter_id?: string;
+  uuid?: string;
+  device_id?: string;
+  cbor_payload_b64?: string;
+  cbor_b64?: string;
+  payload_sha256_hex?: string;
+  ecdsa_sig_raw_hex?: string;
+  sig_b64?: string;
+  sig_hex?: string;
+  recorded_at_rtc?: Date;
+  ruleset_id?: string;
+}
+
 export interface SyncPushInput {
-  client_device_uuid: string;
-  encounters: EncounterSyncItem[];
+  client_device_uuid?: string;
+  encounters: EncounterSyncItemInput[];
 }
 
 export interface SyncItemResult {
+  uuid: string;
   encounterId: string;
   status: SyncItemStatus;
   reason?: string;
@@ -38,10 +53,16 @@ export interface SyncItemResult {
 export interface SyncPushResult {
   batchId: string;
   submitted: number;
-  accepted: number;
-  duplicate: number;
-  retry: number;
-  rejected: number;
+  counts: {
+    accepted: number;
+    duplicate: number;
+    retry: number;
+    rejected: number;
+  };
+  accepted: SyncItemResult[];
+  duplicate: SyncItemResult[];
+  retry: SyncItemResult[];
+  rejected: SyncItemResult[];
   results: SyncItemResult[];
 }
 
@@ -66,6 +87,7 @@ interface PullCursors {
 
 export interface PullResult {
   cursor: string;
+  next_cursor: string;
   cursors: PullCursors;
   since: string;
   hasMore: boolean;
@@ -74,4 +96,26 @@ export interface PullResult {
   encounters: unknown[];
   referrals: unknown[];
   prescriptions: unknown[];
+  revoked_devices: Array<{
+    device_id: string;
+    hardware_serial: string;
+    status: string;
+    revoked_at: string | null;
+  }>;
+  latest_ruleset: {
+    ruleset_id: string;
+    version_tag: string;
+    sha256_digest: string;
+    published_at: string;
+    thresholds: unknown;
+  } | null;
+  drug_formulary: Array<{
+    drug_id: string;
+    generic_name: string;
+    brand_example: string | null;
+    dosage_form: string;
+    strength_label: string;
+    default_sig_code: string;
+    is_essential_list: boolean;
+  }>;
 }

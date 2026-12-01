@@ -7,12 +7,12 @@ import * as syncService from './sync.service';
 export const push = catchAsync(async (req: Request, res: Response) => {
   const actor = requireUser(req);
   const result = await syncService.pushEncounters(req.body, actor, req.ip);
-  const statusCode = result.retry > 0 ? 409 : 200;
+  const statusCode = result.counts.retry > 0 ? 409 : 200;
   sendResponse(res, {
     statusCode,
     message:
-      `Sync batch processed: ${result.accepted} accepted, ${result.duplicate} duplicate, ` +
-      `${result.retry} retry, ${result.rejected} rejected`,
+      `Sync batch processed: ${result.counts.accepted} accepted, ${result.counts.duplicate} duplicate, ` +
+      `${result.counts.retry} retry, ${result.counts.rejected} rejected`,
     data: result,
   });
 });

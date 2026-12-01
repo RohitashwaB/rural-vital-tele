@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
-import { pemToPublicJwk, type PublicJwk } from '../../utils/ecdsaVerifier';
+import {
+  decodeCborPayload,
+  pemToPublicJwk,
+  sha256Hex,
+  verifyEcdsaP256Signature,
+  type PublicJwk,
+} from '../../utils/ecdsaVerifier';
 import type { DeviceView, EnrollDeviceInput, JwksResponse } from './device.interface';
 
 function toDeviceView(device: {
@@ -92,6 +98,69 @@ export async function revokeDevice(deviceId: string, reason: string): Promise<De
   return toDeviceView(revoked);
 }
 
+export async function verifyPayload(input: {
+  device_id: string;
+  cbor_b64?: string;
+  cbor_payload_b64?: string;
+  sig_b64?: string;
+  sig_hex?: string;
+  ecdsa_sig_raw_hex?: string;
+  payload_sha256_hex?: string;
+}): Promise<{
+  valid: boolean;
+  digest: string;
+  device_status: string;
+  revoked_at: string | null;
+  reason?: string;
+}> {
+  const device = await prisma.edgeDevice.findUnique({ where: { device_id: input.device_id } });
+  if (!device) throw new AppError(404, 'Device not found');
+
+  const cbor = input.cbor_payload_b64 ?? input.cbor_b64!;
+  const signatureHex =
+    input.ecdsa_sig_raw_hex ??
+    input.sig_hex ??
+    (input.sig_b64 ? Buffer.from(input.sig_b64, 'base64').toString('hex') : '');
+
+  let decoded;
+  try {
+    decoded = decodeCborPayload(cbor);
+  } catch (error) {
+    return {
+      valid: false,
+      digest: '',
+      device_status: device.status,
+      revoked_at: device.revoked_at ? device.revoked_at.toISOString() : null,
+      reason: error instanceof Error ? error.message : 'Invalid CBOR',
+    };
+  }
+
+  const digest = sha256Hex(decoded.raw);
+  if (input.payload_sha256_hex && input.payload_sha256_hex.toLowerCase() !== digest) {
+    return {
+      valid: false,
+      digest,
+      device_status: device.status,
+      revoked_at: device.revoked_at ? device.revoked_at.toISOString() : null,
+      reason: 'Payload digest mismatch',
+    };
+  }
+
+  const valid = verifyEcdsaP256Signature({
+    payload: decoded.raw,
+    signatureRawHex: signatureHex,
+    publicKeyPem: device.public_key_pem,
+  });
+
+  return {
+    valid,
+    digest,
+    device_status: device.status,
+    revoked_at: device.revoked_at ? device.revoked_at.toISOString() : null,
+    ...(valid ? {} : { reason: 'ECDSA P-256 signature verification failed' }),
+  };
+}
+
 export async function listDevices(query: {
   status?: DeviceView['status'];
   facility_id?: string;
@@ -112,48 +181,51 @@ export async function listDevices(query: {
  * explicit revocation list so previously downloaded kits can drop trust.
  */
 export async function getJwks(): Promise<JwksResponse> {
-  const [activeDevices, revokedDevices] = await Promise.all([
-    prisma.edgeDevice.findMany({
-      where: { status: 'ACTIVE' },
-      select: {
-        device_id: true,
-        public_key_jwk: true,
-        public_key_pem: true,
-      },
-    }),
-    prisma.edgeDevice.findMany({
-      where: { status: 'REVOKED' },
-      select: { device_id: true },
-    }),
-  ]);
+  const devices = await prisma.edgeDevice.findMany({
+    select: {
+      device_id: true,
+      hardware_serial: true,
+      status: true,
+      revoked_at: true,
+      public_key_jwk: true,
+      public_key_pem: true,
+    },
+    orderBy: { enrolled_at: 'asc' },
+  });
 
   const keys: PublicJwk[] = [];
 
-  for (const device of activeDevices) {
+  for (const device of devices) {
     const stored = (device.public_key_jwk ?? {}) as Record<string, unknown>;
+    let coordinates: Pick<PublicJwk, 'kty' | 'crv' | 'x' | 'y'>;
+
     if (typeof stored.x === 'string' && typeof stored.y === 'string') {
-      keys.push({
-        kty: 'EC',
-        crv: 'P-256',
-        x: stored.x,
-        y: stored.y,
-        kid: device.device_id,
-        use: 'sig',
-        alg: 'ES256',
-      });
-      continue;
+      coordinates = { kty: 'EC', crv: 'P-256', x: stored.x, y: stored.y };
+    } else {
+      try {
+        const { jwk } = pemToPublicJwk(device.public_key_pem, device.device_id);
+        coordinates = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
+      } catch (error) {
+        console.error('[jwks] skipping malformed device key', device.device_id, error);
+        continue;
+      }
     }
 
-    try {
-      const { jwk } = pemToPublicJwk(device.public_key_pem, device.device_id);
-      keys.push(jwk);
-    } catch (error) {
-      console.error('[jwks] skipping malformed device key', device.device_id, error);
-    }
+    keys.push({
+      ...coordinates,
+      kid: device.device_id,
+      use: 'sig',
+      alg: 'ES256',
+      status: device.status,
+      revoked_at: device.revoked_at ? device.revoked_at.toISOString() : null,
+      serial: device.hardware_serial,
+    });
   }
 
   return {
     keys,
-    revoked_kids: revokedDevices.map((device) => device.device_id),
+    revoked_kids: devices
+      .filter((device) => device.status === 'REVOKED')
+      .map((device) => device.device_id),
   };
 }

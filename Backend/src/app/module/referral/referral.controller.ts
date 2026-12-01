@@ -5,6 +5,12 @@ import { sendResponse } from '../../utils/sendResponse';
 import * as referralService from './referral.service';
 import type { ReferralQueryInput } from './referral.validation';
 
+export const createReferral = catchAsync(async (req: Request, res: Response) => {
+  const actor = requireUser(req);
+  const referral = await referralService.createReferral(req.body, actor);
+  sendResponse(res, { statusCode: 201, message: 'Referral created', data: referral });
+});
+
 export const listReferrals = catchAsync(async (req: Request, res: Response) => {
   const actor = requireUser(req);
   const query = req.query as unknown as ReferralQueryInput;

@@ -20,7 +20,8 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "seed": "tsx src/app/utils/seed.ts",
-    "bench:latency": "tsx scripts/latency-benchmark.ts"
+    "bench:latency": "tsx scripts/latency-benchmark.ts",
+    "test:contract": "tsx scripts/contract-verify.ts"
   },
   "dependencies": {
     "@prisma/client": "6.16.2",

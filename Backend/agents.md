@@ -28,7 +28,8 @@ Backend/
 ├── prisma.config.ts
 ├── knip.json
 ├── scripts/
-│   └── latency-benchmark.ts        # S0-S6 stress/SLA harness (BENCH_ tagged + purged)
+│   ├── latency-benchmark.ts        # S0-S6 stress/SLA harness (BENCH_ tagged + purged)
+│   └── contract-verify.ts          # System-5 wire-contract E2E suite (CONTRACT_ tagged + purged)
 ├── prisma/
 │   ├── migrations/                 # baseline SQL (created from the schema, applied in tests)
 │   └── schema/
@@ -79,6 +80,7 @@ Useful scripts: `npm run typecheck`, `npm run prisma:validate`, `npm run prisma:
 `npm run typecheck` checks both `src/` and `scripts/` with `noUnusedLocals` and
 `noUnusedParameters` enabled. `npm run bench:latency` expects the compiled server to already be
 running and reads `BENCH_BASE_URL` (default `http://127.0.0.1:4100`) plus the `SEED_*` passwords.
+`npm run test:contract` runs the System-5 wire-contract suite against the same live server.
 
 ### Environment
 
@@ -224,6 +226,8 @@ Messaging:
 - `POST /sms/dispatch` (ADMIN/DOCTOR/CAREGIVER), `GET /sms/logs`, `GET /sms/templates`
 - `POST /sms/gateway-callback` (BTRC delivery receipts; `X-Gateway-Secret` must match the API key
   when configured)
+- `POST /verify` (ADMIN/DOCTOR/CAREGIVER; verifies a CBOR payload and raw `r||s` signature against
+  an enrolled device key without committing clinical data)
 
 Ops:
 - `GET /healthz` (DB required for 200; Redis reported separately)
@@ -313,6 +317,9 @@ The following flows were exercised against a throwaway PostgreSQL 16 + Redis ins
   expired ADMIN tokens are rejected; batch payload budget and default prescription quantities.
 - `npm run typecheck` (strict + unused checks for `src` and `scripts`), `npm run build`, and the
   compiled `dist/server.js` boot/health/login.
+- `npm run test:contract`: 23/23 System-5 assertions passed, including alias ingestion, idempotent
+  patient UUID upsert, duplicate/tamper/revocation arrays, `NEW_RED_REFERRAL` WebSocket delivery in
+  51.7 ms, referral priority ordering, delta keys, prescription resolution and CONTRACT_ cleanup.
 - `npm audit` and `npm audit --omit=dev` report 0 vulnerabilities (audited transitive versions are
   pinned via `overrides`); `knip` reports no dead files/exports/types.
 - `scripts/latency-benchmark.ts` executed S0-S6 against the compiled server. Functional assertions

@@ -16,6 +16,7 @@ import type { AuthenticatedUser } from '../../middleware/checkAuth';
 import { encounterPayloadSchema, type EncounterPayloadInput } from './sync.validation';
 import type {
   EncounterSyncItem,
+  EncounterSyncItemInput,
   PullQuery,
   PullResult,
   RejectionCode,
@@ -91,6 +92,7 @@ function duplicateResult(existing: {
   referral: { referral_id: string } | null;
 }): SyncItemResult {
   return {
+    uuid: existing.encounter_id,
     encounterId: existing.encounter_id,
     status: 'DUPLICATE',
     tier: existing.triage_tier,
@@ -187,6 +189,7 @@ function buildAlertPayload(
   news2: News2Result,
   recordedAt: Date,
   referralId: string | null,
+  vitals: EncounterPayloadInput['vitals'],
 ) {
   return {
     encounterId,
@@ -195,6 +198,7 @@ function buildAlertPayload(
     tier: news2.tier,
     news2TotalScore: news2.totalScore,
     triggeredParams: news2.triggeredParams,
+    vitals,
     recordedAt: recordedAt.toISOString(),
     referralId,
   };
@@ -395,7 +399,7 @@ async function verifyAndPersist(
       },
     });
 
-    let referral: { referral_id: string } | null = null;
+    let referral: { referral_id: string; to_facility_id: string } | null = null;
     if (news2.tier !== 'GREEN') {
       const target = await resolveReferralTarget(tx, facility);
       referral = await tx.referral.create({
@@ -409,7 +413,7 @@ async function verifyAndPersist(
           status: 'OPEN',
           override_reason: target ? null : 'NO_UPPER_TIER_AVAILABLE',
         },
-        select: { referral_id: true },
+        select: { referral_id: true, to_facility_id: true },
       });
     }
 
@@ -445,10 +449,18 @@ async function verifyAndPersist(
       news2,
       payload.recorded_at_rtc,
       persisted.referral?.referral_id ?? null,
+      payload.vitals,
     );
 
-    wsManager.broadcastTriageAlert(payload.facility_id, alert);
-    await publishRedAlert(alert);
+    const alertFacilities = new Set(
+      [payload.facility_id, persisted.referral?.to_facility_id].filter(
+        (facilityId): facilityId is string => Boolean(facilityId),
+      ),
+    );
+    for (const facilityId of alertFacilities) {
+      wsManager.broadcastTriageAlert(facilityId, alert);
+      await publishRedAlert({ ...alert, facilityId });
+    }
 
     if (persisted.smsLogId && smsConsent) {
       await enqueueSmsDispatch(persisted.smsLogId);
@@ -456,6 +468,7 @@ async function verifyAndPersist(
   }
 
   return {
+    uuid: persisted.encounter.encounter_id,
     encounterId: persisted.encounter.encounter_id,
     status: 'ACCEPTED',
     tier: news2.tier,
@@ -464,11 +477,84 @@ async function verifyAndPersist(
   };
 }
 
+function normalizeSyncItem(raw: EncounterSyncItemInput): EncounterSyncItem {
+  const encounterId = raw.encounter_id ?? raw.uuid;
+  const cbor = raw.cbor_payload_b64 ?? raw.cbor_b64;
+  if (!encounterId) throw new SyncRejection('INVALID_PAYLOAD', 'Encounter uuid is required');
+  if (!cbor) throw new SyncRejection('INVALID_PAYLOAD', 'Encounter CBOR payload is required');
+
+  let decoded;
+  try {
+    decoded = decodeCborPayload<Record<string, unknown>>(cbor);
+  } catch (error) {
+    throw new SyncRejection(
+      'INVALID_PAYLOAD',
+      error instanceof Error ? error.message : 'Unable to decode CBOR payload',
+    );
+  }
+
+  const payload = decoded.value;
+  const deviceId =
+    raw.device_id ?? (typeof payload.device_id === 'string' ? payload.device_id : undefined);
+  const rulesetId =
+    raw.ruleset_id ?? (typeof payload.ruleset_id === 'string' ? payload.ruleset_id : undefined);
+  const recordedAt =
+    raw.recorded_at_rtc ??
+    (payload.recorded_at_rtc ? new Date(String(payload.recorded_at_rtc)) : undefined);
+  if (!deviceId) throw new SyncRejection('INVALID_PAYLOAD', 'Encounter device_id is required');
+  if (!rulesetId) throw new SyncRejection('INVALID_PAYLOAD', 'Encounter ruleset_id is required');
+  if (!recordedAt || Number.isNaN(recordedAt.getTime())) {
+    throw new SyncRejection('INVALID_PAYLOAD', 'Encounter recorded_at_rtc is invalid');
+  }
+
+  const signatureHex =
+    raw.ecdsa_sig_raw_hex ??
+    raw.sig_hex ??
+    (raw.sig_b64 ? Buffer.from(raw.sig_b64, 'base64').toString('hex') : '');
+  if (!/^[0-9a-fA-F]{128}$/.test(signatureHex)) {
+    throw new SyncRejection('INVALID_PAYLOAD', 'Signature must be a 64-byte raw r||s value');
+  }
+
+  return {
+    encounter_id: encounterId,
+    device_id: deviceId,
+    cbor_payload_b64: cbor,
+    payload_sha256_hex: raw.payload_sha256_hex ?? sha256Hex(decoded.raw),
+    ecdsa_sig_raw_hex: signatureHex,
+    recorded_at_rtc: recordedAt,
+    ruleset_id: rulesetId,
+  };
+}
+
 async function processEncounterItem(
-  item: EncounterSyncItem,
+  raw: EncounterSyncItemInput,
   actor: AuthenticatedUser,
   clientIp?: string,
 ): Promise<SyncItemResult> {
+  const fallbackUuid = raw.encounter_id ?? raw.uuid ?? 'unknown';
+  let item: EncounterSyncItem;
+  try {
+    item = normalizeSyncItem(raw);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid encounter envelope';
+    await logGatewayRejection({
+      deviceId: null,
+      encounterUuid: fallbackUuid,
+      reason: 'INVALID_PAYLOAD',
+      payloadHash:
+        raw.payload_sha256_hex ??
+        sha256Hex(raw.cbor_payload_b64 ?? raw.cbor_b64 ?? fallbackUuid),
+      clientIp,
+    });
+    return {
+      uuid: fallbackUuid,
+      encounterId: fallbackUuid,
+      status: 'REJECTED',
+      reason: 'INVALID_PAYLOAD',
+      message,
+    };
+  }
+
   const existing = await findExistingEncounter(item.encounter_id);
   if (existing) return duplicateResult(existing);
 
@@ -479,6 +565,7 @@ async function processEncounterItem(
     const recheck = await findExistingEncounter(item.encounter_id);
     if (recheck) return duplicateResult(recheck);
     return {
+      uuid: item.encounter_id,
       encounterId: item.encounter_id,
       status: 'RETRY',
       retryable: true,
@@ -499,6 +586,7 @@ async function processEncounterItem(
           clientIp,
         });
         return {
+          uuid: item.encounter_id,
           encounterId: item.encounter_id,
           status: 'REJECTED',
           reason: error.code,
@@ -518,36 +606,67 @@ export async function pushEncounters(
   clientIp?: string,
 ): Promise<SyncPushResult> {
   const results: SyncItemResult[] = new Array(input.encounters.length);
-  let nextIndex = 0;
+  const firstIndexByKey = new Map<string, number>();
+  const duplicateLinks: Array<{ index: number; firstIndex: number }> = [];
+
+  input.encounters.forEach((item, index) => {
+    const key = item.encounter_id ?? item.uuid ?? `invalid:${index}`;
+    const firstIndex = firstIndexByKey.get(key);
+    if (firstIndex === undefined) {
+      firstIndexByKey.set(key, index);
+    } else {
+      duplicateLinks.push({ index, firstIndex });
+    }
+  });
+
+  const uniqueIndexes = [...firstIndexByKey.values()];
+  let nextUnique = 0;
 
   const processNext = async (): Promise<void> => {
     while (true) {
-      const index = nextIndex;
-      nextIndex += 1;
-      const item = input.encounters[index];
-      if (!item) return;
-      results[index] = await processEncounterItem(item, actor, clientIp);
+      const uniqueIndex = uniqueIndexes[nextUnique];
+      nextUnique += 1;
+      if (uniqueIndex === undefined) return;
+      results[uniqueIndex] = await processEncounterItem(
+        input.encounters[uniqueIndex]!,
+        actor,
+        clientIp,
+      );
     }
   };
 
   // Bounded parallel processing keeps 50-item batches inside the latency budget
   // without exhausting the Prisma connection pool.
-  const workerCount = Math.min(10, input.encounters.length);
+  const workerCount = Math.min(10, uniqueIndexes.length);
   await Promise.all(Array.from({ length: workerCount }, () => processNext()));
 
-  const accepted = results.filter((result) => result.status === 'ACCEPTED').length;
-  const duplicate = results.filter((result) => result.status === 'DUPLICATE').length;
-  const retry = results.filter((result) => result.status === 'RETRY').length;
-  const rejected = results.filter((result) => result.status === 'REJECTED').length;
+  // Duplicate uuids inside the same batch must be reported as duplicates, not
+  // as lock contention, regardless of which worker wins the idempotency lock.
+  for (const { index, firstIndex } of duplicateLinks) {
+    const firstResult = results[firstIndex]!;
+    const uuid = input.encounters[index]!.encounter_id ?? input.encounters[index]!.uuid ?? firstResult.uuid;
+    results[index] = {
+      ...firstResult,
+      uuid,
+      encounterId: uuid,
+      status: firstResult.status === 'ACCEPTED' ? 'DUPLICATE' : firstResult.status,
+      duplicateOf: firstResult.status === 'ACCEPTED' ? uuid : firstResult.duplicateOf,
+    };
+  }
+
+  const acceptedItems = results.filter((result) => result.status === 'ACCEPTED');
+  const duplicateItems = results.filter((result) => result.status === 'DUPLICATE');
+  const retryItems = results.filter((result) => result.status === 'RETRY');
+  const rejectedItems = results.filter((result) => result.status === 'REJECTED');
 
   const batch = await prisma.syncBatch.create({
     data: {
-      client_device_uuid: input.client_device_uuid,
+      client_device_uuid: input.client_device_uuid ?? results[0]?.uuid ?? 'unknown',
       user_id: actor.userId,
       records_submitted: results.length,
-      records_accepted: accepted,
-      records_duplicate: duplicate,
-      records_rejected: rejected,
+      records_accepted: acceptedItems.length,
+      records_duplicate: duplicateItems.length,
+      records_rejected: rejectedItems.length,
     },
     select: { batch_id: true },
   });
@@ -555,16 +674,22 @@ export async function pushEncounters(
   return {
     batchId: batch.batch_id,
     submitted: results.length,
-    accepted,
-    duplicate,
-    retry,
-    rejected,
+    counts: {
+      accepted: acceptedItems.length,
+      duplicate: duplicateItems.length,
+      retry: retryItems.length,
+      rejected: rejectedItems.length,
+    },
+    accepted: acceptedItems,
+    duplicate: duplicateItems,
+    retry: retryItems,
+    rejected: rejectedItems,
     results,
   };
 }
 
 export async function submitSingleEncounter(
-  item: EncounterSyncItem,
+  item: EncounterSyncItemInput,
   actor: AuthenticatedUser,
   clientIp?: string,
 ): Promise<SyncItemResult> {
@@ -574,7 +699,7 @@ export async function submitSingleEncounter(
   }
   await prisma.syncBatch.create({
     data: {
-      client_device_uuid: item.device_id,
+      client_device_uuid: item.device_id ?? result.uuid,
       user_id: actor.userId,
       records_submitted: 1,
       records_accepted: result.status === 'ACCEPTED' ? 1 : 0,
@@ -689,8 +814,43 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
     sync_seq: row.sync_seq.toString(),
   });
 
+  const [revokedDevices, activeRuleset, formulary] = await Promise.all([
+    prisma.edgeDevice.findMany({
+      where: { status: 'REVOKED' },
+      select: { device_id: true, hardware_serial: true, status: true, revoked_at: true },
+      orderBy: { revoked_at: 'desc' },
+      take: 500,
+    }),
+    prisma.triageRuleset.findFirst({
+      where: { is_active: true },
+      orderBy: { published_at: 'desc' },
+      select: {
+        ruleset_id: true,
+        version_tag: true,
+        sha256_digest: true,
+        published_at: true,
+        thresholds_jsonb: true,
+      },
+    }),
+    prisma.drugFormulary.findMany({
+      where: { is_active: true },
+      select: {
+        drug_id: true,
+        generic_name: true,
+        brand_example: true,
+        dosage_form: true,
+        strength_label: true,
+        default_sig_code: true,
+        is_essential_list: true,
+      },
+      orderBy: { generic_name: 'asc' },
+      take: 500,
+    }),
+  ]);
+
   return {
     cursor: safeCursor.toString(),
+    next_cursor: safeCursor.toString(),
     cursors: {
       patients: cursorPatients.toString(),
       cards: cursorCards.toString(),
@@ -705,5 +865,21 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
     encounters: encounters.map(mapRow),
     referrals: referrals.map(mapRow),
     prescriptions: prescriptions.map(mapRow),
+    revoked_devices: revokedDevices.map((device) => ({
+      device_id: device.device_id,
+      hardware_serial: device.hardware_serial,
+      status: device.status,
+      revoked_at: device.revoked_at ? device.revoked_at.toISOString() : null,
+    })),
+    latest_ruleset: activeRuleset
+      ? {
+          ruleset_id: activeRuleset.ruleset_id,
+          version_tag: activeRuleset.version_tag,
+          sha256_digest: activeRuleset.sha256_digest,
+          published_at: activeRuleset.published_at.toISOString(),
+          thresholds: activeRuleset.thresholds_jsonb,
+        }
+      : null,
+    drug_formulary: formulary,
   };
 }
