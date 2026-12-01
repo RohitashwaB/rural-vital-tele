@@ -1,0 +1,93 @@
+// ---------------------------------------------------------------------------
+// rx_ops: diagnoses, essential drug formulary, prescriptions and items.
+// ---------------------------------------------------------------------------
+
+model Diagnosis {
+  diagnosis_id    String    @id @default(uuid()) @db.Uuid
+  encounter_id    String    @db.Uuid
+  referral_id     String?   @db.Uuid
+  patient_id      String    @db.Uuid
+  doctor_user_id  String    @db.Uuid
+  icd10_code      String    @db.VarChar(16)
+  diagnosis_title String    @db.VarChar(200)
+  clinical_notes  String?   @db.Text
+  follow_up_date  DateTime? @db.Date
+  diagnosed_at    DateTime  @default(now()) @db.Timestamptz(6)
+  sync_seq        BigInt    @unique @default(autoincrement())
+
+  encounter     Encounter      @relation(fields: [encounter_id], references: [encounter_id], onDelete: Cascade)
+  referral      Referral?      @relation(fields: [referral_id], references: [referral_id], onDelete: SetNull)
+  patient       Patient        @relation(fields: [patient_id], references: [patient_id], onDelete: Restrict)
+  doctor        User           @relation(fields: [doctor_user_id], references: [user_id], onDelete: Restrict)
+  prescriptions Prescription[]
+
+  @@index([encounter_id])
+  @@index([patient_id, diagnosed_at])
+  @@map("diagnoses")
+  @@schema("rx_ops")
+}
+
+model DrugFormulary {
+  drug_id           String  @id @default(uuid()) @db.Uuid
+  generic_name      String  @db.VarChar(160)
+  brand_example     String? @db.VarChar(160)
+  dosage_form       String  @db.VarChar(64)
+  strength_label    String  @db.VarChar(64)
+  default_sig_code  String  @db.VarChar(32)
+  is_essential_list Boolean @default(true)
+  is_active         Boolean @default(true)
+  sync_seq          BigInt  @unique @default(autoincrement())
+
+  items PrescriptionItem[]
+
+  @@unique([generic_name, strength_label])
+  @@index([is_active])
+  @@map("drug_formulary")
+  @@schema("rx_ops")
+}
+
+model Prescription {
+  prescription_id   String   @id @default(uuid()) @db.Uuid
+  diagnosis_id      String   @db.Uuid
+  patient_id        String   @db.Uuid
+  doctor_user_id    String   @db.Uuid
+  facility_id       String   @db.Uuid
+  prescription_code String   @unique @db.VarChar(32)
+  doctor_notes      String?  @db.Text
+  doctor_sig_hex    String?  @db.VarChar(256)
+  issued_at         DateTime @default(now()) @db.Timestamptz(6)
+  valid_until       DateTime @db.Date
+  sync_seq          BigInt   @unique @default(autoincrement())
+
+  diagnosis Diagnosis          @relation(fields: [diagnosis_id], references: [diagnosis_id], onDelete: Restrict)
+  patient   Patient            @relation(fields: [patient_id], references: [patient_id], onDelete: Restrict)
+  doctor    User               @relation(fields: [doctor_user_id], references: [user_id], onDelete: Restrict)
+  facility  Facility           @relation(fields: [facility_id], references: [facility_id], onDelete: Restrict)
+  items     PrescriptionItem[]
+  smsLogs   SmsDispatchLog[]
+
+  @@index([patient_id, issued_at])
+  @@index([doctor_user_id])
+  @@index([facility_id, sync_seq])
+  @@index([facility_id, issued_at])
+  @@map("prescriptions")
+  @@schema("rx_ops")
+}
+
+model PrescriptionItem {
+  item_id            String @id @default(uuid()) @db.Uuid
+  prescription_id    String @db.Uuid
+  drug_id            String @db.Uuid
+  dosage_schedule    String @db.VarChar(64)
+  duration_days      Int
+  route              String @db.VarChar(32)
+  meal_instruction   String @db.VarChar(64)
+  quantity_dispensed Int
+
+  prescription Prescription  @relation(fields: [prescription_id], references: [prescription_id], onDelete: Cascade)
+  drug         DrugFormulary @relation(fields: [drug_id], references: [drug_id], onDelete: Restrict)
+
+  @@index([prescription_id])
+  @@map("prescription_items")
+  @@schema("rx_ops")
+}

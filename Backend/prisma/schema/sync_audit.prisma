@@ -1,0 +1,90 @@
+// ---------------------------------------------------------------------------
+// sync_audit: delta-sync batches, gateway rejections, clinical confidentiality
+//             audit trail and Zero-PHI SMS dispatch logs.
+// ---------------------------------------------------------------------------
+
+model SyncBatch {
+  batch_id           String   @id @default(uuid()) @db.Uuid
+  client_device_uuid String   @db.VarChar(96)
+  user_id            String   @db.Uuid
+  records_submitted  Int      @default(0)
+  records_accepted   Int      @default(0)
+  records_duplicate  Int      @default(0)
+  records_rejected   Int      @default(0)
+  synced_at          DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Restrict)
+
+  @@index([user_id, synced_at])
+  @@index([client_device_uuid])
+  @@map("sync_batches")
+  @@schema("sync_audit")
+}
+
+model GatewayRejection {
+  rejection_id     String          @id @default(uuid()) @db.Uuid
+  device_id        String?         @db.Uuid
+  encounter_uuid   String          @db.VarChar(64)
+  rejection_reason RejectionReason
+  raw_payload_hash String          @db.VarChar(64)
+  client_ip        String?         @db.VarChar(64)
+  rejected_at      DateTime        @default(now()) @db.Timestamptz(6)
+
+  device EdgeDevice? @relation(fields: [device_id], references: [device_id], onDelete: SetNull)
+
+  @@index([device_id, rejected_at])
+  @@index([rejection_reason])
+  @@index([encounter_uuid])
+  @@map("gateway_rejections")
+  @@schema("sync_audit")
+}
+
+model ClinicalAuditLog {
+  audit_id         BigInt   @id @default(autoincrement())
+  actor_user_id    String   @db.Uuid
+  actor_role       String   @db.VarChar(16)
+  action_type      String   @db.VarChar(64)
+  target_schema    String   @db.VarChar(32)
+  target_table     String   @db.VarChar(64)
+  target_record_id String   @db.VarChar(64)
+  metadata_jsonb   Json?
+  occurred_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  actor User @relation(fields: [actor_user_id], references: [user_id], onDelete: Restrict)
+
+  @@index([actor_user_id, occurred_at])
+  @@index([target_schema, target_table, target_record_id])
+  @@index([action_type])
+  @@map("clinical_audit_logs")
+  @@schema("sync_audit")
+}
+
+model SmsDispatchLog {
+  sms_log_id           String            @id @default(uuid()) @db.Uuid
+  patient_id           String            @db.Uuid
+  encounter_id         String?           @db.Uuid
+  prescription_id      String?           @db.Uuid
+  triggered_by_user_id String            @db.Uuid
+  template_code        String            @db.VarChar(48)
+  recipient_phone_hash String            @db.VarChar(64)
+  masked_phone_preview String            @db.VarChar(20)
+  opaque_ref_code      String            @db.VarChar(32)
+  gateway_provider     String            @db.VarChar(48)
+  gateway_message_id   String?           @unique @db.VarChar(128)
+  segment_count        Int               @default(1)
+  delivery_status      SmsDeliveryStatus @default(QUEUED)
+  failure_reason       String?           @db.Text
+  queued_at            DateTime          @default(now()) @db.Timestamptz(6)
+  delivered_at         DateTime?         @db.Timestamptz(6)
+
+  patient      Patient       @relation(fields: [patient_id], references: [patient_id], onDelete: Restrict)
+  encounter    Encounter?    @relation(fields: [encounter_id], references: [encounter_id], onDelete: SetNull)
+  prescription Prescription? @relation(fields: [prescription_id], references: [prescription_id], onDelete: SetNull)
+  triggeredBy  User          @relation("SmsTriggeredBy", fields: [triggered_by_user_id], references: [user_id], onDelete: Restrict)
+
+  @@index([patient_id, queued_at])
+  @@index([delivery_status])
+  @@index([template_code])
+  @@map("sms_dispatch_logs")
+  @@schema("sync_audit")
+}

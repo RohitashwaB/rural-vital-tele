@@ -1,0 +1,177 @@
+// ---------------------------------------------------------------------------
+// clinical_core: patients, NFC/QR cards, encounters (signed edge payloads),
+//                vitals, NEWS2 inputs and referral workflow.
+// ---------------------------------------------------------------------------
+
+model Patient {
+  patient_id              String         @id @db.Uuid
+  nid_or_brn_hash         String?        @unique @db.VarChar(64)
+  full_name               String         @db.VarChar(160)
+  date_of_birth           DateTime       @db.Date
+  sex                     Sex
+  blood_group             BloodGroup     @default(UNKNOWN)
+  phone_e164              String         @db.VarChar(20)
+  village_name            String         @db.VarChar(120)
+  upazila                 String         @db.VarChar(96)
+  emergency_contact_phone String?        @db.VarChar(20)
+  sms_consent             Boolean        @default(false)
+  phone_ownership         PhoneOwnership @default(PERSONAL)
+  sms_language            SmsLanguage    @default(BN)
+  sms_pin_hash            String?        @db.VarChar(255)
+  user_id                 String?        @unique @db.Uuid
+  registered_by_user_id   String         @db.Uuid
+  registered_facility_id  String         @db.Uuid
+  created_at              DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime       @updatedAt @db.Timestamptz(6)
+  sync_seq                BigInt         @unique @default(autoincrement())
+
+  user          User?            @relation("PatientAccount", fields: [user_id], references: [user_id], onDelete: SetNull)
+  registeredBy  User             @relation("PatientRegisteredBy", fields: [registered_by_user_id], references: [user_id], onDelete: Restrict)
+  facility      Facility         @relation("PatientRegistrarFacility", fields: [registered_facility_id], references: [facility_id], onDelete: Restrict)
+  cards         PatientCard[]
+  encounters    Encounter[]
+  referrals     Referral[]
+  diagnoses     Diagnosis[]
+  prescriptions Prescription[]
+  smsLogs       SmsDispatchLog[]
+
+  @@index([phone_e164])
+  @@index([registered_facility_id])
+  @@index([registered_facility_id, sync_seq])
+  @@map("patients")
+  @@schema("clinical_core")
+}
+
+model PatientCard {
+  card_id           String     @id @default(uuid()) @db.Uuid
+  patient_id        String     @db.Uuid
+  nfc_uid_hex       String     @unique @db.VarChar(32)
+  qr_serial_code    String     @unique @db.VarChar(64)
+  card_status       CardStatus @default(ACTIVE)
+  issued_by_user_id String     @db.Uuid
+  issued_at         DateTime   @default(now()) @db.Timestamptz(6)
+  revoked_at        DateTime?  @db.Timestamptz(6)
+  sync_seq          BigInt     @unique @default(autoincrement())
+
+  patient    Patient     @relation(fields: [patient_id], references: [patient_id], onDelete: Cascade)
+  issuedBy   User        @relation("CardIssuedBy", fields: [issued_by_user_id], references: [user_id], onDelete: Restrict)
+  encounters Encounter[]
+
+  @@index([patient_id])
+  @@index([patient_id, sync_seq])
+  @@index([card_status])
+  @@map("patient_cards")
+  @@schema("clinical_core")
+}
+
+model Encounter {
+  encounter_id       String     @id @db.Uuid
+  patient_id         String     @db.Uuid
+  card_id            String?    @db.Uuid
+  device_id          String     @db.Uuid
+  chw_user_id        String     @db.Uuid
+  facility_id        String     @db.Uuid
+  ruleset_id         String     @db.Uuid
+  recorded_at_rtc    DateTime   @db.Timestamptz(6)
+  received_at_server DateTime   @default(now()) @db.Timestamptz(6)
+  news2_total_score  Int
+  triage_tier        TriageTier
+  triggered_params   Json
+  cbor_payload_b64   String     @db.Text
+  payload_sha256_hex String     @db.VarChar(64)
+  ecdsa_sig_raw_hex  String     @db.VarChar(128)
+  signature_verified Boolean
+  sync_seq           BigInt     @unique @default(autoincrement())
+
+  patient   Patient              @relation(fields: [patient_id], references: [patient_id], onDelete: Restrict)
+  card      PatientCard?         @relation(fields: [card_id], references: [card_id], onDelete: SetNull)
+  device    EdgeDevice           @relation(fields: [device_id], references: [device_id], onDelete: Restrict)
+  chw       User                 @relation(fields: [chw_user_id], references: [user_id], onDelete: Restrict)
+  facility  Facility             @relation(fields: [facility_id], references: [facility_id], onDelete: Restrict)
+  ruleset   TriageRuleset        @relation(fields: [ruleset_id], references: [ruleset_id], onDelete: Restrict)
+  vitals    EncounterVitals?
+  news2     EncounterNews2Input?
+  referral  Referral?
+  diagnoses Diagnosis[]
+  smsLogs   SmsDispatchLog[]
+
+  @@index([patient_id, recorded_at_rtc])
+  @@index([facility_id, triage_tier])
+  @@index([facility_id, sync_seq])
+  @@index([received_at_server])
+  @@map("encounters")
+  @@schema("clinical_core")
+}
+
+model EncounterVitals {
+  vital_id           String   @id @default(uuid()) @db.Uuid
+  encounter_id       String   @unique @db.Uuid
+  spo2_pct           Decimal  @db.Decimal(5, 2)
+  heart_rate_bpm     Int
+  body_temp_c        Decimal  @db.Decimal(4, 1)
+  systolic_bp_mmhg   Int
+  diastolic_bp_mmhg  Int
+  bp_source          BpSource
+  signal_quality_idx Int
+  measured_at        DateTime @db.Timestamptz(6)
+
+  encounter Encounter @relation(fields: [encounter_id], references: [encounter_id], onDelete: Cascade)
+
+  @@map("encounter_vitals")
+  @@schema("clinical_core")
+}
+
+model EncounterNews2Input {
+  news2_input_id       String             @id @default(uuid()) @db.Uuid
+  encounter_id         String             @unique @db.Uuid
+  respiratory_rate_bpm Int
+  supplemental_oxygen  Boolean
+  consciousness_acvpu  ConsciousnessAcvpu
+  resp_subscore        Int
+  spo2_subscore        Int
+  o2_subscore          Int
+  temp_subscore        Int
+  sbp_subscore         Int
+  hr_subscore          Int
+  acvpu_subscore       Int
+
+  encounter Encounter @relation(fields: [encounter_id], references: [encounter_id], onDelete: Cascade)
+
+  @@map("encounter_news2_inputs")
+  @@schema("clinical_core")
+}
+
+model Referral {
+  referral_id        String         @id @default(uuid()) @db.Uuid
+  encounter_id       String         @unique @db.Uuid
+  patient_id         String         @db.Uuid
+  from_facility_id   String         @db.Uuid
+  to_facility_id     String         @db.Uuid
+  assigned_doctor_id String?        @db.Uuid
+  initial_tier       TriageTier
+  effective_tier     TriageTier
+  override_reason    String?        @db.Text
+  status             ReferralStatus @default(OPEN)
+  referred_at        DateTime       @default(now()) @db.Timestamptz(6)
+  seen_at            DateTime?      @db.Timestamptz(6)
+  resolved_at        DateTime?      @db.Timestamptz(6)
+  sync_seq           BigInt         @unique @default(autoincrement())
+
+  encounter    Encounter   @relation(fields: [encounter_id], references: [encounter_id], onDelete: Cascade)
+  patient      Patient     @relation(fields: [patient_id], references: [patient_id], onDelete: Restrict)
+  fromFacility Facility    @relation("ReferralFromFacility", fields: [from_facility_id], references: [facility_id], onDelete: Restrict)
+  toFacility   Facility    @relation("ReferralToFacility", fields: [to_facility_id], references: [facility_id], onDelete: Restrict)
+  doctor       User?       @relation("ReferralAssignedDoctor", fields: [assigned_doctor_id], references: [user_id], onDelete: SetNull)
+  diagnoses    Diagnosis[]
+
+  @@index([status, effective_tier])
+  @@index([to_facility_id, status])
+  @@index([to_facility_id, sync_seq])
+  @@index([from_facility_id, sync_seq])
+  @@index([to_facility_id, status, referred_at])
+  @@index([status, effective_tier, referred_at])
+  @@index([assigned_doctor_id, status])
+  @@index([patient_id])
+  @@map("referrals")
+  @@schema("clinical_core")
+}

@@ -1,0 +1,152 @@
+// ---------------------------------------------------------------------------
+// auth_sec: facilities, staff identity, refresh tokens, edge devices,
+//           NEWS2 rulesets and approved Zero-PHI SMS templates.
+// ---------------------------------------------------------------------------
+
+model Facility {
+  facility_id   String       @id @default(uuid()) @db.Uuid
+  facility_code String       @unique @db.VarChar(32)
+  name          String       @db.VarChar(160)
+  tier_level    FacilityTier
+  upazila       String       @db.VarChar(96)
+  district      String       @db.VarChar(96)
+  division      String       @db.VarChar(96)
+  latitude      Float?
+  longitude     Float?
+  is_active     Boolean      @default(true)
+  created_at    DateTime     @default(now()) @db.Timestamptz(6)
+  sync_seq      BigInt       @unique @default(autoincrement())
+
+  users              User[]         @relation("FacilityUsers")
+  edgeDevices        EdgeDevice[]   @relation("DeviceFacility")
+  registeredPatients Patient[]      @relation("PatientRegistrarFacility")
+  encounters         Encounter[]
+  referralsFrom      Referral[]     @relation("ReferralFromFacility")
+  referralsTo        Referral[]     @relation("ReferralToFacility")
+  prescriptions      Prescription[]
+
+  @@index([tier_level])
+  @@index([upazila, district])
+  @@map("facilities")
+  @@schema("auth_sec")
+}
+
+model User {
+  user_id       String    @id @default(uuid()) @db.Uuid
+  username      String    @unique @db.VarChar(64)
+  email         String?   @unique @db.VarChar(160)
+  phone_e164    String    @unique @db.VarChar(20)
+  password_hash String    @db.VarChar(255)
+  role          Role
+  facility_id   String?   @db.Uuid
+  bmdc_reg_no   String?   @unique @db.VarChar(64)
+  full_name     String    @db.VarChar(160)
+  is_active     Boolean   @default(true)
+  last_login_at DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @updatedAt @db.Timestamptz(6)
+  sync_seq      BigInt    @unique @default(autoincrement())
+
+  facility             Facility?          @relation("FacilityUsers", fields: [facility_id], references: [facility_id], onDelete: SetNull)
+  refreshTokens        RefreshToken[]
+  edgeDevices          EdgeDevice[]       @relation("DeviceAssignedChw")
+  signedRulesets       TriageRuleset[]    @relation("RulesetSignedBy")
+  approvedSmsTemplates SmsTemplate[]      @relation("SmsTemplateApprovedBy")
+  patientProfile       Patient?           @relation("PatientAccount")
+  registeredPatients   Patient[]          @relation("PatientRegisteredBy")
+  issuedCards          PatientCard[]      @relation("CardIssuedBy")
+  encounters           Encounter[]
+  assignedReferrals    Referral[]         @relation("ReferralAssignedDoctor")
+  diagnoses            Diagnosis[]
+  prescriptions        Prescription[]
+  syncBatches          SyncBatch[]
+  auditLogs            ClinicalAuditLog[]
+  triggeredSmsLogs     SmsDispatchLog[]   @relation("SmsTriggeredBy")
+
+  @@index([facility_id])
+  @@index([role])
+  @@index([role, is_active, facility_id])
+  @@map("users")
+  @@schema("auth_sec")
+}
+
+model RefreshToken {
+  token_id           String    @id @default(uuid()) @db.Uuid
+  user_id            String    @db.Uuid
+  token_hash         String    @unique @db.VarChar(128)
+  device_fingerprint String?   @db.VarChar(160)
+  expires_at         DateTime  @db.Timestamptz(6)
+  revoked_at         DateTime? @db.Timestamptz(6)
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("refresh_tokens")
+  @@schema("auth_sec")
+}
+
+model EdgeDevice {
+  device_id            String       @id @default(uuid()) @db.Uuid
+  hardware_serial      String       @unique @db.VarChar(96)
+  assigned_facility_id String       @db.Uuid
+  assigned_chw_id      String?      @db.Uuid
+  public_key_pem       String       @db.Text
+  public_key_jwk       Json
+  firmware_version     String       @db.VarChar(48)
+  status               DeviceStatus @default(ACTIVE)
+  enrolled_at          DateTime     @default(now()) @db.Timestamptz(6)
+  revoked_at           DateTime?    @db.Timestamptz(6)
+  revocation_reason    String?      @db.Text
+  sync_seq             BigInt       @unique @default(autoincrement())
+
+  facility   Facility           @relation("DeviceFacility", fields: [assigned_facility_id], references: [facility_id], onDelete: Restrict)
+  chw        User?              @relation("DeviceAssignedChw", fields: [assigned_chw_id], references: [user_id], onDelete: SetNull)
+  encounters Encounter[]
+  rejections GatewayRejection[]
+
+  @@index([assigned_facility_id])
+  @@index([status])
+  @@map("edge_devices")
+  @@schema("auth_sec")
+}
+
+model TriageRuleset {
+  ruleset_id          String   @id @default(uuid()) @db.Uuid
+  version_tag         String   @unique @db.VarChar(64)
+  thresholds_jsonb    Json
+  sha256_digest       String   @db.VarChar(64)
+  admin_signature_b64 String   @db.Text
+  signed_by_user_id   String   @db.Uuid
+  is_active           Boolean  @default(true)
+  published_at        DateTime @default(now()) @db.Timestamptz(6)
+  sync_seq            BigInt   @unique @default(autoincrement())
+
+  signedBy   User        @relation("RulesetSignedBy", fields: [signed_by_user_id], references: [user_id], onDelete: Restrict)
+  encounters Encounter[]
+
+  @@index([is_active])
+  @@map("triage_rulesets")
+  @@schema("auth_sec")
+}
+
+model SmsTemplate {
+  template_id         String      @id @default(uuid()) @db.Uuid
+  template_code       String      @db.VarChar(48)
+  language            SmsLanguage
+  body_template       String      @db.Text
+  encoding_type       SmsEncoding
+  char_count          Int
+  segment_count       Int
+  is_active           Boolean     @default(true)
+  approved_by_user_id String      @db.Uuid
+  updated_at          DateTime    @updatedAt @db.Timestamptz(6)
+
+  approvedBy User @relation("SmsTemplateApprovedBy", fields: [approved_by_user_id], references: [user_id], onDelete: Restrict)
+
+  @@unique([template_code, language])
+  @@index([is_active])
+  @@map("sms_templates")
+  @@schema("auth_sec")
+}
