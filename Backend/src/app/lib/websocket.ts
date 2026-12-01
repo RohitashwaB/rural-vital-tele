@@ -4,14 +4,19 @@ import { verifyAccessToken, type RoleName } from '../utils/jwt';
 
 export interface TriageAlertPayload {
   type: 'TRIAGE_ALERT';
+  event?: 'NEW_RED_REFERRAL';
   encounterId: string;
   patientId: string;
   facilityId: string;
   tier: 'GREEN' | 'YELLOW' | 'RED';
   news2TotalScore: number;
+  news2_score?: number;
   triggeredParams: unknown;
+  vitals?: unknown;
   recordedAt: string;
   referralId?: string | null;
+  referral_id?: string | null;
+  patient_id?: string;
   emittedAt: string;
 }
 
@@ -31,10 +36,23 @@ class WebSocketManager {
   init(server: Server): void {
     if (this.wss) return;
 
-    this.wss = new WebSocketServer({ server, path: '/ws' });
+    this.wss = new WebSocketServer({ noServer: true });
+
+    server.on('upgrade', (request, socket, head) => {
+      const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+      const supported = pathname === '/ws' || pathname === '/ws/alerts' || pathname.startsWith('/ws/alerts/');
+      if (!supported) {
+        socket.destroy();
+        return;
+      }
+      this.wss!.handleUpgrade(request, socket, head, (ws) => {
+        this.wss!.emit('connection', ws, request);
+      });
+    });
 
     this.wss.on('connection', (socket, request) => {
       const url = new URL(request.url ?? '/ws', 'http://localhost');
+      const pathFacility = /^\/ws\/alerts\/([0-9a-fA-F-]{36})\/?$/.exec(url.pathname)?.[1];
       const token =
         url.searchParams.get('token') ??
         request.headers.authorization?.replace(/^Bearer\s+/i, '') ??
@@ -53,7 +71,11 @@ class WebSocketManager {
         return;
       }
 
-      const requestedFacility = url.searchParams.get('facilityId');
+      const requestedFacility =
+        url.searchParams.get('facility_id') ??
+        url.searchParams.get('facilityId') ??
+        pathFacility ??
+        null;
       const facilityId = requestedFacility ?? claims.facilityId;
       if (!facilityId) {
         socket.close(4400, 'facilityId is required');
@@ -111,6 +133,11 @@ class WebSocketManager {
     const message: TriageAlertPayload = {
       ...payload,
       type: 'TRIAGE_ALERT',
+      event: 'NEW_RED_REFERRAL',
+      patient_id: payload.patientId,
+      referral_id: payload.referralId ?? null,
+      news2_score: payload.news2TotalScore,
+      vitals: payload.vitals ?? null,
       emittedAt: new Date().toISOString(),
     };
     const serialized = JSON.stringify(message);

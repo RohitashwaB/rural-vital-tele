@@ -2,6 +2,7 @@ import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
 import type { AuthenticatedUser } from '../../middleware/checkAuth';
 import type {
+  CreateReferralInput,
   ReferralListQuery,
   ReferralStatusName,
   ReferralUpdateInput,
@@ -115,6 +116,7 @@ function toReferralView(referral: ReferralRecord): ReferralView {
 }
 
 function scopeWhere(actor: AuthenticatedUser, query: ReferralListQuery) {
+  const facilityFilter = query.facility_id ?? query.facility ?? undefined;
   const filters: Record<string, unknown> = {
     ...(query.status ? { status: query.status } : {}),
     ...(query.tier ? { effective_tier: query.tier } : {}),
@@ -122,10 +124,10 @@ function scopeWhere(actor: AuthenticatedUser, query: ReferralListQuery) {
   };
 
   if (actor.role === 'ADMIN') {
-    if (query.facility_id) {
+    if (facilityFilter) {
       filters.OR = [
-        { from_facility_id: query.facility_id },
-        { to_facility_id: query.facility_id },
+        { from_facility_id: facilityFilter },
+        { to_facility_id: facilityFilter },
       ];
     }
     return filters;
@@ -137,7 +139,7 @@ function scopeWhere(actor: AuthenticatedUser, query: ReferralListQuery) {
       { to_facility_id: actor.facilityId },
       { assigned_doctor_id: actor.userId },
     ];
-    if (query.facility_id && query.facility_id !== actor.facilityId) {
+    if (facilityFilter && facilityFilter !== actor.facilityId) {
       throw new AppError(403, 'You may only list referrals for your own facility');
     }
     return filters;
@@ -168,22 +170,98 @@ async function assertReferralAccess(
   }
 }
 
+async function resolveTargetFacility(
+  encounterFacility: { facility_id: string; tier_level: string; upazila: string; district: string },
+  requestedFacilityId?: string,
+): Promise<string> {
+  if (requestedFacilityId) {
+    const target = await prisma.facility.findUnique({ where: { facility_id: requestedFacilityId } });
+    if (!target || !target.is_active) throw new AppError(404, 'Target facility not found');
+    return target.facility_id;
+  }
+
+  const ladder = ['VILLAGE_CC', 'UNION_SUBCENTRE', 'UPAZILA_UHC', 'DISTRICT_HOSPITAL'] as const;
+  const start = ladder.indexOf(encounterFacility.tier_level as (typeof ladder)[number]);
+
+  for (const tier of ladder.slice(start + 1)) {
+    const candidates = await prisma.facility.findMany({
+      where: { tier_level: tier, is_active: true, facility_id: { not: encounterFacility.facility_id } },
+      select: { facility_id: true, upazila: true, district: true },
+    });
+    if (candidates.length === 0) continue;
+
+    const preferred =
+      candidates.find((candidate) => candidate.upazila === encounterFacility.upazila) ??
+      candidates.find((candidate) => candidate.district === encounterFacility.district) ??
+      candidates[0]!;
+
+    return preferred.facility_id;
+  }
+
+  return encounterFacility.facility_id;
+}
+
+export async function createReferral(
+  input: CreateReferralInput,
+  actor: AuthenticatedUser,
+): Promise<ReferralView> {
+  const encounter = await prisma.encounter.findUnique({
+    where: { encounter_id: input.encounter_id },
+    include: {
+      facility: { select: { facility_id: true, tier_level: true, upazila: true, district: true } },
+      referral: { select: { referral_id: true } },
+    },
+  });
+
+  if (!encounter) throw new AppError(404, 'Encounter not found');
+  if (encounter.referral) throw new AppError(409, 'Encounter already has a referral');
+
+  if (actor.role !== 'ADMIN') {
+    if (!actor.facilityId) throw new AppError(403, 'Staff account is not assigned to a facility');
+    if (actor.facilityId !== encounter.facility_id) {
+      throw new AppError(403, 'You may only refer encounters from your own facility');
+    }
+  }
+
+  const toFacilityId = await resolveTargetFacility(encounter.facility, input.to_facility_id);
+
+  const created = await prisma.referral.create({
+    data: {
+      encounter_id: encounter.encounter_id,
+      patient_id: encounter.patient_id,
+      from_facility_id: encounter.facility_id,
+      to_facility_id: toFacilityId,
+      initial_tier: encounter.triage_tier,
+      effective_tier: encounter.triage_tier,
+      override_reason: input.reason ?? null,
+      status: 'OPEN',
+    },
+    include: REFERRAL_INCLUDE,
+  });
+
+  return toReferralView(created);
+}
+
 export async function listReferrals(
   query: ReferralListQuery,
   actor: AuthenticatedUser,
 ): Promise<{ referrals: ReferralView[]; total: number; page: number; limit: number }> {
   const where = scopeWhere(actor, query);
+  const allReferrals = await prisma.referral.findMany({
+    where,
+    include: REFERRAL_INCLUDE,
+    take: 2000,
+  });
 
-  const [referrals, total] = await prisma.$transaction([
-    prisma.referral.findMany({
-      where,
-      include: REFERRAL_INCLUDE,
-      orderBy: [{ status: 'asc' }, { referred_at: 'desc' }],
-      skip: (query.page - 1) * query.limit,
-      take: query.limit,
-    }),
-    prisma.referral.count({ where }),
-  ]);
+  const tierRank: Record<string, number> = { RED: 0, YELLOW: 1, GREEN: 2 };
+  allReferrals.sort((left, right) => {
+    const tierDelta = (tierRank[left.effective_tier] ?? 3) - (tierRank[right.effective_tier] ?? 3);
+    if (tierDelta !== 0) return tierDelta;
+    return left.referred_at.getTime() - right.referred_at.getTime();
+  });
+
+  const total = allReferrals.length;
+  const referrals = allReferrals.slice((query.page - 1) * query.limit, query.page * query.limit);
 
   return {
     referrals: referrals.map(toReferralView),

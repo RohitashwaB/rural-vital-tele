@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Prisma } from '../../../generated/prisma/client';
 import { prisma } from '../../lib/prisma';
 import { config } from '../../config';
 import { AppError } from '../../utils/AppError';
@@ -8,6 +9,7 @@ import { findFacilityOrThrow, hashPassword } from '../user/user.service';
 import type {
   CreatePatientInput,
   ListPatientsQuery,
+  PatientHistoryEncounter,
   PatientView,
   SmsPrefsInput,
 } from './patient.interface';
@@ -153,7 +155,22 @@ export async function createPatient(
   const nidHash = input.nid_or_brn ? hashNationalId(input.nid_or_brn) : null;
   const pinHash = input.sms_pin ? await hashPassword(input.sms_pin) : null;
 
-  const created = await prisma.patient.create({
+  // Client-generated UUIDv4 upsert semantics: a retry/offline replay must not
+  // fail or overwrite an existing clinical record.
+  if (input.patient_id) {
+    const existing = await prisma.patient.findUnique({
+      where: { patient_id: input.patient_id },
+      include: PATIENT_INCLUDE,
+    });
+    if (existing) {
+      await assertPatientAccess(existing, actor);
+      return toPatientView(existing);
+    }
+  }
+
+  let created;
+  try {
+    created = await prisma.patient.create({
     data: {
       patient_id: patientId,
       nid_or_brn_hash: nidHash,
@@ -183,8 +200,25 @@ export async function createPatient(
           }
         : {}),
     },
-    include: PATIENT_INCLUDE,
-  });
+      include: PATIENT_INCLUDE,
+    });
+  } catch (error) {
+    if (
+      input.patient_id &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      const raced = await prisma.patient.findUnique({
+        where: { patient_id: input.patient_id },
+        include: PATIENT_INCLUDE,
+      });
+      if (raced) {
+        await assertPatientAccess(raced, actor);
+        return toPatientView(raced);
+      }
+    }
+    throw error;
+  }
 
   await writeClinicalAudit({
     actorUserId: actor.userId,
@@ -216,7 +250,7 @@ export async function getPatientById(
 async function lookupPatientByCard(
   cardUid: string,
   actor: AuthenticatedUser,
-): Promise<PatientView & { matchedCardStatus: string }> {
+): Promise<PatientView & { matchedCardStatus: string; encounters: PatientHistoryEncounter[] }> {
   const normalized = cardUid.trim();
 
   const card = await prisma.patientCard.findFirst({
@@ -240,7 +274,30 @@ async function lookupPatientByCard(
 
   await assertPatientAccess(card.patient, actor);
 
-  return { ...toPatientView(card.patient), matchedCardStatus: card.card_status };
+  const encounters = await prisma.encounter.findMany({
+    where: { patient_id: card.patient_id },
+    orderBy: { recorded_at_rtc: 'desc' },
+    take: 20,
+    select: {
+      encounter_id: true,
+      recorded_at_rtc: true,
+      news2_total_score: true,
+      triage_tier: true,
+      facility_id: true,
+    },
+  });
+
+  return {
+    ...toPatientView(card.patient),
+    matchedCardStatus: card.card_status,
+    encounters: encounters.map((encounter) => ({
+      encounterId: encounter.encounter_id,
+      recordedAt: encounter.recorded_at_rtc,
+      news2TotalScore: encounter.news2_total_score,
+      triageTier: encounter.triage_tier,
+      facilityId: encounter.facility_id,
+    })),
+  };
 }
 
 export async function listPatients(

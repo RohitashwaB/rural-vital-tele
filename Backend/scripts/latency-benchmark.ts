@@ -48,10 +48,11 @@ interface SyncItemResponse {
 }
 
 interface SyncBatchView {
-  accepted: number;
-  duplicate: number;
-  retry: number;
-  rejected: number;
+  accepted: SyncItemResponse[];
+  duplicate: SyncItemResponse[];
+  retry: SyncItemResponse[];
+  rejected: SyncItemResponse[];
+  counts: { accepted: number; duplicate: number; retry: number; rejected: number };
   results: SyncItemResponse[];
 }
 

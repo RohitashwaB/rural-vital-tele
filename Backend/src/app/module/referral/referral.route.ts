@@ -4,12 +4,21 @@ import { validateRequest } from '../../middleware/validateRequest';
 import { auditLogger } from '../../middleware/auditLogger';
 import * as referralController from './referral.controller';
 import {
+  createReferralValidation,
   listReferralsValidation,
   referralIdValidation,
   updateReferralValidation,
 } from './referral.validation';
 
 const router = Router();
+
+router.post(
+  '/referrals',
+  checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
+  validateRequest(createReferralValidation),
+  auditLogger('REFERRAL_CREATE', 'clinical_core', 'referrals'),
+  referralController.createReferral,
+);
 
 router.get(
   '/referrals',

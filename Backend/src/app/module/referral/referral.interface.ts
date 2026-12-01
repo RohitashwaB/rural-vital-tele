@@ -5,10 +5,17 @@ export type ReferralStatusName =
   | 'REASSIGNED'
   | 'CANCELLED';
 
+export interface CreateReferralInput {
+  encounter_id: string;
+  to_facility_id?: string;
+  reason?: string;
+}
+
 export interface ReferralListQuery {
   status?: ReferralStatusName;
   tier?: 'GREEN' | 'YELLOW' | 'RED';
   facility_id?: string;
+  facility?: string;
   assigned_doctor_id?: string;
   page: number;
   limit: number;

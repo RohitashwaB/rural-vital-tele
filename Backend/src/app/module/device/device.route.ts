@@ -6,11 +6,19 @@ import {
   enrollDeviceValidation,
   listDevicesValidation,
   revokeDeviceValidation,
+  verifyPayloadValidation,
 } from './device.validation';
 
 const router = Router();
 
 router.get('/devices', checkAuth('ADMIN'), validateRequest(listDevicesValidation), deviceController.listDevices);
+
+router.post(
+  '/verify',
+  checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
+  validateRequest(verifyPayloadValidation),
+  deviceController.verifyPayload,
+);
 
 router.post(
   '/devices',

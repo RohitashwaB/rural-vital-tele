@@ -124,6 +124,9 @@ export interface PublicJwk {
   kid: string;
   use: 'sig';
   alg: 'ES256';
+  status?: 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+  revoked_at?: string | null;
+  serial?: string;
 }
 
 /**

@@ -70,6 +70,14 @@ export interface PatientView {
   syncSeq: string;
 }
 
+export interface PatientHistoryEncounter {
+  encounterId: string;
+  recordedAt: Date;
+  news2TotalScore: number;
+  triageTier: string;
+  facilityId: string;
+}
+
 export interface ListPatientsQuery {
   cardUid?: string;
   phone?: string;

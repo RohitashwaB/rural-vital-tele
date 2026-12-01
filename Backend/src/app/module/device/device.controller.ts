@@ -13,6 +13,15 @@ export const revokeDevice = catchAsync(async (req: Request, res: Response) => {
   sendResponse(res, { statusCode: 200, message: 'Edge device revoked', data: device });
 });
 
+export const verifyPayload = catchAsync(async (req: Request, res: Response) => {
+  const result = await deviceService.verifyPayload(req.body);
+  sendResponse(res, {
+    statusCode: 200,
+    message: result.valid ? 'Signature valid' : 'Signature invalid',
+    data: result,
+  });
+});
+
 export const listDevices = catchAsync(async (req: Request, res: Response) => {
   const devices = await deviceService.listDevices(
     req.query as { status?: 'ACTIVE' | 'SUSPENDED' | 'REVOKED'; facility_id?: string },

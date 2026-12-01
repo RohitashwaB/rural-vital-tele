@@ -12,7 +12,7 @@ const envSchema = z.object({
 
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be >= 32 chars'),
   JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be >= 32 chars'),
-  ACCESS_TOKEN_TTL: z.string().default('15m'),
+  ACCESS_TOKEN_TTL: z.string().default('24h'),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
   OFFLINE_GRACE_SECONDS: z.coerce.number().int().min(0).default(259200),
 
