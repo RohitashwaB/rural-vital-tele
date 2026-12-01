@@ -1,0 +1,48 @@
+{
+  "name": "Rural Vitals Triage",
+  "short_name": "RuralVitals",
+  "description": "Offline-capable NEWS2 triage & cryptographic referral system for rural clinics",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1E2D3D",
+  "theme_color": "#0D5D5E",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/icons/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["medical", "healthcare"],
+  "shortcuts": [
+    {
+      "name": "Triage Queue",
+      "short_name": "Queue",
+      "description": "Open live NEWS2 triage queue",
+      "url": "/doctor",
+      "icons": [{ "src": "/icons/logo.svg", "sizes": "96x96" }]
+    },
+    {
+      "name": "Card Scanner",
+      "short_name": "Scan",
+      "description": "Scan patient QR/NFC card",
+      "url": "/doctor?scan=true",
+      "icons": [{ "src": "/icons/logo.svg", "sizes": "96x96" }]
+    }
+  ]
+}
