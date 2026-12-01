@@ -1,0 +1,15 @@
+// Rural Vital Tele - multi-schema datasource and client generator.
+// Every model/enum is mapped to one of: auth_sec, clinical_core, rx_ops, sync_audit.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../../src/generated/prisma"
+  runtime      = "nodejs"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["auth_sec", "clinical_core", "rx_ops", "sync_audit"]
+}

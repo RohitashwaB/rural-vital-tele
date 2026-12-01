@@ -1,0 +1,34 @@
+import { Router } from 'express';
+import { checkAuth } from '../../middleware/checkAuth';
+import { validateRequest } from '../../middleware/validateRequest';
+import * as syncController from './sync.controller';
+import {
+  createEncounterValidation,
+  pullValidation,
+  syncPushValidation,
+} from './sync.validation';
+
+const router = Router();
+
+router.post(
+  '/encounters',
+  checkAuth('CAREGIVER', 'DOCTOR', 'ADMIN'),
+  validateRequest(createEncounterValidation),
+  syncController.createEncounter,
+);
+
+router.post(
+  '/sync/push',
+  checkAuth('CAREGIVER', 'DOCTOR', 'ADMIN'),
+  validateRequest(syncPushValidation),
+  syncController.push,
+);
+
+router.get(
+  '/sync/pull',
+  checkAuth('CAREGIVER', 'DOCTOR', 'ADMIN'),
+  validateRequest(pullValidation),
+  syncController.pull,
+);
+
+export const syncRouter = router;

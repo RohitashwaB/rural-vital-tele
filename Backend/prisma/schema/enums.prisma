@@ -1,0 +1,142 @@
+// ---------------------------------------------------------------------------
+// Shared database enums, mapped to their owning PostgreSQL schema.
+// NOTE: Prisma requires every enum to live in exactly one schema; the models
+// that use cross-schema values reference the enum type by its schema-qualified
+// PostgreSQL name, which PostgreSQL resolves transparently.
+// ---------------------------------------------------------------------------
+
+enum FacilityTier {
+  VILLAGE_CC
+  UNION_SUBCENTRE
+  UPAZILA_UHC
+  DISTRICT_HOSPITAL
+
+  @@schema("auth_sec")
+}
+
+enum Role {
+  ADMIN
+  DOCTOR
+  CAREGIVER
+  PATIENT
+
+  @@schema("auth_sec")
+}
+
+enum DeviceStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+
+  @@schema("auth_sec")
+}
+
+enum SmsLanguage {
+  BN
+  EN
+
+  @@schema("auth_sec")
+}
+
+enum SmsEncoding {
+  UCS2_BN
+  GSM7_EN
+
+  @@schema("auth_sec")
+}
+
+enum Sex {
+  MALE
+  FEMALE
+  OTHER
+  UNKNOWN
+
+  @@schema("clinical_core")
+}
+
+enum BloodGroup {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+  UNKNOWN
+
+  @@schema("clinical_core")
+}
+
+enum PhoneOwnership {
+  PERSONAL
+  SHARED_HOUSEHOLD
+  NONE
+
+  @@schema("clinical_core")
+}
+
+enum CardStatus {
+  ACTIVE
+  LOST
+  REVOKED
+  REPLACED
+
+  @@schema("clinical_core")
+}
+
+enum TriageTier {
+  GREEN
+  YELLOW
+  RED
+
+  @@schema("clinical_core")
+}
+
+enum BpSource {
+  BLE_GATT_0x1810
+  MANUAL_CUFF_ENTRY
+
+  @@schema("clinical_core")
+}
+
+enum ConsciousnessAcvpu {
+  ALERT
+  CONFUSION
+  VOICE
+  PAIN
+  UNRESPONSIVE
+
+  @@schema("clinical_core")
+}
+
+enum ReferralStatus {
+  OPEN
+  IN_CONSULTATION
+  COMPLETED
+  REASSIGNED
+  CANCELLED
+
+  @@schema("clinical_core")
+}
+
+enum RejectionReason {
+  INVALID_ECDSA_SIG
+  REVOKED_DEVICE
+  STALE_RULESET
+  CLOCK_SKEW
+  SCORE_MISMATCH
+  INVALID_PAYLOAD
+
+  @@schema("sync_audit")
+}
+
+enum SmsDeliveryStatus {
+  QUEUED
+  SENT_TO_GATEWAY
+  DELIVERED
+  FAILED
+  BLOCKED_NO_CONSENT
+
+  @@schema("sync_audit")
+}
