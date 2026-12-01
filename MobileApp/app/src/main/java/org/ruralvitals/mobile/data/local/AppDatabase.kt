@@ -1,0 +1,137 @@
+package org.ruralvitals.mobile.data.local
+
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.OnConflictStrategy
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "encounter_outbox")
+data class EncounterEntity(
+    @PrimaryKey val encounterId: String,
+    val patientId: String?,
+    val cardId: String?,
+    val deviceId: String,
+    val facilityId: String?,
+    val chwUserId: String?,
+    val rulesetId: String?,
+    val recordedAtRtc: String,
+    val vitalsJson: String,
+    val news2InputsJson: String,
+    val news2TotalScore: Int,
+    val triageTier: String,
+    val cborPayloadB64: String?,
+    val payloadSha256Hex: String?,
+    val ecdsaSigRawHex: String?,
+    val synced: Boolean = false,
+    val syncSeq: String? = null,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class CachedJwksEntity(
+    @PrimaryKey val kid: String,
+    val jwkJson: String,
+    val status: String?,
+    val revokedAt: String?,
+    val cachedAtMillis: Long
+)
+
+data class CachedRulesetEntity(
+    @PrimaryKey val versionTag: String,
+    val rulesetJson: String,
+    val sha256Digest: String?,
+    val cachedAtMillis: Long
+)
+
+data class SyncCursorEntity(
+    @PrimaryKey val entityName: String,
+    val cursor: String
+)
+
+@Database(
+    entities = [
+        EncounterEntity::class,
+        CachedJwksEntity::class,
+        CachedRulesetEntity::class,
+        SyncCursorEntity::class
+    ],
+    version = 1,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun encounterDao(): EncounterDaoRoom
+    abstract fun jwksDao(): JwksDao
+    abstract fun rulesetDao(): RulesetDao
+    abstract fun syncCursorDao(): SyncCursorDao
+}
+
+@Dao
+interface EncounterDaoRoom {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPending(encounter: EncounterEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPendingBatch(encounters: List<EncounterEntity>)
+
+    @Query("SELECT * FROM encounter_outbox WHERE synced = 0 ORDER BY createdAtMillis ASC LIMIT :limit")
+    suspend fun getPendingBatch(limit: Int): List<EncounterEntity>
+
+    @Transaction
+    suspend fun markSynced(encounterId: String, syncSeq: String?) {
+        markSyncedOnly(encounterId)
+        if (syncSeq != null) updateSyncSeq(encounterId, syncSeq)
+    }
+
+    @Query("UPDATE encounter_outbox SET synced = 1 WHERE encounterId = :encounterId")
+    suspend fun markSyncedOnly(encounterId: String)
+
+    @Query("UPDATE encounter_outbox SET syncSeq = :syncSeq WHERE encounterId = :encounterId")
+    suspend fun updateSyncSeq(encounterId: String, syncSeq: String)
+
+    @Query("UPDATE encounter_outbox SET synced = 2 WHERE encounterId = :encounterId")
+    suspend fun markDuplicate(encounterId: String)
+
+    @Query("UPDATE encounter_outbox SET synced = 3 WHERE encounterId = :encounterId")
+    suspend fun markRejected(encounterId: String)
+
+    @Query("SELECT COUNT(*) FROM encounter_outbox WHERE synced = 0")
+    suspend fun pendingCount(): Int
+
+    @Query("SELECT * FROM encounter_outbox WHERE encounterId = :encounterId")
+    suspend fun getById(encounterId: String): EncounterEntity?
+}
+
+@Dao
+interface JwksDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(jwks: List<CachedJwksEntity>)
+
+    @Query("SELECT * FROM cached_jwks WHERE kid = :kid")
+    suspend fun get(kid: String): CachedJwksEntity?
+
+    @Query("DELETE FROM cached_jwks")
+    suspend fun clearAll()
+}
+
+@Dao
+interface RulesetDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(ruleset: CachedRulesetEntity)
+
+    @Query("SELECT * FROM cached_ruleset ORDER BY cachedAtMillis DESC LIMIT 1")
+    suspend fun getActive(): CachedRulesetEntity?
+}
+
+@Dao
+interface SyncCursorDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(cursor: SyncCursorEntity)
+
+    @Query("SELECT cursor FROM sync_cursor WHERE entityName = :entityName")
+    suspend fun getCursor(entityName: String): String?
+}

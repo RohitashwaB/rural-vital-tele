@@ -1,0 +1,66 @@
+package org.ruralvitals.mobile.data.remote
+
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.POST
+import retrofit2.http.Query
+
+/** Retrofit interface strictly matching BACKEND_INTEGRATION_REPORT.md. */
+interface RuralVitalsApi {
+
+    // Module 1: Auth
+    @POST("auth/login")
+    suspend fun login(@Body body: LoginRequest): Response<ApiEnvelope<LoginResponse>>
+
+    @POST("auth/refresh")
+    suspend fun refresh(@Body body: RefreshRequest): Response<ApiEnvelope<LoginResponse>>
+
+    @POST("auth/logout")
+    suspend fun logout(@Body body: LogoutRequest): Response<ApiEnvelope<LogoutResponse>>
+
+    // Module 3: Device
+    @POST("devices")
+    suspend fun enrollDevice(@Body body: EnrollDeviceRequest): Response<ApiEnvelope<DeviceView>>
+
+    @GET(".well-known/jwks.json")
+    suspend fun getJwks(): Response<JwksResponse>
+
+    // Module 4: Rulesets
+    @GET("triage/ruleset")
+    suspend fun getRuleset(): Response<ApiEnvelope<RulesetView>>
+
+    // Module 5: Patients
+    @POST("patients")
+    suspend fun registerPatient(@Body body: RegisterPatientRequest): Response<ApiEnvelope<PatientView>>
+
+    @GET("patients")
+    suspend fun listPatients(@Query("cardUid") cardUid: String?): Response<ApiEnvelope<PatientListResponse>>
+
+    // Module 6: Sync
+    @POST("sync/push")
+    suspend fun syncPush(@Body body: SyncPushRequest): Response<SyncPushResponse>
+
+    @GET("sync/pull")
+    suspend fun syncPull(
+        @Query("since") since: String?,
+        @Query("limit") limit: Int?,
+        @Query("since_patients") sincePatients: String?,
+        @Query("since_cards") sinceCards: String?,
+        @Query("since_encounters") sinceEncounters: String?,
+        @Query("since_referrals") sinceReferrals: String?,
+        @Query("since_prescriptions") sincePrescriptions: String?
+    ): Response<SyncPullResponse>
+
+    // Module 7: Referrals
+    @POST("referrals")
+    suspend fun createReferral(@Body body: CreateReferralRequest): Response<ApiEnvelope<ReferralView>>
+
+    @GET("referrals")
+    suspend fun listReferrals(@Query("status") status: String?): Response<ApiEnvelope<ReferralListResponse>>
+
+    // Module 10: Health
+    @GET("healthz")
+    suspend fun healthz(): Response<HealthResponse>
+}
