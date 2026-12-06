@@ -38,26 +38,27 @@ export interface AuditLogEntry {
 }
 
 export interface UserProvisionData {
-  email: string;
-  password: string;
-  role: 'ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
-  facilityId: string;
-  name: string;
+  role: 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
+  fullName: string;
+  username: string;
+  phoneE164: string;
+  email?: string;
+  facilityId?: string;
   bmdcRegNo?: string;
-  phone?: string;
+  password: string;
 }
 
 export interface DeviceEnrollData {
-  kid: string;
-  publicKey: JsonWebKey;
+  hardwareSerial: string;
   facilityId: string;
-  name: string;
+  firmwareVersion: string;
+  publicKeyPem: string;
 }
 
 export interface RulesetPublishData {
+  versionTag: string;
   thresholds: News2Thresholds;
-  signedBy: string;
-  signature: string;
+  adminSignatureB64: string;
 }
 
 export interface SmsTemplateFormData {

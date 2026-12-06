@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { authApi, getAccessToken } from '@/lib/apiClient';
+import { getAccessToken } from '@/lib/apiClient';
 import type { ReferralSummary, WSAlertMessage } from '@/types';
 
 const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? 'ws://localhost:8080/ws';
@@ -10,7 +10,7 @@ const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? 'ws://localhost:8080/ws';
 interface UseRedAlertSocketOptions {
   facilityId: string;
   onRedAlert?: (referral: ReferralSummary) => void;
-  onQueueUpdate?: (queue: ReferralSummary[]) => void;
+  onQueueUpdate?: (queue: { tier: string; count: number }[]) => void;
   enabled?: boolean;
 }
 
@@ -40,26 +40,26 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
 
       ws.onmessage = (event) => {
         try {
-          const message: WSAlertMessage = JSON.parse(event.data);
+          const message: WSAlertMessage = JSON.parse(event.data as string) as WSAlertMessage;
           setLastMessage(message);
 
           switch (message.type) {
             case 'RED_ALERT':
               if (message.referral) {
                 onRedAlert?.(message.referral);
-                queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
+                void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
               }
               break;
             case 'YELLOW_ALERT':
             case 'GREEN_ALERT':
-              queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
+              void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
               break;
             case 'QUEUE_UPDATE':
               onQueueUpdate?.(message.queue ?? []);
               queryClient.setQueryData(['referral-queue'], { referrals: message.queue ?? [], total: (message.queue?.length ?? 0) });
               break;
             case 'SYNC_COMPLETE':
-              queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
+              void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
               break;
             case 'ERROR':
               console.error('[WS] Error:', message.code, message.message);

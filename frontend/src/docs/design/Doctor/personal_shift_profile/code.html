@@ -1,0 +1,287 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Personal &amp; Shift Profile — RVT Doctor Workstation</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Navigation Header (Shell Parity with Patient Roll) -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-6xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-lg">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">local_hospital</span>
+          </div>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Char Rajibpur UHC</h1>
+            <div class="flex items-center gap-gutter-sm">
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">wifi</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Online</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">WS /ws/alerts/uhc-04</span>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label="Doctor Workstation Navigation" class="flex flex-wrap items-center gap-gutter-md">
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-lg py-gutter-sm bg-surface-lowest text-primary border border-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-primary-container">
+            <span data-design-text-token="label-lg" class="text-label-lg">Patient Roll</span>
+          </button>
+
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" aria-current="page" class="inline-flex items-center justify-center gap-gutter-sm min-h-12 px-gutter-lg py-gutter-sm bg-primary text-on-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-secondary">
+            <span data-design-text-token="label-lg" class="text-label-lg">Personal</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" aria-label="3 unread notifications" class="inline-flex items-center justify-center min-w-6 h-6 px-gutter-sm bg-danger text-on-danger rounded-full">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">3</span>
+            </span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Profile & Shift Content -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+
+      <!-- Doctor Identity & Active RTOS Shift Status Toggle -->
+      <section class="bg-surface-lowest border border-outline rounded-md p-gutter-xl flex flex-wrap items-center justify-between gap-gutter-lg">
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Dr. Tariqul Islam, MBBS</h2>
+            <span class="inline-flex items-center px-gutter-md py-gutter-xs bg-primary-container text-on-primary-container border border-primary rounded-full font-label text-label-md">Referral Physician</span>
+          </div>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant tabular-nums">
+            BMDC Reg: A-48219 · Station: Emergency Bay 02 (UPAZILA_UHC)
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-gutter-sm" role="group" aria-label="RTOS Shift Status">
+          <button type="button" data-shift-btn="ON_DUTY" class="min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg">On-Duty</button>
+          <button type="button" data-shift-btn="STANDBY" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-warning-container">Emergency Standby</button>
+          <button type="button" data-shift-btn="OFF" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-surface-container">Off-Shift</button>
+        </div>
+      </section>
+
+      <!-- Shift Metrics in Spline Sans Mono -->
+      <section aria-label="Shift Metrics" class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Patients Treated (Shift)</span>
+          <span data-design-text-token="display-lg" class="font-display text-display-lg text-primary font-mono tabular-nums">18</span>
+          <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">100% Rx Auto-Printed</span>
+        </article>
+
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Avg. Turnaround Time</span>
+          <span data-design-text-token="display-lg" class="font-display text-display-lg text-on-surface font-mono tabular-nums">04:12</span>
+          <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">Minutes per referral</span>
+        </article>
+
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Active Red Alerts Handled</span>
+          <span data-design-text-token="display-lg" class="font-display text-display-lg text-danger font-mono tabular-nums">04</span>
+          <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">Median response &lt;90 sec</span>
+        </article>
+      </section>
+
+      <!-- Digital Signature & Stamp Preview + Sign Out -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg items-stretch">
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Digital Signature &amp; Stamp Preview</h3>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">Embedded on all auto-printed RX-#### slips.</p>
+          </div>
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Dr. Tariqul Islam, MBBS</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">BMDC Reg: A-48219 · Char Rajibpur UHC</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">ECDSA Key ID: rvt-doc-48219-p256</span>
+          </div>
+        </article>
+
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Shift Session &amp; Queue</h3>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">Return to prioritized referrals or end your authenticated workstation session.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <a href="#patient-roll" class="inline-flex items-center justify-center min-h-12 px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded font-label text-label-lg hover:bg-secondary">
+              Back to Patient Roll
+            </a>
+            <button type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-lg py-gutter-sm bg-danger-container text-on-danger-container border border-danger rounded font-label text-label-lg hover:bg-danger hover:text-on-danger">
+              Sign Out
+            </button>
+          </div>
+        </article>
+      </div>
+
+      <!-- Message to Admin Support -->
+      <section aria-labelledby="admin-support-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex flex-col gap-gutter-xs">
+            <h3 id="admin-support-heading" data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Message to Admin Support</h3>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">Escalate hardware, formulary, or RTOS triage queue issues directly to Facility Admin.</p>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">Direct Escalation · ADMIN</span>
+        </header>
+
+        <form id="admin-msg-form" class="flex flex-col gap-gutter-md">
+          <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Topic</span>
+            <select id="admin-topic" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container">
+              <option value="Hardware / Card Reader Issue">Hardware / Card Reader Issue</option>
+              <option value="Drug Formulary Request">Drug Formulary Request</option>
+              <option value="Triage Queue / Routing Issue">Triage Queue / Routing Issue</option>
+              <option value="General Support">General Support</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Message</span>
+            <textarea id="admin-message" rows="3" placeholder="Describe the issue briefly..." class="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"></textarea>
+          </label>
+
+          <div id="admin-msg-feedback" class="hidden bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-primary-container">Escalation sent to Facility Admin.</span>
+          </div>
+
+          <div class="flex justify-end">
+            <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="submit" class="inline-flex items-center justify-center gap-gutter-sm min-h-12 px-gutter-lg py-gutter-sm bg-primary text-on-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+              <span data-design-text-token="label-lg" class="text-label-lg">Send to Admin</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const shiftBtns = document.querySelectorAll('[data-shift-btn]');
+      shiftBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          shiftBtns.forEach((b) => {
+            b.className = 'min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg';
+          });
+          btn.className = 'min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg';
+        });
+      });
+
+      const adminForm = document.getElementById('admin-msg-form');
+      const adminFeedback = document.getElementById('admin-msg-feedback');
+      if (adminForm && adminFeedback) {
+        adminForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          adminFeedback.classList.remove('hidden');
+          adminFeedback.classList.add('flex');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

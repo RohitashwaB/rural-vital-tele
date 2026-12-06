@@ -1,157 +1,114 @@
 'use client';
 
 import { useState } from 'react';
-import { DashboardHeader } from '@/components/layouts/dashboard';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/field';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { UserProvisionForm } from '@/components/form/user-provision-form';
-import { Plus, Search, MoreVertical, Edit, Trash2 } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import type { UserProvisionData } from '@/types';
-
-const mockUsers = [
-  { id: '1', email: 'admin@rural-vitals.test', name: 'System Admin', role: 'ADMIN', facility: 'Central HQ', bmdcRegNo: null, isActive: true },
-  { id: '2', email: 'dr.rahman@dhaka-uhc.gov.bd', name: 'Dr. A. Rahman', role: 'DOCTOR', facility: 'Dhaka UHC-1', bmdcRegNo: 'BMDC-12345', isActive: true },
-  { id: '3', email: 'dr.karim@chittagong-uzhc.gov.bd', name: 'Dr. K. Karim', role: 'DOCTOR', facility: 'Chittagong UZHC-3', bmdcRegNo: 'BMDC-67890', isActive: true },
-  { id: '4', email: 'chw.jahan@rural-clinic.gov.bd', name: 'Jahan Ara', role: 'CAREGIVER', facility: 'Rural UHC-1', bmdcRegNo: null, isActive: true },
-  { id: '5', email: 'patient.ahmed@email.com', name: 'Ahmed Ali', role: 'PATIENT', facility: 'Rural UHC-1', bmdcRegNo: null, isActive: true },
-];
-
-const mockFacilities = [
-  { id: '1', name: 'Central HQ' },
-  { id: '2', name: 'Dhaka UHC-1' },
-  { id: '3', name: 'Chittagong UZHC-3' },
-  { id: '4', name: 'Rural UHC-1' },
-];
+import { useUsersQuery, useCreateUser } from '@/hooks/admin.hooks';
+import type { User, UserProvisionData } from '@/types';
 
 export default function AdminUsersPage() {
-  const [search, setSearch] = useState('');
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState<typeof mockUsers[0] | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<'ALL' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT' | 'ADMIN'>('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+  const { data: usersData, isLoading } = useUsersQuery({ role: roleFilter === 'ALL' ? undefined : roleFilter, limit: 200 });
+  const createUserMutation = useCreateUser();
 
-  const filteredUsers = mockUsers.filter((user) =>
-    user.name.toLowerCase().includes(search.toLowerCase()) ||
-    user.email.toLowerCase().includes(search.toLowerCase()) ||
-    user.facility.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const roleColors = {
-    ADMIN: 'news2-red',
-    DOCTOR: 'news2-blue',
-    CAREGIVER: 'news2-yellow',
-    PATIENT: 'news2-green',
-  } as const;
-
-  const handleSubmit = async (data: UserProvisionData) => {
-    setIsSubmitting(true);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    setIsSubmitting(false);
-    setDialogOpen(false);
-    setEditingUser(null);
+  const handleCreate = async (data: UserProvisionData) => {
+    await createUserMutation.mutateAsync(data);
   };
 
+  const users = (usersData)?.data ?? [];
+  const filteredUsers = users.filter((user: User) => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return true;
+    return (
+      user.fullName?.toLowerCase().includes(term) ||
+      user.username?.toLowerCase().includes(term) ||
+      user.phoneE164?.toLowerCase().includes(term)
+    );
+  });
+
   return (
-    <div className="space-y-6">
-      <DashboardHeader
-        title="User Provisioning"
-        subtitle="Provision Doctor (BMDC), Caregiver (CHW), Patient & Facility Scopes"
-        actions={
-          <Button onClick={() => { setEditingUser(null); setDialogOpen(true); }}>
-            <Plus className="h-4 w-4 mr-2" />
-            Add User
-          </Button>
-        }
-      />
-
-      <Card className="bg-slate-800/50 border-slate-700">
-        <CardContent className="p-6">
-          <div className="flex flex-col sm:flex-row gap-4 mb-6">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
-              <Input
-                placeholder="Search users..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-10"
-              />
+    <div className="flex flex-col gap-gutter-lg">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+        {/* Left: Filter & User List */}
+        <section aria-labelledby="users-list-heading" className="lg:col-span-7 flex flex-col gap-gutter-card">
+          <Card variant="outlined" className="p-gutter-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <h2 id="users-list-heading" className="font-headline text-headline-md text-on-surface">User Directory</h2>
+              <span className="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/users</span>
             </div>
-          </div>
 
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Facility</TableHead>
-                  <TableHead>BMDC Reg. No.</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredUsers.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell className="font-medium text-white">{user.name}</TableCell>
-                    <TableCell className="text-slate-300">{user.email}</TableCell>
-                    <TableCell>
-                      <Badge variant={roleColors[user.role as keyof typeof roleColors] as any}>
-                        {user.role}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-slate-300">{user.facility}</TableCell>
-                    <TableCell className="font-mono text-slate-400">{user.bmdcRegNo || '—'}</TableCell>
-                    <TableCell>
-                      <Badge variant={user.isActive ? 'news2-green' : 'news2-red'}>
-                        {user.isActive ? 'Active' : 'Inactive'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button variant="ghost" size="icon" onClick={() => { setEditingUser(user); setDialogOpen(true); }}>
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="text-news2-red hover:text-news2-red">
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-on-surface-variant">Search Name / Phone</span>
+                <input
+                  id="user-search"
+                  type="text"
+                  placeholder="Search staff or patient..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+                />
+              </label>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{editingUser ? 'Edit User' : 'Provision New User'}</DialogTitle>
-          </DialogHeader>
-          <UserProvisionForm
-            onSubmit={handleSubmit}
-            isSubmitting={isSubmitting}
-            facilities={mockFacilities}
-            initialData={
-              editingUser
-                ? {
-                    email: editingUser.email,
-                    name: editingUser.name,
-                    role: editingUser.role as 'DOCTOR' | 'CAREGIVER' | 'PATIENT',
-                    bmdcRegNo: editingUser.bmdcRegNo ?? undefined,
-                  }
-                : undefined
-            }
-          />
-        </DialogContent>
-      </Dialog>
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-on-surface-variant">Role Filter</span>
+                <select
+                  id="role-filter"
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value as 'ALL' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT' | 'ADMIN')}
+                  className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+                >
+                  <option value="ALL">All Roles</option>
+                  <option value="DOCTOR">DOCTOR</option>
+                  <option value="CAREGIVER">CAREGIVER</option>
+                  <option value="PATIENT">PATIENT</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </label>
+            </div>
+          </Card>
+
+          {/* User Cards */}
+          {isLoading && (
+            <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+              Loading directory…
+            </Card>
+          )}
+
+          {!isLoading && filteredUsers.map((user: User) => (
+            <Card key={user.userId} variant="outlined" className="p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+              <div className="flex flex-col gap-gutter-xs">
+                <div className="flex flex-wrap items-center gap-gutter-sm">
+                  <h3 className="font-title text-title-md text-on-surface">{user.fullName}</h3>
+                  <Badge variant={user.role === 'DOCTOR' ? 'primary' : 'outline'}>{user.role}</Badge>
+                </div>
+                <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                  @{user.username} · {user.phoneE164 ?? '—'} · {user.bmdcRegNo ? `BMDC ${user.bmdcRegNo}` : '—'} · {user.facilityName ?? '—'}
+                </span>
+              </div>
+              <Badge variant={user.isActive ? 'success' : 'error'}>{user.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge>
+            </Card>
+          ))}
+
+          {!isLoading && filteredUsers.length === 0 && (
+            <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+              No users found matching your criteria.
+            </Card>
+          )}
+        </section>
+
+        {/* Right: Provision New User Form */}
+        <section aria-labelledby="provision-heading" className="lg:col-span-5 bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header className="flex items-center justify-between gap-gutter-sm">
+            <h2 id="provision-heading" className="font-headline text-headline-md text-on-surface">Provision New User</h2>
+            <span className="font-mono text-mono-sm text-on-surface-variant">POST /users</span>
+          </header>
+
+          <UserProvisionForm onSubmit={handleCreate} isSubmitting={createUserMutation.isPending} />
+        </section>
+      </main>
     </div>
   );
 }

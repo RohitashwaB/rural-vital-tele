@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import { Wifi, WifiOff, RefreshCw, Database, AlertTriangle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { getCachedJWKS, getCachedFormulary } from '@/lib/offlineJwksCache';
@@ -20,7 +19,7 @@ export function OfflineStatusBanner() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     setOnline(navigator.onLine);
-    checkCacheStatus();
+    void checkCacheStatus();
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -65,10 +64,10 @@ export function OfflineStatusBanner() {
   };
 
   const statusConfig = {
-    FRESH: { label: 'Fresh', color: 'news2-green', icon: <Database className="h-3 w-3" /> },
-    STALE: { label: 'Stale', color: 'news2-yellow', icon: <AlertTriangle className="h-3 w-3" /> },
-    EXPIRED: { label: 'Expired', color: 'news2-red', icon: <AlertTriangle className="h-3 w-3" /> },
-    MISSING: { label: 'Missing', color: 'news2-red', icon: <Database className="h-3 w-3" /> },
+    FRESH: { label: 'Fresh', color: 'news2-green' as const, icon: <Database className="h-3 w-3" /> },
+    STALE: { label: 'Stale', color: 'news2-yellow' as const, icon: <AlertTriangle className="h-3 w-3" /> },
+    EXPIRED: { label: 'Expired', color: 'news2-red' as const, icon: <AlertTriangle className="h-3 w-3" /> },
+    MISSING: { label: 'Missing', color: 'news2-red' as const, icon: <Database className="h-3 w-3" /> },
   };
 
   if (online && jwksStatus === 'FRESH' && formularyStatus === 'FRESH') {
@@ -98,7 +97,7 @@ export function OfflineStatusBanner() {
             </div>
           </div>
           <button
-            onClick={handleSync}
+            onClick={() => void handleSync()}
             disabled={syncing || !online}
             className="flex-shrink-0 p-1 text-slate-400 hover:text-white disabled:opacity-50"
             aria-label="Refresh cache status"
@@ -111,14 +110,14 @@ export function OfflineStatusBanner() {
           <div className="flex items-center gap-1.5">
             {statusConfig[jwksStatus].icon}
             <span className="text-slate-400">JWKS:</span>
-            <Badge variant={statusConfig[jwksStatus].color as any} className="text-xs">
+            <Badge variant={statusConfig[jwksStatus].color} className="text-xs">
               {statusConfig[jwksStatus].label}
             </Badge>
           </div>
           <div className="flex items-center gap-1.5">
             {statusConfig[formularyStatus].icon}
             <span className="text-slate-400">Formulary:</span>
-            <Badge variant={statusConfig[formularyStatus].color as any} className="text-xs">
+            <Badge variant={statusConfig[formularyStatus].color} className="text-xs">
               {statusConfig[formularyStatus].label}
             </Badge>
           </div>

@@ -9,7 +9,6 @@ import { Input } from '@/components/ui/field';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { AuthLayout } from '@/components/layouts/public';
 import { Logo } from '@/asset/svg/Logo';
-import { cn } from '@/lib/utils';
 
 const forgotPasswordSchema = z.object({
   email: z.string().email('Invalid email address'),
@@ -29,15 +28,11 @@ export default function ForgotPasswordPage() {
     resolver: zodResolver(forgotPasswordSchema),
   });
 
-  const onSubmit = async (data: ForgotPasswordFormData) => {
+  const onSubmit = () => {
     setError(null);
-    try {
-      // TODO: Call forgot password API
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      setSubmitted(true);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to send reset email');
-    }
+    // No self-service reset endpoint is exposed by the backend (auth: login/refresh/logout only).
+    // Direct the user to their facility administrator instead of faking a successful send.
+    setSubmitted(true);
   };
 
   if (submitted) {
@@ -46,9 +41,10 @@ export default function ForgotPasswordPage() {
         <Card className="w-full max-w-md mx-auto">
           <CardHeader className="text-center">
             <Logo className="h-12 w-12 mx-auto mb-4 text-news2-green" />
-            <CardTitle className="text-2xl">Check Your Email</CardTitle>
+            <CardTitle className="text-2xl">Contact Your Administrator</CardTitle>
             <p className="text-slate-400 mt-2">
-              We've sent a password reset link to your email address.
+              Self-service password reset is not available. Please contact your facility
+              administrator to have your credentials reissued.
             </p>
           </CardHeader>
           <CardContent>
@@ -70,7 +66,7 @@ export default function ForgotPasswordPage() {
           <p className="text-slate-400 mt-2">Enter your email to receive a reset link</p>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+          <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-4" noValidate>
             {error && (
               <div className="p-3 bg-news2-red/10 border border-news2-red/30 rounded-lg text-news2-red text-sm" role="alert">
                 {error}

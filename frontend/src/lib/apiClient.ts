@@ -1,11 +1,11 @@
 import Cookies from 'js-cookie';
-import type { LoginRequest, LoginResponse, RefreshRequest, RefreshResponse, LogoutRequest } from '@/types/auth.types';
+import type { LoginRequest, LoginResponse, RefreshRequest, RefreshResponse, LogoutRequest, User } from '@/types/auth.types';
 
 const ACCESS_TOKEN_KEY = 'rv_access_token';
 const REFRESH_TOKEN_KEY = 'rv_refresh_token';
 const USER_KEY = 'rv_user';
 
-const API_BASE = process.env['NEXT_PUBLIC_API_URL'] ?? '/api/v1';
+const API_BASE = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:4000/api/v1';
 
 export class ApiError extends Error {
   constructor(
@@ -19,22 +19,28 @@ export class ApiError extends Error {
   }
 }
 
-interface TokenResponse {
-  accessToken: string;
-  refreshToken: string;
-  user: User;
+interface ApiEnvelope<T> {
+  success: boolean;
+  statusCode: number;
+  code?: string;
+  message: string;
+  data: T;
+  meta?: unknown;
 }
 
-interface User {
-  id: string;
-  email: string;
-  role: 'ADMIN' | 'DOCTOR';
-  facilityId: string;
-  name: string;
-  bmdcRegNo?: string;
+let refreshPromise: Promise<LoginResponse> | null = null;
+
+const COOKIE_MAX_AGE = 86400;
+
+function writeCookie(name: string, value: string, maxAge: number): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; SameSite=Lax; max-age=${maxAge}`;
 }
 
-let refreshPromise: Promise<TokenResponse> | null = null;
+function expireCookie(name: string): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `${name}=; path=/; SameSite=Lax; max-age=0`;
+}
 
 function getAccessToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -47,27 +53,27 @@ function getRefreshToken(): string | null {
 }
 
 function setTokens(accessToken: string, refreshToken: string): void {
-  Cookies.set(ACCESS_TOKEN_KEY, accessToken, { secure: true, sameSite: 'lax', path: '/' });
-  Cookies.set(REFRESH_TOKEN_KEY, refreshToken, { secure: true, sameSite: 'lax', path: '/' });
+  writeCookie(ACCESS_TOKEN_KEY, accessToken, COOKIE_MAX_AGE);
+  writeCookie(REFRESH_TOKEN_KEY, refreshToken, COOKIE_MAX_AGE);
 }
 
 function clearTokens(): void {
-  Cookies.remove(ACCESS_TOKEN_KEY, { path: '/' });
-  Cookies.remove(REFRESH_TOKEN_KEY, { path: '/' });
-  Cookies.remove(USER_KEY, { path: '/' });
+  expireCookie(ACCESS_TOKEN_KEY);
+  expireCookie(REFRESH_TOKEN_KEY);
+  expireCookie(USER_KEY);
 }
 
 function getStoredUser(): User | null {
   if (typeof window === 'undefined') return null;
   const cookie = Cookies.get(USER_KEY);
-  return cookie ? JSON.parse(cookie) : null;
+  return cookie ? (JSON.parse(cookie) as User) : null;
 }
 
 function setStoredUser(user: User): void {
-  Cookies.set(USER_KEY, JSON.stringify(user), { secure: true, sameSite: 'lax', path: '/' });
+  writeCookie(USER_KEY, JSON.stringify(user), COOKIE_MAX_AGE);
 }
 
-async function refreshAccessToken(): Promise<TokenResponse> {
+async function refreshAccessToken(): Promise<LoginResponse> {
   if (refreshPromise) return refreshPromise;
 
   const refreshToken = getRefreshToken();
@@ -77,7 +83,7 @@ async function refreshAccessToken(): Promise<TokenResponse> {
     const response = await fetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({ refresh_token: refreshToken }),
     });
 
     if (!response.ok) {
@@ -85,7 +91,13 @@ async function refreshAccessToken(): Promise<TokenResponse> {
       throw new ApiError(response.status, 'REFRESH_FAILED', 'Token refresh failed');
     }
 
-    const data = await response.json();
+    const envelope = (await response.json()) as ApiEnvelope<LoginResponse>;
+    if (!envelope.success) {
+      clearTokens();
+      throw new ApiError(envelope.statusCode, envelope.code ?? 'REFRESH_FAILED', envelope.message);
+    }
+
+    const data = envelope.data;
     setTokens(data.accessToken, data.refreshToken);
     setStoredUser(data.user);
     return data;
@@ -139,7 +151,7 @@ async function request<T>(
   if (!response.ok) {
     let errorData: { code?: string; message?: string; details?: unknown } = {};
     try {
-      errorData = await response.json();
+      errorData = (await response.json()) as { code?: string; message?: string; details?: unknown };
     } catch {
       // Ignore parse errors
     }
@@ -152,7 +164,17 @@ async function request<T>(
   }
 
   if (response.status === 204) return undefined as T;
-  return response.json();
+
+  const envelope = (await response.json()) as ApiEnvelope<T>;
+  if (!envelope.success) {
+    throw new ApiError(
+      envelope.statusCode,
+      envelope.code ?? 'API_ERROR',
+      envelope.message
+    );
+  }
+
+  return envelope.data;
 }
 
 export const apiClient = {
@@ -175,12 +197,16 @@ export const apiClient = {
 };
 
 export const authApi = {
-  login: (email: string, password: string) =>
-    apiClient.post<TokenResponse>('/auth/login', { email, password }),
+  login: async (identifier: string, password: string): Promise<LoginResponse> => {
+    const data = await apiClient.post<LoginResponse>('/auth/login', { identifier, password });
+    setTokens(data.accessToken, data.refreshToken);
+    setStoredUser(data.user);
+    return data;
+  },
 
   logout: () => {
     const refreshToken = getRefreshToken();
-    return apiClient.post('/auth/logout', { refreshToken }).finally(clearTokens);
+    return apiClient.post('/auth/logout', { refresh_token: refreshToken }).finally(clearTokens);
   },
 
   getCurrentUser: (): User | null => getStoredUser(),
@@ -193,4 +219,4 @@ export const authApi = {
   },
 };
 
-export { API_BASE, type User, type TokenResponse, getAccessToken, type LoginRequest, type LoginResponse, type RefreshRequest, type RefreshResponse, type LogoutRequest };
+export { API_BASE, type User, getAccessToken, type LoginRequest, type LoginResponse, type RefreshRequest, type RefreshResponse, type LogoutRequest };

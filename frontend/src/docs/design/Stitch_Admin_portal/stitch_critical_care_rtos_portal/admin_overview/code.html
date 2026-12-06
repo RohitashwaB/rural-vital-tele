@@ -1,0 +1,261 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Overview — Rural Vitals Governance</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Admin Top Navigation Bar -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">admin_panel_settings</span>
+          </div>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rural Vitals — Admin Governance</h1>
+            <div class="flex items-center gap-gutter-sm">
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Healthy</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">ROLE: ADMIN</span>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label="Admin Navigation" class="flex flex-wrap items-center gap-gutter-sm">
+          <a href="#overview" aria-current="page" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg">Overview</a>
+          <a href="#users" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Users</a>
+          <a href="#devices" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Devices</a>
+          <a href="#rulesets" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Rulesets</a>
+          <a href="#sms" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">SMS</a>
+          <a href="#audit" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Audit</a>
+          <button type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-danger-container border border-danger rounded font-label text-label-lg hover:bg-danger-container">Logout</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Overview Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- 1. Core Service Health -->
+      <section aria-labelledby="health-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <h2 id="health-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Core Service Health</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/healthz</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-card items-stretch">
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">PostgreSQL</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-primary">Connected</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Latency: 4 ms</span>
+          </article>
+
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Redis Cache</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-primary">Operational</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Hit Rate: 98.4%</span>
+          </article>
+
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">WebSocket Streams</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface font-mono tabular-nums">14 Active</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">6 Facilities Online</span>
+          </article>
+
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Server Uptime</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface font-mono tabular-nums">19d 06h</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Mem: 412 MB / 2 GB</span>
+          </article>
+        </div>
+      </section>
+
+      <!-- 2. Facility Directory -->
+      <section aria-labelledby="facilities-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <h2 id="facilities-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Facility Directory</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/facilities</span>
+        </header>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-card">
+          <article class="bg-surface-container border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Kurigram District Hospital</span>
+              <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">DISTRICT_HOSPITAL · Kurigram</span>
+            </div>
+            <span class="px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">ACTIVE</span>
+          </article>
+
+          <article class="bg-surface-container border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Char Rajibpur UHC</span>
+              <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">UPAZILA_UHC · Char Rajibpur, Kurigram</span>
+            </div>
+            <span class="px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">ACTIVE</span>
+          </article>
+
+          <article class="bg-surface-container border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Mohongonj Union Subcentre</span>
+              <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">UNION_SUBCENTRE · Char Rajibpur</span>
+            </div>
+            <span class="px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">ACTIVE</span>
+          </article>
+
+          <article class="bg-surface-container border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Kodalkati Community Clinic</span>
+              <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">VILLAGE_CC · Kodalkati Ward 03</span>
+            </div>
+            <span class="px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">ACTIVE</span>
+          </article>
+        </div>
+      </section>
+
+      <!-- 3. Gateway Rejection Watch -->
+      <section aria-labelledby="rejections-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <h2 id="rejections-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Gateway Rejection Watch (24h)</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">sync_audit.gateway_rejections</span>
+        </header>
+
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-gutter-md">
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">INVALID_ECDSA_SIG</span>
+            <span data-design-text-token="title-lg" class="font-mono text-title-lg text-on-surface tabular-nums">0</span>
+          </div>
+          <div class="bg-danger-container border border-danger rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-danger-container">REVOKED_DEVICE</span>
+            <span data-design-text-token="title-lg" class="font-mono text-title-lg text-on-danger-container tabular-nums">2</span>
+          </div>
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">STALE_RULESET</span>
+            <span data-design-text-token="title-lg" class="font-mono text-title-lg text-on-surface tabular-nums">1</span>
+          </div>
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">CLOCK_SKEW</span>
+            <span data-design-text-token="title-lg" class="font-mono text-title-lg text-on-surface tabular-nums">0</span>
+          </div>
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">SCORE_MISMATCH</span>
+            <span data-design-text-token="title-lg" class="font-mono text-title-lg text-on-surface tabular-nums">0</span>
+          </div>
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">INVALID_PAYLOAD</span>
+            <span data-design-text-token="title-lg" class="font-mono text-title-lg text-on-surface tabular-nums">0</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+
+</body></html>

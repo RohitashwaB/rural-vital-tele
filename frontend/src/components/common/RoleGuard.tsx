@@ -1,10 +1,10 @@
 'use client';
 
-import { ReactNode, useEffect } from 'react';
+import type { ReactNode} from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRequireAuth } from '@/hooks/auth.hooks';
 import { Spinner } from '@/components/ui/spinner';
-import { cn } from '@/lib/utils';
 
 interface RoleGuardProps {
   children: ReactNode;
@@ -13,7 +13,7 @@ interface RoleGuardProps {
 }
 
 export function RoleGuard({ children, allowedRoles, fallback }: RoleGuardProps) {
-  const { user, isLoading, hasAccess } = useRequireAuth(allowedRoles);
+  const { isLoading, hasAccess } = useRequireAuth(allowedRoles);
   const router = useRouter();
 
   useEffect(() => {

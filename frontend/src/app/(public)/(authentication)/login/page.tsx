@@ -1,20 +1,30 @@
 'use client';
 
-import { AuthLayout } from '@/components/layouts/public';
 import { LoginForm } from '@/components/form/login-form';
-import { Logo } from '@/asset/svg/Logo';
 
 export default function LoginPage() {
   return (
-    <AuthLayout>
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Logo className="h-16 w-16 mx-auto mb-4" />
-          <h1 className="text-3xl font-bold text-white">Rural Vitals</h1>
-          <p className="text-slate-400 mt-2">NEWS2 Triage & Cryptographic Referral System</p>
-        </div>
+    <main className="bg-surface text-on-surface font-body min-h-[1024px] antialiased flex items-center justify-center p-gutter-xl">
+      <div className="w-full max-w-xl flex flex-col gap-gutter-lg">
         <LoginForm />
+
+        {/* Instant NFC Badge / QR Smart-Card Tap Sign-In Card */}
+        <section aria-labelledby="nfc-heading" className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div className="flex items-center gap-gutter-md">
+            <div className="w-12 h-12 rounded bg-primary/10 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-headline-md text-primary" aria-hidden="true">contactless</span>
+            </div>
+            <div className="flex flex-col">
+              <h2 id="nfc-heading" className="font-headline text-headline-md text-on-surface">Instant NFC Badge / QR Smart-Card Sign-In</h2>
+              <span className="font-body text-body-md text-on-surface-variant">Tap your registered smart card or badge to authenticate instantly.</span>
+            </div>
+          </div>
+          <p className="font-body text-body-md text-on-surface-variant">
+            This feature requires a registered NFC badge or QR code linked to your account.
+            Contact your facility administrator to enroll your credential.
+          </p>
+        </section>
       </div>
-    </AuthLayout>
+    </main>
   );
 }

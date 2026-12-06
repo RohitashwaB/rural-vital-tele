@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { patientApi } from '@/api';
-import type { Patient, VerificationResult } from '@/types';
+import type { Patient } from '@/types';
 
 export function usePatientClinicalView(patientId: string) {
   return useQuery({
@@ -15,10 +15,11 @@ export function usePatientClinicalView(patientId: string) {
 export function useCardLookup() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (cborBase64: string) => patientApi.verifyCard(cborBase64),
+    mutationFn: (data: { deviceId: string; cborBase64: string; signature: string; payloadSha256?: string }) =>
+      patientApi.verifyCard(data.deviceId, data.cborBase64, data.signature, data.payloadSha256),
     onSuccess: (result) => {
       if (result.valid && result.payload) {
-        queryClient.setQueryData(['patient-by-uid', result.payload.patient_uid], result.payload);
+        queryClient.setQueryData(['patient-by-uid', result.payload.patient_id], result.payload);
       }
     },
   });

@@ -1,27 +1,23 @@
 import { apiClient } from '@/lib/apiClient';
-import type { Referral, ReferralSummary } from '@/types';
+import type { Referral, ReferralSummary, PaginatedResponse } from '@/types';
 
 export const referralApi = {
   listReferrals: (params?: {
+    status?: 'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED';
+    tier?: 'RED' | 'YELLOW' | 'GREEN';
     facilityId?: string;
-    status?: string;
-    priority?: string;
+    facility?: string;
+    assignedDoctorId?: string;
     page?: number;
     limit?: number;
-  }) => apiClient.get<{ referrals: ReferralSummary[]; total: number }>('/referrals', { params }),
+  }) => apiClient.get<PaginatedResponse<ReferralSummary>>('/referrals', { params }),
 
   getReferral: (id: string) => apiClient.get<Referral>(`/referrals/${id}`),
 
   updateReferral: (id: string, data: {
-    status?: Referral['status'];
-    toFacilityId?: string;
-    toDoctorId?: string;
+    action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
+    assignedDoctorId?: string;
+    effectiveTier?: 'RED' | 'YELLOW' | 'GREEN';
     overrideReason?: string;
   }) => apiClient.patch<Referral>(`/referrals/${id}`, data),
-
-  resolveReferral: (id: string, data: {
-    status: 'ACCEPTED' | 'REJECTED' | 'COMPLETED';
-    toDoctorId?: string;
-    overrideReason?: string;
-  }) => apiClient.patch<Referral>(`/referrals/${id}/resolve`, data),
 };

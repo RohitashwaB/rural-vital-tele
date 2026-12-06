@@ -1,178 +1,169 @@
 'use client';
 
-import { DashboardHeader } from '@/components/layouts/dashboard';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
-import { Wifi, Database, AlertTriangle, Server, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useHealthzQuery, useFacilitiesQuery, useGatewayRejectionsQuery } from '@/hooks/admin.hooks';
+import type { Facility } from '@/types';
 
-const metrics = [
-  { label: 'Sync Status', value: 'Active', icon: RefreshCw, status: 'healthy' },
-  { label: 'Last Sync', value: '2 min ago', icon: Database, status: 'healthy' },
-  { label: 'Pending Mutations', value: '3', icon: AlertTriangle, status: 'warning' },
-  { label: 'Failed Mutations', value: '0', icon: AlertTriangle, status: 'healthy' },
-  { label: 'JWKS Freshness', value: 'Fresh', icon: Wifi, status: 'healthy' },
-  { label: 'Formulary Freshness', value: 'Fresh', icon: Database, status: 'healthy' },
-];
+const REJECTION_CATEGORIES = [
+  'INVALID_ECDSA_SIG',
+  'REVOKED_DEVICE',
+  'STALE_RULESET',
+  'CLOCK_SKEW',
+  'SCORE_MISMATCH',
+  'INVALID_PAYLOAD',
+] as const;
 
-const gatewayRejections = [
-  { timestamp: '2026-12-01 10:23:45', endpoint: '/patients/verify-card', reason: 'INVALID_SIGNATURE', facility: 'Rural UHC-1', patientUid: 'RV-2026-001' },
-  { timestamp: '2026-12-01 09:15:22', endpoint: '/patients/verify-card', reason: 'REVOKED_KEY', facility: 'UZHC-3', patientUid: 'RV-2026-045' },
-  { timestamp: '2026-12-01 08:42:10', endpoint: '/referrals', reason: 'EXPIRED_TIMESTAMP', facility: 'DH-2', patientUid: 'RV-2026-012' },
-  { timestamp: '2026-12-01 07:30:05', endpoint: '/patients/verify-card', reason: 'MALFORMED_CBOR', facility: 'MCWC-1', patientUid: 'RV-2026-078' },
-  { timestamp: '2026-12-01 06:18:33', endpoint: '/prescriptions', reason: 'RATE_LIMIT', facility: 'CC-4', patientUid: 'RV-2026-033' },
-];
+function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  if (days > 0) return `${days}d ${String(hours).padStart(2, '0')}h`;
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+}
 
-const reasonColors = {
-  INVALID_SIGNATURE: 'news2-red',
-  REVOKED_KEY: 'news2-red',
-  EXPIRED_TIMESTAMP: 'news2-yellow',
-  MALFORMED_CBOR: 'news2-yellow',
-  RATE_LIMIT: 'news2-yellow',
-} as const;
+function formatMemory(rssMb: number, heapUsedMb: number): string {
+  if (!Number.isFinite(rssMb)) return '—';
+  const rss = rssMb >= 1024 ? `${(rssMb / 1024).toFixed(2)} GB` : `${Math.round(rssMb)} MB`;
+  const heap = Number.isFinite(heapUsedMb) ? `${Math.round(heapUsedMb)} MB` : '—';
+  return `RSS: ${rss} · Heap: ${heap}`;
+}
 
-export default function AdminDashboardPage() {
+export default function AdminOverviewPage() {
+  const { data: health } = useHealthzQuery();
+  const { data: facilitiesData } = useFacilitiesQuery();
+  const { data: rejectionsData } = useGatewayRejectionsQuery({ limit: 500 });
+
+  const rejectionCounts: Record<string, number> = {};
+  for (const category of REJECTION_CATEGORIES) rejectionCounts[category] = 0;
+  for (const rejection of rejectionsData?.data ?? []) {
+    const reason = rejection.rejectionReason;
+    if (reason in rejectionCounts) {
+      rejectionCounts[reason] = (rejectionCounts[reason] ?? 0) + 1;
+    }
+  }
+
+  const dbConnected = (health?.database ?? '').toLowerCase() === 'connected' || (health?.database ?? '').toLowerCase() === 'up';
+  const redisConnected = (health?.redis ?? '').toLowerCase() === 'connected' || (health?.redis ?? '').toLowerCase() === 'operational' || (health?.redis ?? '').toLowerCase() === 'up';
+
+  const facilities = (facilitiesData?.data ?? []);
+  const tierOrder = ['VILLAGE_CC', 'UNION_SUBCENTRE', 'UPAZILA_UHC', 'DISTRICT_HOSPITAL'];
+  const tierLabels: Record<string, string> = {
+    VILLAGE_CC: 'Village Community Clinic',
+    UNION_SUBCENTRE: 'Union Subcentre',
+    UPAZILA_UHC: 'Upazila Health Complex',
+    DISTRICT_HOSPITAL: 'District Hospital',
+  };
+  const featuredFacilities = tierOrder
+    .map((tier) => facilities.find((f) => f.tierLevel === tier))
+    .filter((f): f is Facility => Boolean(f));
+
   return (
-    <div className="space-y-6">
-      <DashboardHeader
-        title="System Health"
-        subtitle="Sync telemetry, gateway rejection metrics & JWKS freshness"
-      />
+    <div className="flex flex-col gap-gutter-xl">
+      {/* 1. Core Service Health */}
+      <section aria-labelledby="health-heading" className="flex flex-col gap-gutter-md">
+        <div className="flex items-center justify-between gap-gutter-md">
+          <h2 id="health-heading" className="font-headline text-headline-md text-on-surface">Core Service Health</h2>
+          <span className="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/healthz</span>
+        </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {metrics.map((metric, index) => (
-          <Card key={index} className="bg-slate-800/50 border-slate-700">
-            <CardContent className="p-6">
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="text-sm text-slate-400">{metric.label}</p>
-                  <p className="text-2xl font-bold text-white mt-1">{metric.value}</p>
-                </div>
-                <div className={cn(
-                  'w-12 h-12 rounded-lg flex items-center justify-center',
-                  metric.status === 'healthy' ? 'bg-news2-green/20' : 'bg-news2-yellow/20'
-                )}>
-                  <metric.icon className={cn('h-6 w-6', metric.status === 'healthy' ? 'text-news2-green' : 'text-news2-yellow')} />
-                </div>
-              </div>
-            </CardContent>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-card items-stretch">
+          <Card variant="outlined" className="p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span className="font-label text-label-md text-on-surface-variant">PostgreSQL</span>
+            <span className={cn('font-title text-title-lg', dbConnected ? 'text-primary' : 'text-danger')}>
+              {health ? (dbConnected ? 'Connected' : health.database) : 'Checking…'}
+            </span>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {health ? `Status: ${health.status}` : 'Awaiting telemetry'}
+            </span>
           </Card>
-        ))}
-      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="bg-slate-800/50 border-slate-700">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Server className="h-5 w-5 text-deep-teal" />
-              Gateway Rejection Metrics (Last 24h)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-700 text-left text-slate-400">
-                    <th className="pb-3 font-medium">Time</th>
-                    <th className="pb-3 font-medium">Endpoint</th>
-                    <th className="pb-3 font-medium">Reason</th>
-                    <th className="pb-3 font-medium">Facility</th>
-                    <th className="pb-3 font-medium">Patient UID</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gatewayRejections.map((rejection, index) => (
-                    <tr key={index} className="border-b border-slate-700/50 hover:bg-slate-800/50">
-                      <td className="py-3 font-mono text-slate-300">{rejection.timestamp}</td>
-                      <td className="py-3 text-white">{rejection.endpoint}</td>
-                      <td className="py-3">
-                        <Badge variant={reasonColors[rejection.reason as keyof typeof reasonColors] as any}>
-                          {rejection.reason}
-                        </Badge>
-                      </td>
-                      <td className="py-3 text-slate-300">{rejection.facility}</td>
-                      <td className="py-3 font-mono text-slate-400">{rejection.patientUid}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+          <Card variant="outlined" className="p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span className="font-label text-label-md text-on-surface-variant">Redis Cache</span>
+            <span className={cn('font-title text-title-lg', redisConnected ? 'text-primary' : 'text-danger')}>
+              {health ? (redisConnected ? 'Operational' : health.redis) : 'Checking…'}
+            </span>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {health ? `Pub/Sub: ${health.redis}` : 'Awaiting telemetry'}
+            </span>
+          </Card>
 
-        <Card className="bg-slate-800/50 border-slate-700">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Wifi className="h-5 w-5 text-deep-teal" />
-              JWKS & Formulary Cache Status
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <Wifi className="h-5 w-5 text-news2-green" />
-                  <span className="font-medium text-white">JWKS Cache</span>
-                </div>
-                <Badge variant="news2-green">Fresh</Badge>
-              </div>
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <p className="text-slate-400">Keys Cached</p>
-                  <p className="text-white font-mono">12</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Revoked Keys</p>
-                  <p className="text-white font-mono">2</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Last Fetched</p>
-                  <p className="text-white font-mono">2h 15m ago</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Expires In</p>
-                  <p className="text-white font-mono">4d 21h</p>
-                </div>
-              </div>
-            </div>
+          <Card variant="outlined" className="p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span className="font-label text-label-md text-on-surface-variant">WebSocket Streams</span>
+            <span className="font-title text-title-lg text-on-surface font-mono tabular-nums">
+              {health ? `${health.websocketClients} Active` : '— Active'}
+            </span>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {facilities.length} Facilities Online
+            </span>
+          </Card>
 
-            <div className="bg-slate-900/50 border border-slate-700 rounded-lg p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <Database className="h-5 w-5 text-news2-green" />
-                  <span className="font-medium text-white">Formulary Cache</span>
-                </div>
-                <Badge variant="news2-green">Fresh</Badge>
-              </div>
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <p className="text-slate-400">Drugs Cached</p>
-                  <p className="text-white font-mono">247</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Categories</p>
-                  <p className="text-white font-mono">12</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Last Fetched</p>
-                  <p className="text-white font-mono">1d 3h ago</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Expires In</p>
-                  <p className="text-white font-mono">28d 21h</p>
-                </div>
-              </div>
-            </div>
+          <Card variant="outlined" className="p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <span className="font-label text-label-md text-on-surface-variant">Server Uptime</span>
+            <span className="font-title text-title-lg text-on-surface font-mono tabular-nums">
+              {health ? formatUptime(health.uptimeSeconds) : '—'}
+            </span>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {health ? formatMemory(health.memory.rssMb, health.memory.heapUsedMb) : 'Mem: —'}
+            </span>
+          </Card>
+        </div>
+      </section>
 
-            <Button variant="outline" className="w-full" disabled>
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Force Cache Refresh
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      {/* 2. Facility Directory */}
+      <section aria-labelledby="facilities-heading" className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <h2 id="facilities-heading" className="font-headline text-headline-md text-on-surface">Facility Directory</h2>
+          <span className="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/facilities</span>
+        </header>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-card">
+          {featuredFacilities.length > 0 ? (
+            featuredFacilities.map((facility) => (
+              <Card variant="filled" key={facility.facilityId} className="p-gutter-md flex items-center justify-between gap-gutter-md">
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-title text-title-md text-on-surface">{facility.name}</span>
+                  <span className="font-body text-body-md text-on-surface-variant">
+                    {tierLabels[facility.tierLevel] ?? facility.tierLevel} · {facility.upazila}, {facility.district}
+                  </span>
+                </div>
+                <Badge variant={facility.isActive ? 'success' : 'error'}>{facility.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge>
+              </Card>
+            ))
+          ) : (
+            <p className="font-body text-body-md text-on-surface-variant md:col-span-2">No active facilities reported.</p>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Gateway Rejection Watch */}
+      <section aria-labelledby="rejections-heading" className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <h2 id="rejections-heading" className="font-headline text-headline-md text-on-surface">Gateway Rejection Watch (24h)</h2>
+          <span className="font-mono text-mono-sm text-on-surface-variant">sync_audit.gateway_rejections</span>
+        </header>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-gutter-md">
+          {REJECTION_CATEGORIES.map((category) => {
+            const count = rejectionCounts[category] ?? 0;
+            const isAlert = count > 0 && category === 'REVOKED_DEVICE';
+            return (
+              <Card
+                key={category}
+                variant={isAlert ? 'filled' : 'outlined'}
+                className={cn('p-gutter-md flex flex-col gap-gutter-xs', isAlert && 'bg-danger-container border-danger')}
+              >
+                <span className={cn('font-mono text-mono-sm', isAlert ? 'text-on-danger-container' : 'text-on-surface-variant')}>{category}</span>
+                <span className={cn('font-mono text-title-lg tabular-nums', isAlert ? 'text-on-danger-container' : 'text-on-surface')}>
+                  {count}
+                </span>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

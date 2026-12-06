@@ -7,3 +7,5 @@ export * from './referral.api';
 export * from './prescription.api';
 export * from './sync.api';
 export * from './sms.api';
+export * from './facility.api';
+export * from './health.api';

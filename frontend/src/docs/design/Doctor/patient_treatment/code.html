@@ -1,0 +1,450 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patient Treatment — RVT Doctor Workstation</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Persistent Top Patient Header Bar -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <a href="#patient-roll" aria-label="Back to Patient Roll" class="inline-flex items-center justify-center gap-gutter-xs min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label transition-colors duration-state-change ease-state-change hover:bg-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+            <span data-design-text-token="label-lg" class="text-label-lg">Roll</span>
+          </a>
+
+          <div class="flex flex-col">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">ID: RVT-88412</span>
+              <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rahima Begum</h1>
+              <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">64 yrs · Female · Kodalkati</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <!-- COMPONENT: badge-error -->
+              <span id="header-severity-badge" data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-danger text-on-danger rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">emergency</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">RED — NEWS2: 9</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">RTOS Queue: 12:18</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-md">
+          <button id="escalate-btn" type="button" class="inline-flex items-center justify-center gap-gutter-sm min-h-12 px-gutter-lg py-gutter-sm bg-danger-container text-on-danger-container border border-danger rounded font-label transition-colors duration-state-change ease-state-change hover:bg-danger hover:text-on-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">priority_high</span>
+            <span data-design-text-token="label-lg" class="text-label-lg">Emergency Override / Escalate</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Clinical Workspace -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+      <!-- Left Column: Live Vitals Monitor & Clinical Context -->
+      <section aria-label="Live Vitals and Clinical Context" class="lg:col-span-5 flex flex-col gap-gutter-card">
+
+        <!-- Allergies Alert Strip -->
+        <div role="alert" class="bg-warning-container border border-warning-accent rounded-md p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-title-lg text-on-warning-container shrink-0" aria-hidden="true">warning</span>
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-warning-container">ALLERGY ALERT</span>
+            <span data-design-text-token="body-md" class="text-body-md text-on-warning-container">Penicillin (Anaphylaxis) · Sulfa Drugs</span>
+          </div>
+        </div>
+
+        <!-- Live Vitals Monitor Card -->
+        <!-- COMPONENT: card-outlined -->
+        <article data-component-id="card-outlined" data-component-type="card" data-component-variant="outlined" class="bg-surface-lowest text-on-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Live Vitals Monitor</h2>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">ECDSA P-256 Verified</span>
+          </header>
+
+          <div class="grid grid-cols-2 gap-gutter-md">
+            <!-- SpO2 (Abnormal Red) -->
+            <div class="bg-danger-container border border-danger rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-danger-container">SpO₂</span>
+              <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-danger-container tabular-nums">88%</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-danger-container tabular-nums">Critical (&lt;92%)</span>
+            </div>
+
+            <!-- Heart Rate (Abnormal Red) -->
+            <div class="bg-danger-container border border-danger rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-danger-container">Heart Rate</span>
+              <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-danger-container tabular-nums">114 bpm</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-danger-container tabular-nums">Tachycardia</span>
+            </div>
+
+            <!-- Temperature (Abnormal Amber) -->
+            <div class="bg-warning-container border border-warning-accent rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-warning-container">Temperature</span>
+              <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-warning-container tabular-nums">39.2 °C</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-warning-container tabular-nums">High Fever</span>
+            </div>
+
+            <!-- Blood Pressure -->
+            <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Blood Pressure</span>
+              <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-surface tabular-nums">96/62</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">mmHg · BLE Cuff</span>
+            </div>
+
+            <!-- Resp Rate (Abnormal Red) -->
+            <div class="bg-danger-container border border-danger rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-danger-container">Resp Rate</span>
+              <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-danger-container tabular-nums">26 /min</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-danger-container tabular-nums">Tachypnea</span>
+            </div>
+
+            <!-- Consciousness -->
+            <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">ACVPU</span>
+              <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-surface tabular-nums">CONFUSION</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">SQI: 94/100</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Chief Complaint & Historical Visit Summary -->
+        <article data-component-id="card-outlined" data-component-type="card" data-component-variant="outlined" class="bg-surface-lowest text-on-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Chief Complaint (HCW Report)</h3>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">
+              Acute dyspnea, productive cough (3 days), high fever, and new-onset confusion noted at Kodalkati Community Clinic.
+            </p>
+          </div>
+          <div class="border-t border-outline pt-gutter-md flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Prior Visit Summary</h3>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant tabular-nums">
+              14 Oct 2026 · COPD Exacerbation (J44.1) · Salbutamol Nebulizer · Char Rajibpur UHC
+            </p>
+          </div>
+        </article>
+
+      </section>
+
+      <!-- Right Column: Zero-Typing Clinical Entry & Auto-Print Rx Preview -->
+      <section aria-label="Zero-Typing Clinical Ordering" class="lg:col-span-7 flex flex-col gap-gutter-card">
+
+        <!-- 1. ICD-10 Diagnosis Selector -->
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">1. ICD-10 Diagnosis</h2>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-primary">Zero-Typing Select</span>
+          </div>
+
+          <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Search / Select ICD-10 Code</span>
+            <select id="icd10-select" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container">
+              <option value="J18.9 — Pneumonia, unspecified" selected>J18.9 — Pneumonia, unspecified</option>
+              <option value="J96.0 — Acute respiratory failure">J96.0 — Acute respiratory failure</option>
+              <option value="A41.9 — Sepsis, unspecified organism">A41.9 — Sepsis, unspecified organism</option>
+              <option value="I21.9 — Acute myocardial infarction">I21.9 — Acute myocardial infarction</option>
+              <option value="J44.1 — COPD with acute exacerbation">J44.1 — COPD with acute exacerbation</option>
+            </select>
+          </label>
+
+          <!-- Pinned Common Emergency Codes -->
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Pinned:</span>
+            <button type="button" data-icd-chip="J18.9 — Pneumonia, unspecified" class="min-h-10 px-gutter-md bg-primary-container text-on-primary-container border border-primary rounded-full font-label text-label-md">J18.9 Pneumonia</button>
+            <button type="button" data-icd-chip="J96.0 — Acute respiratory failure" class="min-h-10 px-gutter-md bg-surface-container text-on-surface border border-outline rounded-full font-label text-label-md hover:bg-primary-container">J96.0 Resp Failure</button>
+            <button type="button" data-icd-chip="A41.9 — Sepsis, unspecified organism" class="min-h-10 px-gutter-md bg-surface-container text-on-surface border border-outline rounded-full font-label text-label-md hover:bg-primary-container">A41.9 Sepsis</button>
+          </div>
+        </article>
+
+        <!-- 2. Diagnostic Lab & Imaging Test Selector -->
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">2. Diagnostic Tests</h2>
+            <div class="inline-flex rounded border border-outline overflow-hidden">
+              <button type="button" id="priority-stat" class="min-h-10 px-gutter-md bg-danger text-on-danger font-label text-label-md">STAT</button>
+              <button type="button" id="priority-routine" class="min-h-10 px-gutter-md bg-surface-lowest text-on-surface font-label text-label-md">Routine</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-gutter-sm" id="test-chips">
+            <button type="button" data-test-chip="CBC" data-active="true" class="min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-md">CBC</button>
+            <button type="button" data-test-chip="Chest X-Ray" data-active="true" class="min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-md">Chest X-Ray</button>
+            <button type="button" data-test-chip="ABG" data-active="true" class="min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-md">ABG</button>
+            <button type="button" data-test-chip="ECG" data-active="false" class="min-h-12 px-gutter-md bg-surface-container text-on-surface border border-outline rounded font-label text-label-md hover:bg-primary-container">ECG</button>
+            <button type="button" data-test-chip="Troponin" data-active="false" class="min-h-12 px-gutter-md bg-surface-container text-on-surface border border-outline rounded font-label text-label-md hover:bg-primary-container">Troponin</button>
+            <button type="button" data-test-chip="CT Chest" data-active="false" class="min-h-12 px-gutter-md bg-surface-container text-on-surface border border-outline rounded font-label text-label-md hover:bg-primary-container">CT Chest</button>
+          </div>
+        </article>
+
+        <!-- 3. Formulary Medication Selector -->
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">3. Formulary Medication</h2>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-danger-container">Penicillin Excluded</span>
+          </div>
+
+          <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Essential Formulary Drug</span>
+            <select id="med-select" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container">
+              <option value="Azithromycin 500mg Tab · 1+0+0 · 5 Days · Oral" selected>Azithromycin 500mg Tab (Macrolide · Penicillin-Safe)</option>
+              <option value="Ceftriaxone 1g IV · 1+0+1 · 5 Days · IV">Ceftriaxone 1g IV Vial (Caution Check)</option>
+              <option value="Paracetamol 500mg Tab · 1+1+1 · 5 Days · Oral">Paracetamol 500mg Tab (Antipyretic)</option>
+              <option value="Salbutamol 2.5mg Neb · 1+1+1 · 3 Days · Inhalation">Salbutamol 2.5mg Nebulizer Solution</option>
+            </select>
+          </label>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
+            <div class="bg-surface-container border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Schedule</span>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">1+0+0 (OD)</span>
+            </div>
+            <div class="bg-surface-container border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Duration</span>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">5 Days</span>
+            </div>
+            <div class="bg-surface-container border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Meal &amp; Route</span>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">After Meal · Oral</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 4. Clinical Notes & Advice (Typed) -->
+        <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">4. Clinical Notes &amp; Advice</h2>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Printed on Rx Slip</span>
+          </div>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Instructions, Warning Signs &amp; Follow-Up</span>
+            <textarea id="clinical-notes-input" rows="3" placeholder="Type patient instructions, danger signs to return immediately, and follow-up advice..." class="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container">Maintain hydration, complete full 5-day course, return immediately if SpO2 drops or breathing worsens.</textarea>
+          </label>
+        </article>
+
+        <!-- 5. Live Auto-Print Prescription Slip Preview & Submit CTA -->
+        <article class="bg-surface-lowest border border-primary rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-outline pb-gutter-md">
+            <div class="flex items-center gap-gutter-md">
+              <span class="material-symbols-outlined text-headline-md text-primary" aria-hidden="true">qr_code_2</span>
+              <div class="flex flex-col">
+                <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Auto-Print Prescription Slip</h2>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">RX-4829 · 05 Dec 2026 00:52</span>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">Dr. T. Islam · BMDC A-48219</span>
+          </header>
+
+          <div class="bg-surface-container rounded p-gutter-md flex flex-col gap-gutter-sm">
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface" id="rx-diag-preview">
+              Dx: J18.9 — Pneumonia, unspecified
+            </p>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface" id="rx-tests-preview">
+              Tests (STAT): CBC, Chest X-Ray, ABG
+            </p>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface" id="rx-med-preview">
+              Rx: Azithromycin 500mg Tab · 1+0+0 · 5 Days · Oral
+            </p>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant" id="rx-notes-preview">
+              Notes: Maintain hydration, complete full 5-day course, return immediately if SpO2 drops or breathing worsens.
+            </p>
+          </div>
+
+          <div id="rx-status-banner" class="hidden bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">print</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-primary-container">Prescription RX-4829 queued for thermal print &amp; referral marked COMPLETED.</span>
+          </div>
+
+          <button id="prescribe-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-14 px-gutter-lg py-gutter-md bg-primary text-on-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">print</span>
+            <span data-design-text-token="label-lg" class="text-label-lg">Complete &amp; Auto-Print Prescription</span>
+          </button>
+        </article>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const icdSelect = document.getElementById('icd10-select');
+      const medSelect = document.getElementById('med-select');
+      const diagPreview = document.getElementById('rx-diag-preview');
+      const testsPreview = document.getElementById('rx-tests-preview');
+      const medPreview = document.getElementById('rx-med-preview');
+      let priority = 'STAT';
+
+      function updateTestsPreview() {
+        const active = Array.from(document.querySelectorAll('[data-test-chip][data-active="true"]'))
+          .map((btn) => btn.dataset.testChip);
+        testsPreview.textContent = 'Tests (' + priority + '): ' + (active.length ? active.join(', ') : 'None');
+      }
+
+      document.querySelectorAll('[data-icd-chip]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          icdSelect.value = chip.dataset.icdChip;
+          diagPreview.textContent = 'Dx: ' + icdSelect.value;
+        });
+      });
+
+      icdSelect.addEventListener('change', () => {
+        diagPreview.textContent = 'Dx: ' + icdSelect.value;
+      });
+
+      medSelect.addEventListener('change', () => {
+        medPreview.textContent = 'Rx: ' + medSelect.value;
+      });
+
+      document.querySelectorAll('[data-test-chip]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const isActive = chip.dataset.active === 'true';
+          chip.dataset.active = isActive ? 'false' : 'true';
+          chip.classList.toggle('bg-primary', !isActive);
+          chip.classList.toggle('text-on-primary', !isActive);
+          chip.classList.toggle('bg-surface-container', isActive);
+          chip.classList.toggle('text-on-surface', isActive);
+          chip.classList.toggle('border', isActive);
+          chip.classList.toggle('border-outline', isActive);
+          updateTestsPreview();
+        });
+      });
+
+      const statBtn = document.getElementById('priority-stat');
+      const routineBtn = document.getElementById('priority-routine');
+      statBtn.addEventListener('click', () => {
+        priority = 'STAT';
+        statBtn.className = 'min-h-10 px-gutter-md bg-danger text-on-danger font-label text-label-md';
+        routineBtn.className = 'min-h-10 px-gutter-md bg-surface-lowest text-on-surface font-label text-label-md';
+        updateTestsPreview();
+      });
+      routineBtn.addEventListener('click', () => {
+        priority = 'Routine';
+        routineBtn.className = 'min-h-10 px-gutter-md bg-primary text-on-primary font-label text-label-md';
+        statBtn.className = 'min-h-10 px-gutter-md bg-surface-lowest text-on-surface font-label text-label-md';
+        updateTestsPreview();
+      });
+
+      const notesInput = document.getElementById('clinical-notes-input');
+      const notesPreview = document.getElementById('rx-notes-preview');
+      if (notesInput && notesPreview) {
+        notesInput.addEventListener('input', () => {
+          const val = notesInput.value.trim();
+          notesPreview.textContent = 'Notes: ' + (val || 'None');
+        });
+      }
+
+      const prescribeBtn = document.getElementById('prescribe-btn');
+      const statusBanner = document.getElementById('rx-status-banner');
+      prescribeBtn.addEventListener('click', () => {
+        statusBanner.classList.remove('hidden');
+        statusBanner.classList.add('flex');
+      });
+    })();
+  </script>
+
+
+</body></html>

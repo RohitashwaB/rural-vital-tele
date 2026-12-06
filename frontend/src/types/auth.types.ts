@@ -1,57 +1,88 @@
 export interface User {
-  id: string;
-  email: string;
-  role: 'ADMIN' | 'DOCTOR';
-  facilityId: string;
-  name: string;
-  bmdcRegNo?: string;
+  userId: string;
+  username: string;
+  fullName: string;
+  role: 'ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
+  facilityId: string | null;
+  facilityName: string | null;
+  bmdcRegNo: string | null;
+  email?: string;
+  phoneE164?: string;
+  isActive: boolean;
   createdAt: string;
   updatedAt: string;
-  isActive: boolean;
 }
 
 export interface Facility {
-  id: string;
+  facilityId: string;
+  facilityCode: string;
   name: string;
-  code: string;
+  tierLevel: 'VILLAGE_CC' | 'UNION_SUBCENTRE' | 'UPAZILA_UHC' | 'DISTRICT_HOSPITAL';
+  upazila: string;
   district: string;
   division: string;
-  facilityType: 'UHC' | 'UZHC' | 'DH' | 'MCWC' | 'CC' | 'OTHER';
+  latitude: number | null;
+  longitude: number | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  syncSeq: string;
 }
 
 export interface LoginRequest {
-  email: string;
+  identifier?: string;
+  username?: string;
   password: string;
+  device_fingerprint?: string;
 }
 
 export interface LoginResponse {
   accessToken: string;
   refreshToken: string;
+  tokenType: 'Bearer';
+  accessTokenExpiresIn: number;
+  refreshTokenExpiresAt: string;
   user: User;
+  access_token: string;
+  refresh_token: string;
+  role: 'ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
 }
 
 export interface RefreshRequest {
-  refreshToken: string;
+  refresh_token: string;
+  device_fingerprint?: string;
 }
 
 export interface RefreshResponse {
   accessToken: string;
   refreshToken: string;
+  tokenType: 'Bearer';
+  accessTokenExpiresIn: number;
+  refreshTokenExpiresAt: string;
   user: User;
+  access_token: string;
+  refresh_token: string;
+  role: 'ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
 }
 
 export interface LogoutRequest {
-  refreshToken: string;
+  refresh_token: string;
+}
+
+export interface LogoutResponse {
+  revoked: boolean;
 }
 
 export interface JwtPayload {
   sub: string;
-  email: string;
-  role: 'ADMIN' | 'DOCTOR';
+  userId: string;
+  role: 'ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
   facilityId: string;
+  username: string;
+  fullName: string;
   iat: number;
   exp: number;
+  iss: string;
+  aud: string;
+  jti: string;
 }
