@@ -1,171 +1,186 @@
 'use client';
 
-import { useState } from 'react';
-import { DashboardHeader } from '@/components/layouts/dashboard';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { RulesetEditorForm } from '@/components/form/ruleset-editor-form';
-import { Plus, FileText, Clock, CheckCircle } from 'lucide-react';
-import type { RulesetPublishData } from '@/types';
-
-const mockRulesets = [
-  { id: '1', version: 3, publishedAt: '2026-11-20', isActive: true, signedBy: 'admin@rural-vitals.test' },
-  { id: '2', version: 2, publishedAt: '2026-10-15', isActive: false, signedBy: 'admin@rural-vitals.test' },
-  { id: '3', version: 1, publishedAt: '2026-09-01', isActive: false, signedBy: 'admin@rural-vitals.test' },
-];
+import { useRuleset, useRulesets, usePublishRuleset } from '@/hooks/admin.hooks';
+import type { News2Thresholds, Ruleset } from '@/types';
 
 export default function AdminRulesetsPage() {
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { data: activeRulesetData } = useRuleset();
+  const { data: rulesetsData } = useRulesets();
+  const publishMutation = usePublishRuleset();
 
-  const handleSubmit = async (data: RulesetPublishData) => {
-    setIsSubmitting(true);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    setIsSubmitting(false);
-    setDialogOpen(false);
+  const activeRuleset = activeRulesetData;
+  const rulesets = (rulesetsData)?.data || [];
+
+  const handlePublish = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const versionTag = formData.get('versionTag') as string;
+    const singleParamRed = formData.get('singleParamRed') === 'true';
+    const redScoreThreshold = parseInt(formData.get('redScoreThreshold') as string, 10);
+    const yellowScoreThreshold = parseInt(formData.get('yellowScoreThreshold') as string, 10);
+    const adminSignatureB64 = formData.get('adminSignatureB64') as string;
+
+    const thresholds: News2Thresholds = {
+      redScoreThreshold,
+      yellowScoreThreshold,
+      singleParamRed,
+    };
+
+    await publishMutation.mutateAsync({
+      versionTag,
+      thresholds,
+      adminSignatureB64,
+    });
   };
 
   return (
-    <div className="space-y-6">
-      <DashboardHeader
-        title="NEWS2 Ruleset Editor"
-        subtitle="Edit, Cryptographically Sign & Publish Versioned NEWS2 Rulesets"
-        actions={
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            Create New Version
-          </Button>
-        }
-      />
+    <div className="flex flex-col gap-gutter-xl">
+      {/* Active Ruleset Banner */}
+      <section aria-labelledby="active-ruleset-heading" className="bg-surface-lowest border border-primary rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+        <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-sm">
+            <h2 id="active-ruleset-heading" className="font-headline text-headline-md text-on-surface">
+              Active Ruleset: {activeRuleset?.versionTag || 'NEWS2-BD-1.0.0'}
+            </h2>
+            <Badge variant="success">ACTIVE</Badge>
+          </div>
+          <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+            Published {activeRuleset?.publishedAt ? new Date(activeRuleset.publishedAt).toLocaleDateString() : '01 Nov 2026'}
+          </span>
+        </div>
 
-      <Card className="bg-slate-800/50 border-slate-700">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-deep-teal" />
-            Published Rulesets
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {mockRulesets.map((ruleset) => (
-              <div key={ruleset.id} className="flex items-center justify-between p-4 bg-slate-800/50 border border-slate-700 rounded-lg">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 bg-deep-teal/20 rounded-lg flex items-center justify-center">
-                    <span className="text-2xl font-bold text-deep-teal">v{ruleset.version}</span>
-                  </div>
-                  <div>
-                    <p className="font-medium text-white">NEWS2 Ruleset v{ruleset.version}</p>
-                    <p className="text-sm text-slate-400">Signed by {ruleset.signedBy}</p>
-                  </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
+          <Card variant="filled" className="bg-danger-container border border-danger rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-danger-container">RED Threshold</span>
+            <span className="font-mono text-mono-lg text-on-danger-container tabular-nums">
+              ≥ {activeRuleset?.thresholds?.redScoreThreshold || 7} (or Single Param 3)
+            </span>
+          </Card>
+          <Card variant="filled" className="bg-warning-container border border-warning-accent rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-warning-container">YELLOW Threshold</span>
+            <span className="font-mono text-mono-lg text-on-warning-container tabular-nums">
+              {activeRuleset?.thresholds?.yellowScoreThreshold || 5} – {((activeRuleset?.thresholds?.redScoreThreshold || 7) - 1)}
+            </span>
+          </Card>
+          <Card variant="filled" className="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface-variant">SHA-256 Digest</span>
+            <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+              {activeRuleset?.sha256Digest || 'e3b0c44298fc1c14…991b7852b855'}
+            </span>
+          </Card>
+        </div>
+      </section>
+
+      {/* Publish New Ruleset Version */}
+      <section aria-labelledby="publish-heading" className="bg-surface-lowest border border-outline rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+        <h2 id="publish-heading" className="font-headline text-headline-md text-on-surface">Publish New Signed Ruleset</h2>
+
+        <form id="ruleset-form" onSubmit={(e) => void handlePublish(e)} className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface-variant">Version Tag</span>
+            <input
+              name="versionTag"
+              type="text"
+              placeholder="NEWS2-BD-1.1.0"
+              required
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-sm"
+            />
+          </label>
+
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface-variant">Single Parameter Red Override</span>
+            <select
+              name="singleParamRed"
+              required
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md"
+            >
+              <option value="true" selected>Enabled (true)</option>
+              <option value="false">Disabled (false)</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface-variant">Red Score Threshold (1–20)</span>
+            <input
+              name="redScoreThreshold"
+              type="number"
+              defaultValue="7"
+              min="1"
+              max="20"
+              required
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-md tabular-nums"
+            />
+          </label>
+
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface-variant">Yellow Score Threshold (&lt; Red)</span>
+            <input
+              name="yellowScoreThreshold"
+              type="number"
+              defaultValue="5"
+              min="1"
+              max="19"
+              required
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-md tabular-nums"
+            />
+          </label>
+
+          <label className="md:col-span-2 flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface-variant">Admin Cryptographic Signature (Base64)</span>
+            <input
+              name="adminSignatureB64"
+              type="text"
+              placeholder="admin_signature_b64"
+              required
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-sm"
+            />
+          </label>
+
+          <div id="ruleset-feedback" className="hidden md:col-span-2 bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
+            <span className="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">check_circle</span>
+            <span className="font-label text-label-lg text-on-primary-container">New ruleset signed and activated across gateway and edge sync.</span>
+          </div>
+
+          <div className="md:col-span-2 flex justify-end">
+            <Button type="submit" variant="primary" size="lg" loading={publishMutation.isPending}>
+              Publish Active Ruleset
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      {/* Ruleset History */}
+      <section aria-label="Ruleset History" className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <h2 className="font-headline text-headline-md text-on-surface">Ruleset History</h2>
+        <div className="space-y-gutter-md">
+          {rulesets.map((ruleset: Ruleset) => (
+            <Card key={ruleset.rulesetId} variant="outlined" className="p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+              <div className="flex items-center gap-gutter-md flex-1 min-w-0">
+                <div className="w-11 h-11 rounded bg-primary/10 flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg text-primary" aria-hidden="true">hash</span>
                 </div>
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center gap-2 text-sm text-slate-400">
-                    <Clock className="h-4 w-4" />
-                    <span>{ruleset.publishedAt}</span>
-                  </div>
-                  {ruleset.isActive && (
-                    <Badge variant="news2-green" className="gap-1.5">
-                      <CheckCircle className="h-3 w-3" />
-                      Active
-                    </Badge>
-                  )}
+                <div className="flex flex-col min-w-0">
+                  <p className="font-title text-title-md text-on-surface truncate">{ruleset.versionTag}</p>
+                  <p className="font-body text-body-md text-on-surface-variant">
+                    Signed by {ruleset.signedByName || 'Unknown'} · {ruleset.publishedAt ? new Date(ruleset.publishedAt).toLocaleString() : 'Unknown'}
+                  </p>
                 </div>
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="bg-slate-800/50 border-slate-700">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-deep-teal" />
-            Current Active Thresholds (v3)
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <ThresholdCard title="SpO₂" thresholds={[
-              { tier: 'RED', range: '≤ 91%' },
-              { tier: 'YELLOW', range: '92-93%' },
-              { tier: 'GREEN', range: '≥ 94%' },
-            ]} />
-            <ThresholdCard title="Heart Rate" thresholds={[
-              { tier: 'RED', range: '≤ 40 or ≥ 131' },
-              { tier: 'YELLOW', range: '41-50 or 111-130' },
-              { tier: 'GREEN', range: '51-110' },
-            ]} />
-            <ThresholdCard title="Temperature" thresholds={[
-              { tier: 'RED', range: '≤ 35.0 or ≥ 39.1°C' },
-              { tier: 'YELLOW', range: '35.1-36.0 or 38.1-39.0°C' },
-              { tier: 'GREEN', range: '36.1-38.0°C' },
-            ]} />
-            <ThresholdCard title="BP Systolic" thresholds={[
-              { tier: 'RED', range: '≤ 90 or ≥ 220' },
-              { tier: 'YELLOW', range: '91-100 or 200-219' },
-              { tier: 'GREEN', range: '101-199' },
-            ]} />
-            <ThresholdCard title="Resp. Rate" thresholds={[
-              { tier: 'RED', range: '≤ 8 or ≥ 25' },
-              { tier: 'YELLOW', range: '9-11 or 21-24' },
-              { tier: 'GREEN', range: '12-20' },
-            ]} />
-            <ThresholdCard title="ACVPU" thresholds={[
-              { tier: 'RED', range: 'U' },
-              { tier: 'YELLOW', range: 'V, P' },
-              { tier: 'GREEN', range: 'A, C' },
-            ]} />
-            <ThresholdCard title="O₂ Therapy" thresholds={[
-              { tier: 'RED', range: 'Yes (+2)' },
-              { tier: 'YELLOW', range: '—' },
-              { tier: 'GREEN', range: 'No' },
-            ]} />
-            <ThresholdCard title="Scoring" thresholds={[
-              { tier: 'RED', range: 'Score ≥ 5' },
-              { tier: 'YELLOW', range: 'Score 1-4' },
-              { tier: 'GREEN', range: 'Score 0' },
-            ]} />
-          </div>
-        </CardContent>
-      </Card>
-
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Create NEWS2 Ruleset v{Math.max(...mockRulesets.map((r) => r.version)) + 1}</DialogTitle>
-          </DialogHeader>
-          <RulesetEditorForm
-            onSubmit={handleSubmit}
-            isSubmitting={isSubmitting}
-          />
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-}
-
-function ThresholdCard({ title, thresholds }: { title: string; thresholds: { tier: string; range: string }[] }) {
-  const tierColors = {
-    RED: 'news2-red',
-    YELLOW: 'news2-yellow',
-    GREEN: 'news2-green',
-  } as const;
-
-  return (
-    <div className="bg-slate-800/50 border border-slate-700 rounded-lg p-4">
-      <h4 className="font-medium text-white mb-3">{title}</h4>
-      <div className="space-y-2">
-        {thresholds.map((t) => (
-          <div key={t.tier} className="flex items-center justify-between">
-            <Badge variant={tierColors[t.tier as keyof typeof tierColors] as any} className="w-20">
-              {t.tier}
-            </Badge>
-            <span className="text-sm text-slate-300 font-mono">{t.range}</span>
-          </div>
-        ))}
-      </div>
+              <div className="flex items-center gap-gutter-md flex-wrap">
+                <div className="flex items-center gap-gutter-sm text-on-surface-variant">
+                  <span className="font-mono text-mono-sm">SHA-256: {ruleset.sha256Digest?.slice(0, 16)}…</span>
+                </div>
+                <Badge variant={ruleset.isActive ? 'success' : 'outline'}>
+                  {ruleset.isActive ? 'ACTIVE' : 'INACTIVE'}
+                </Badge>
+              </div>
+            </Card>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

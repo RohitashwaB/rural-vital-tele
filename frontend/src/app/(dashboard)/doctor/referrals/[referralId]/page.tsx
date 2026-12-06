@@ -1,259 +1,408 @@
 'use client';
 
-import { useState } from 'react';
-import { DashboardHeader } from '@/components/layouts/dashboard';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useState, useEffect } from 'react';
+import Link from 'next/link';
+import { ArrowLeft, MessageSquare, UserPlus, ArrowRightLeft, Eye, CheckCircle, XCircle, Flag, Pill, Loader2 } from 'lucide-react';
+import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Input, Select, Textarea } from '@/components/ui/field';
-import { News2TierBadge, News2TierBadgeFromScore } from '@/components/clinical/News2TierBadge';
-import { VitalsBreakdownGrid } from '@/components/clinical/VitalsBreakdownGrid';
-import { SmsDispatchDrawer } from '@/components/clinical/SmsDispatchDrawer';
 import { CryptoSignatureBadge } from '@/components/common/CryptoSignatureBadge';
-import { AlertTriangle, Pill, Clock, ShieldCheck, FileText, MessageSquare, Send, Loader2, CheckCircle, X } from 'lucide-react';
+import { SmsDispatchDrawer } from '@/components/clinical/SmsDispatchDrawer';
+import { RapidRxForm } from '@/components/form/rapid-rx-form';
+import { useReferralDetail, useUpdateReferral } from '@/hooks/referral.hooks';
+import { useCurrentUser } from '@/hooks/auth.hooks';
+import { useSmsTemplates, useDispatchSms } from '@/hooks/sms.hooks';
 import { cn } from '@/lib/utils';
-import type { SmsDispatchRequest, SmsTemplate } from '@/types';
 
-const mockReferral = {
-  id: 'REF-2026-045',
-  patientUid: 'RV-2026-012',
-  patientName: 'Ahmed Ali',
-  fromFacility: 'Rural UHC-1',
-  toFacility: 'Dhaka Medical College',
-  fromDoctorId: 'dr.rahman@dhaka-uhc.gov.bd',
-  news2Score: { total: 7, tier: 'RED' as const, breakdown: { spo2: 3, hr: 2, temp: 0, bpSys: 1, rr: 3, acvpu: 1, o2Therapy: 2 } },
-  vitals: { spo2: 85, hr: 118, temp: 37.2, bpSys: 92, bpDia: 60, rr: 28, acvpu: 'V' as const, o2Therapy: true },
-  status: 'PENDING' as const,
-  priority: 'RED' as const,
-  overrideReason: null,
-  createdAt: '2026-12-01T10:15:00Z',
-  chiefComplaint: 'Severe dyspnea, SpO2 85%, altered mental status',
+const tierBadgeVariant = (tier: string) =>
+  tier === 'RED' ? 'news2-red' : tier === 'YELLOW' ? 'news2-yellow' : 'news2-green';
+
+const statusBadgeVariant = (status: string) => {
+  switch (status) {
+    case 'OPEN':
+      return 'warning';
+    case 'IN_CONSULTATION':
+      return 'primary';
+    case 'COMPLETED':
+      return 'success';
+    case 'REASSIGNED':
+      return 'news2-blue';
+    case 'CANCELLED':
+      return 'error';
+    default:
+      return 'default';
+  }
 };
 
-const mockSmsTemplates = [
-  { id: 'sms-1', type: 'REFERRAL_URGENT' },
-  { id: 'sms-2', type: 'RX_READY' },
-];
+const inputClass =
+  'min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container';
 
 export default function DoctorReferralPage({ params }: { params: Promise<{ referralId: string }> }) {
+  const [resolvedParams, setResolvedParams] = useState<{ referralId: string } | null>(null);
   const [smsDrawerOpen, setSmsDrawerOpen] = useState(false);
-  const [resolving, setResolving] = useState(false);
+  const [rxOpen, setRxOpen] = useState(false);
+  const [overrideTier, setOverrideTier] = useState<'RED' | 'YELLOW' | 'GREEN' | ''>('');
   const [overrideReason, setOverrideReason] = useState('');
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const referral = mockReferral;
+  useEffect(() => {
+    void params.then(setResolvedParams);
+  }, [params]);
 
-  const handleAccept = async () => {
-    setResolving(true);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    setResolving(false);
-    // Navigate back or refresh
+  const { user } = useCurrentUser();
+  const { data: referral } = useReferralDetail(resolvedParams?.referralId || '');
+  const updateReferralMutation = useUpdateReferral();
+  const { data: smsTemplates } = useSmsTemplates();
+  const dispatchSms = useDispatchSms();
+
+  const r = referral;
+
+  const handleAction = async (
+    action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL',
+  ) => {
+    if (!r) return;
+    setActionLoading(action);
+    try {
+      const data: {
+        action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
+        assignedDoctorId?: string;
+        effectiveTier?: 'RED' | 'YELLOW' | 'GREEN';
+        overrideReason?: string;
+      } = { action };
+      if (action === 'ASSIGN' && user?.userId) data.assignedDoctorId = user.userId;
+      if (action === 'REASSIGN' && user?.userId) data.assignedDoctorId = user.userId;
+      if (action === 'OVERRIDE_TIER' && overrideTier) {
+        data.effectiveTier = overrideTier;
+        data.overrideReason = overrideReason.trim();
+      }
+      await updateReferralMutation.mutateAsync({ id: r.referralId, data });
+    } catch (e) {
+      console.error('Referral action failed:', e);
+    } finally {
+      setActionLoading(null);
+    }
   };
 
-  const handleReject = async () => {
-    setResolving(true);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    setResolving(false);
-  };
+  if (!resolvedParams || !r) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px] text-on-surface-variant">
+        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading referral…
+      </div>
+    );
+  }
 
-  const handleOverride = async () => {
-    if (!overrideReason.trim()) return;
-    setResolving(true);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    setResolving(false);
-  };
+  const vitals = r.vitals;
+  const spo2 = vitals?.spo2_pct;
+  const hr = vitals?.heart_rate_bpm;
+  const temp = vitals?.body_temp_c;
+  const bpSys = vitals?.systolic_bp_mmhg;
+  const bpDia = vitals?.diastolic_bp_mmhg;
+  const rr = vitals?.rr;
+  const acvpu = vitals?.acvpu;
+  const o2 = vitals?.o2Therapy;
+  const sqi = vitals?.signal_quality_idx;
+  const bpSource = vitals?.bp_source;
 
-  const handleSmsDispatch = async (data: SmsDispatchRequest) => {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  };
+  const vitalsGrid: { label: string; value: string; note: string; tone: 'red' | 'yellow' | 'neutral' }[] = [
+    { label: 'SpO₂', value: spo2 != null ? `${spo2}%` : '—', note: spo2 != null ? (spo2 < 92 ? 'Critical (<92%)' : 'Normal') : 'No data', tone: spo2 != null && spo2 < 92 ? 'red' : spo2 != null && spo2 <= 93 ? 'yellow' : 'neutral' },
+    { label: 'Heart Rate', value: hr != null ? `${hr} bpm` : '—', note: hr != null ? (hr > 110 || hr < 41 ? 'Tachycardia' : 'Normal') : 'No data', tone: hr != null && (hr > 110 || hr < 41) ? 'red' : 'neutral' },
+    { label: 'Temperature', value: temp != null ? `${temp} °C` : '—', note: temp != null ? (temp >= 39.1 || temp <= 35 ? 'High Fever' : temp > 38 ? 'Fever' : 'Normal') : 'No data', tone: temp != null && (temp >= 39.1 || temp <= 35) ? 'red' : temp != null && temp > 38 ? 'yellow' : 'neutral' },
+    { label: 'Blood Pressure', value: bpSys != null && bpDia != null ? `${bpSys}/${bpDia}` : '—', note: bpSource === 'BLE_GATT_0x1810' ? 'mmHg · BLE Cuff' : bpSource === 'MANUAL_CUFF_ENTRY' ? 'mmHg · Manual' : 'mmHg', tone: 'neutral' },
+    { label: 'Resp Rate', value: rr != null ? `${rr} /min` : '—', note: rr != null ? (rr >= 25 || rr <= 8 ? 'Tachypnea' : 'Normal') : 'No data', tone: rr != null && (rr >= 25 || rr <= 8) ? 'red' : 'neutral' },
+    { label: 'ACVPU', value: acvpu ?? '—', note: `SQI: ${sqi ?? '—'}/100`, tone: acvpu === 'U' ? 'red' : acvpu === 'V' || acvpu === 'P' ? 'yellow' : 'neutral' },
+    { label: 'O₂ Therapy', value: o2 != null ? (o2 ? 'Yes' : 'No') : '—', note: o2 ? 'Supplemental' : 'Room Air', tone: o2 ? 'red' : 'neutral' },
+  ];
 
   return (
-    <div className="space-y-6">
-      <DashboardHeader
-        title="Referral Resolution"
-        subtitle={`Referral ${referral.id} • ${referral.patientName} (${referral.patientUid})`}
-        actions={
-          <Button variant="outline" onClick={() => setSmsDrawerOpen(true)}>
-            <MessageSquare className="h-4 w-4 mr-2" />
-            Dispatch SMS
-          </Button>
-        }
-      />
+    <div className="flex flex-col gap-gutter-lg">
+      {/* Persistent Top Referral Header Bar */}
+      <header className="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+          <div className="flex flex-wrap items-center gap-gutter-md">
+            <Link
+              href="/doctor"
+              aria-label="Back to Patient Roll"
+              className="inline-flex items-center justify-center gap-gutter-xs min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label transition-colors duration-state-change ease-state-change hover:bg-surface-container"
+            >
+              <ArrowLeft className="h-5 w-5" />
+              <span className="text-label-lg">Roll</span>
+            </Link>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle className="flex items-center gap-2">
-                  <AlertTriangle className="h-5 w-5 text-deep-teal" />
-                  Referral Details
-                </CardTitle>
-                <News2TierBadge tier={referral.news2Score.tier} score={referral.news2Score.total} size="lg" />
+            <div className="flex flex-col">
+              <div className="flex flex-wrap items-center gap-gutter-sm">
+                <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">ID: {r.referralId}</span>
+                <h1 className="font-title text-title-lg text-on-surface">{r.patient.fullName}</h1>
+                <span className="text-body-md text-on-surface-variant">
+                  {r.patient.ageYears ?? '?'} yrs · {r.patient.sex} · {r.patient.villageName}
+                </span>
               </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <p className="text-sm text-slate-400">Patient</p>
-                  <p className="font-medium text-white">{referral.patientName}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-400">UID</p>
-                  <p className="font-mono text-white">{referral.patientUid}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-400">From Facility</p>
-                  <p className="text-white">{referral.fromFacility}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-400">To Facility</p>
-                  <p className="text-white">{referral.toFacility || 'Not assigned'}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-400">Referring Doctor</p>
-                  <p className="text-slate-300">{referral.fromDoctorId}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-400">Created</p>
-                  <p className="text-slate-300">{new Date(referral.createdAt).toLocaleString()}</p>
-                </div>
+              <div className="flex flex-wrap items-center gap-gutter-sm">
+                <Badge variant={tierBadgeVariant(r.effectiveTier)} className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full">
+                  <span className="material-symbols-outlined text-label-md" aria-hidden="true">
+                    {r.effectiveTier === 'RED' ? 'emergency' : r.effectiveTier === 'YELLOW' ? 'warning' : 'check_circle'}
+                  </span>
+                  <span className="font-mono text-mono-sm tabular-nums">
+                    {r.effectiveTier} — NEWS2: {r.news2TotalScore}
+                  </span>
+                </Badge>
+                <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                  Referred {new Date(r.referredAt).toLocaleString()}
+                </span>
               </div>
+            </div>
+          </div>
 
-              <div className="border-t border-slate-700 pt-4">
-                <p className="text-sm text-slate-400 mb-2">Chief Complaint</p>
-                <p className="text-white">{referral.chiefComplaint}</p>
-              </div>
+          <div className="flex items-center gap-gutter-md">
+            <Button variant="outline" onClick={() => setSmsDrawerOpen(true)}>
+              <MessageSquare className="h-5 w-5 mr-2" />
+              Dispatch SMS
+            </Button>
+          </div>
+        </div>
+      </header>
 
-              <VitalsBreakdownGrid
-                vitals={{
-                  ...referral.vitals,
-                  sqi: { spo2: 95, hr: 92, temp: 98, bp: 88, rr: 90 },
-                }}
-                news2Score={referral.news2Score.total}
-              />
+      {/* Main 2-Column Clinical Workspace */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+        {/* Left Column: Referral Details & Vitals */}
+        <section aria-label="Referral Details and Vitals" className="lg:col-span-7 flex flex-col gap-gutter-card">
+          <Card variant="outlined" className="p-gutter-lg flex flex-col gap-gutter-md">
+            <header className="flex items-center justify-between gap-gutter-sm">
+              <h2 className="font-title text-title-lg text-on-surface">Referral Details</h2>
+              <Badge variant={tierBadgeVariant(r.effectiveTier)}>{r.effectiveTier}</Badge>
+            </header>
 
-              <div className="flex items-center gap-4 pt-4 border-t border-slate-700">
-                <CryptoSignatureBadge status="verified" keyId="esp32-kit-001" timestamp={Date.now()} />
-                <span className="text-sm text-slate-400">Verified via ESP32 ECDSA P-256</span>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-gutter-md">
+              <div>
+                <p className="font-label text-label-md text-on-surface-variant">Patient</p>
+                <p className="text-on-surface">{r.patient.fullName}</p>
               </div>
-            </CardContent>
+              <div>
+                <p className="font-label text-label-md text-on-surface-variant">Patient ID</p>
+                <p className="font-mono text-mono-sm text-on-surface">{r.patientId}</p>
+              </div>
+              <div>
+                <p className="font-label text-label-md text-on-surface-variant">From Facility</p>
+                <p className="text-on-surface">{r.fromFacility.name}</p>
+              </div>
+              <div>
+                <p className="font-label text-label-md text-on-surface-variant">To Facility</p>
+                <p className="text-on-surface">{r.toFacility.name}</p>
+              </div>
+              <div className="md:col-span-2">
+                <p className="font-label text-label-md text-on-surface-variant">Assigned Doctor</p>
+                <p className="text-on-surface">{r.assignedDoctorName ?? 'Not assigned'}</p>
+              </div>
+              <div>
+                <p className="font-label text-label-md text-on-surface-variant">Initial Tier</p>
+                <Badge variant={tierBadgeVariant(r.initialTier)}>{r.initialTier}</Badge>
+              </div>
+              <div>
+                <p className="font-label text-label-md text-on-surface-variant">Status</p>
+                <Badge variant={statusBadgeVariant(r.status)}>{r.status.replace('_', ' ')}</Badge>
+              </div>
+            </div>
+
+            {r.overrideReason && (
+              <div className="bg-warning-container border border-warning-accent rounded-md p-gutter-md">
+                <p className="font-label text-label-md text-on-warning-container mb-gutter-xs">Tier Override Reason</p>
+                <p className="text-body-md text-on-warning-container">{r.overrideReason}</p>
+              </div>
+            )}
+
+            <div className="flex items-center gap-gutter-md pt-gutter-md border-t border-outline">
+              <CryptoSignatureBadge status={vitals ? 'verified' : 'pending'} keyId={vitals ? 'edge-device' : undefined} timestamp={vitals?.measured_at ? new Date(vitals.measured_at).getTime() : undefined} />
+              <span className="text-body-md text-on-surface-variant">ECDSA P-256 provenance</span>
+            </div>
           </Card>
 
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-deep-teal" />
-                Resolution Actions
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Button
-                  variant={referral.status === 'PENDING' ? 'primary' : 'outline'}
-                  size="lg"
-                  className="flex-1"
-                  onClick={handleAccept}
-                  disabled={resolving || referral.status !== 'PENDING'}
+          {/* Vitals Breakdown Grid */}
+          <Card variant="outlined" className="p-gutter-lg flex flex-col gap-gutter-md">
+            <h2 className="font-title text-title-lg text-on-surface">NEWS2 Vitals Breakdown</h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-gutter-md">
+              {vitalsGrid.map((v) => (
+                <div
+                  key={v.label}
+                  className={cn(
+                    'rounded p-gutter-md flex flex-col gap-gutter-xs border',
+                    v.tone === 'red'
+                      ? 'bg-danger-container border-danger'
+                      : v.tone === 'yellow'
+                        ? 'bg-warning-container border-warning-accent'
+                        : 'bg-surface-container border-outline',
+                  )}
                 >
-                  {resolving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
-                  Accept Referral
-                </Button>
-                <Button
-                  variant={referral.status === 'PENDING' ? 'destructive' : 'outline'}
-                  size="lg"
-                  className="flex-1"
-                  onClick={handleReject}
-                  disabled={resolving || referral.status !== 'PENDING'}
-                >
-                  {resolving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <X className="h-4 w-4 mr-2" />}
-                  Reject Referral
-                </Button>
-              </div>
-
-              <div className="border-t border-slate-700 pt-4">
-                <p className="text-sm text-slate-400 mb-3">Tier Override (Requires Mandatory Reason)</p>
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <Select
-                    placeholder="Override to..."
-                    options={[
-                      { value: 'YELLOW', label: 'Downgrade to YELLOW' },
-                      { value: 'GREEN', label: 'Downgrade to GREEN' },
-                    ]}
-                    value=""
-                    onChange={(e) => console.log(e.target.value)}
-                  />
-                  <Input
-                    placeholder="Mandatory reason for override..."
-                    value={overrideReason}
-                    onChange={(e) => setOverrideReason(e.target.value)}
-                    className="flex-1"
-                  />
-                  <Button
-                    variant="outline"
-                    onClick={handleOverride}
-                    disabled={resolving || !overrideReason.trim()}
+                  <span
+                    className={cn(
+                      'font-label text-label-md',
+                      v.tone === 'red' ? 'text-on-danger-container' : v.tone === 'yellow' ? 'text-on-warning-container' : 'text-on-surface-variant',
+                    )}
                   >
-                    Override
-                  </Button>
+                    {v.label}
+                  </span>
+                  <span
+                    className={cn(
+                      'font-mono text-mono-lg tabular-nums',
+                      v.tone === 'red' ? 'text-on-danger-container' : v.tone === 'yellow' ? 'text-on-warning-container' : 'text-on-surface',
+                    )}
+                  >
+                    {v.value}
+                  </span>
+                  <span
+                    className={cn(
+                      'font-mono text-mono-sm tabular-nums',
+                      v.tone === 'red' ? 'text-on-danger-container' : v.tone === 'yellow' ? 'text-on-warning-container' : 'text-on-surface-variant',
+                    )}
+                  >
+                    {v.note}
+                  </span>
                 </div>
-              </div>
-
-              {referral.overrideReason && (
-                <div className="p-3 bg-news2-yellow/10 border border-news2-yellow/30 rounded-lg">
-                  <p className="text-sm text-news2-yellow">
-                    <strong>Previous Override:</strong> {referral.overrideReason}
-                  </p>
-                </div>
-              )}
-            </CardContent>
+              ))}
+            </div>
           </Card>
-        </div>
+        </section>
 
-        <div className="space-y-6">
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-deep-teal" />
-                Current Status
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="text-center">
-                <News2TierBadge tier={referral.news2Score.tier} score={referral.news2Score.total} size="lg" />
-                <p className="text-sm text-slate-400 mt-2 capitalize">{referral.status.toLowerCase()}</p>
-              </div>
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div><p className="text-slate-400">Priority</p><p className="font-medium">{referral.priority}</p></div>
-                <div><p className="text-slate-400">NEWS2 Score</p><p className="font-bold text-xl">{referral.news2Score.total}</p></div>
-              </div>
-            </CardContent>
-          </Card>
+        {/* Right Column: Resolution Actions */}
+        <section aria-label="Referral Resolution Actions" className="lg:col-span-5 flex flex-col gap-gutter-card">
+          <Card variant="outlined" className="p-gutter-lg flex flex-col gap-gutter-md">
+            <h2 className="font-title text-title-lg text-on-surface">Resolution Actions</h2>
 
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Pill className="h-5 w-5 text-deep-teal" />
-                Rapid Rx Composer
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Button variant="outline" className="w-full" onClick={() => alert('Open Rapid Rx Form')}>
-                <Pill className="h-4 w-4 mr-2" />
-                Issue Prescription
+            <div className="border-b border-outline pb-gutter-md flex flex-col gap-gutter-sm">
+              <p className="font-label text-label-md text-on-surface-variant">Case Assignment</p>
+              <div className="flex flex-col sm:flex-row gap-gutter-sm">
+                <Button
+                  variant={r.status === 'OPEN' ? 'primary' : 'secondary'}
+                  className="flex-1"
+                  onClick={() => void handleAction('ASSIGN')}
+                  disabled={actionLoading === 'ASSIGN' || r.status !== 'OPEN'}
+                >
+                  {actionLoading === 'ASSIGN' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <UserPlus className="h-4 w-4 mr-2" />}
+                  Assign to Me
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="flex-1"
+                  onClick={() => void handleAction('REASSIGN')}
+                  disabled={actionLoading === 'REASSIGN' || r.status === 'COMPLETED' || r.status === 'CANCELLED'}
+                >
+                  {actionLoading === 'REASSIGN' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ArrowRightLeft className="h-4 w-4 mr-2" />}
+                  Reassign
+                </Button>
+              </div>
+            </div>
+
+            <div className="border-b border-outline py-gutter-md flex flex-col gap-gutter-sm">
+              <p className="font-label text-label-md text-on-surface-variant">Consultation State</p>
+              <div className="flex flex-col sm:flex-row gap-gutter-sm">
+                <Button
+                  variant={r.status === 'OPEN' || r.status === 'REASSIGNED' ? 'primary' : 'secondary'}
+                  className="flex-1"
+                  onClick={() => void handleAction('MARK_SEEN')}
+                  disabled={actionLoading === 'MARK_SEEN' || !(r.status === 'OPEN' || r.status === 'REASSIGNED')}
+                >
+                  {actionLoading === 'MARK_SEEN' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Eye className="h-4 w-4 mr-2" />}
+                  Mark In Consultation
+                </Button>
+                <Button
+                  variant={r.status === 'IN_CONSULTATION' ? 'primary' : 'secondary'}
+                  className="flex-1"
+                  onClick={() => void handleAction('COMPLETE')}
+                  disabled={actionLoading === 'COMPLETE' || r.status !== 'IN_CONSULTATION'}
+                >
+                  {actionLoading === 'COMPLETE' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle className="h-4 w-4 mr-2" />}
+                  Complete
+                </Button>
+              </div>
+              <Button
+                variant="destructive"
+                className="w-full"
+                onClick={() => void handleAction('CANCEL')}
+                disabled={actionLoading === 'CANCEL' || r.status === 'COMPLETED' || r.status === 'CANCELLED'}
+              >
+                {actionLoading === 'CANCEL' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <XCircle className="h-4 w-4 mr-2" />}
+                Cancel Referral
               </Button>
-              <p className="text-xs text-slate-400 text-center mt-2">Fast formulary search + 1+0+1 chips + SMS toggle</p>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+            </div>
 
+            <div className="border-b border-outline py-gutter-md flex flex-col gap-gutter-sm">
+              <p className="font-label text-label-md text-on-surface-variant">
+                Clinical Tier Override <span className="text-danger">(Mandatory Reason)</span>
+              </p>
+              <select
+                value={overrideTier}
+                onChange={(e) => setOverrideTier(e.target.value as 'RED' | 'YELLOW' | 'GREEN' | '')}
+                className={inputClass}
+              >
+                <option value="">Select tier…</option>
+                <option value="RED">Escalate to RED</option>
+                <option value="YELLOW">Set to YELLOW</option>
+                <option value="GREEN">De-escalate to GREEN</option>
+              </select>
+              <textarea
+                rows={2}
+                placeholder="Mandatory clinical justification (3–500 chars)…"
+                value={overrideReason}
+                onChange={(e) => setOverrideReason(e.target.value)}
+                className="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+              />
+              <Button
+                variant="outline"
+                onClick={() => void handleAction('OVERRIDE_TIER')}
+                disabled={actionLoading === 'OVERRIDE_TIER' || !overrideTier || overrideReason.trim().length < 3 || r.status === 'COMPLETED' || r.status === 'CANCELLED'}
+              >
+                {actionLoading === 'OVERRIDE_TIER' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Flag className="h-4 w-4 mr-2" />}
+                Override Tier
+              </Button>
+            </div>
+
+            <div className="pt-gutter-md flex flex-col gap-gutter-sm">
+              <p className="font-label text-label-md text-on-surface-variant">Rapid Prescription</p>
+              <Button
+                variant="primary"
+                onClick={() => setRxOpen(true)}
+                disabled={r.status === 'COMPLETED' || r.status === 'CANCELLED'}
+              >
+                <Pill className="h-4 w-4 mr-2" />
+                Issue Prescription for This Encounter
+              </Button>
+              <p className="font-label text-label-md text-on-surface-variant text-center">
+                Formulary search + 1-tap dosage chips + auto-print RX slip
+              </p>
+            </div>
+          </Card>
+        </section>
+      </main>
+
+      {/* Rapid Rx Modal */}
+      {rxOpen && (
+        <div className="fixed inset-0 z-50 bg-on-surface/50 flex items-start justify-center overflow-y-auto p-gutter-lg">
+          <div className="bg-surface w-full max-w-3xl rounded-lg border border-outline p-gutter-xl flex flex-col gap-gutter-lg my-8">
+            <header className="flex items-center justify-between gap-gutter-md">
+              <h2 className="font-headline text-headline-md text-on-surface">Rapid Prescription — {r.patient.fullName}</h2>
+              <Button variant="ghost" size="icon" onClick={() => setRxOpen(false)} aria-label="Close">
+                <XCircle className="h-5 w-5" />
+              </Button>
+            </header>
+            <RapidRxForm
+              encounterId={r.encounterId}
+              patientId={r.patientId}
+              referralId={r.referralId}
+              smsConsent={false}
+              onClose={() => setRxOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* SMS Dispatch Drawer */}
       <SmsDispatchDrawer
         open={smsDrawerOpen}
         onOpenChange={setSmsDrawerOpen}
-        templates={mockSmsTemplates as SmsTemplate[]}
-        patientUid={referral.patientUid}
-        referralId={referral.id}
-        onDispatch={handleSmsDispatch}
+        templates={smsTemplates ?? []}
+        patientId={r.patientId}
+        referralId={r.referralId}
+        onDispatch={async (data) => {
+          await dispatchSms.mutateAsync(data);
+        }}
       />
     </div>
   );

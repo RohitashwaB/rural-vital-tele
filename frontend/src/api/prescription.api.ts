@@ -1,20 +1,22 @@
 import { apiClient } from '@/lib/apiClient';
-import type { DrugFormulary, Prescription, PrescriptionItem } from '@/types';
+import type { FormularyDrug, Prescription, PaginatedResponse } from '@/types';
 
 export const prescriptionApi = {
-  getFormulary: () => apiClient.get<DrugFormulary[]>('/formulary'),
+  getFormulary: (params?: { search?: string; essentialOnly?: boolean }) =>
+    apiClient.get<FormularyDrug[]>('/formulary', { params }),
 
   createPrescription: (data: {
-    patientId: string;
-    encounterId?: string;
-    referralId?: string;
-    diagnosisId: string;
-    items: Omit<PrescriptionItem, 'id'>[];
-    smsNotify?: boolean;
-    smsTemplateId?: string;
+    encounterId: string;
+    diagnosisId?: string;
+    diagnosis?: { icd10Code: string; diagnosisTitle: string; clinicalNotes?: string; followUpDate?: string };
+    items: Array<{ drugId: string; dosageSchedule?: string; durationDays: number; route?: string; mealInstruction?: string; quantityDispensed?: number }>;
+    doctorNotes?: string;
+    doctorSigHex?: string;
+    validDays?: number;
   }) => apiClient.post<Prescription>('/prescriptions', data),
 
-  getPatientPrescriptions: (patientId: string) => apiClient.get<Prescription[]>(`/patients/${patientId}/prescriptions`),
+  getPrescriptions: (params?: { patientId?: string; page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<Prescription>>('/prescriptions', { params }),
 
   getPrescription: (id: string) => apiClient.get<Prescription>(`/prescriptions/${id}`),
 };

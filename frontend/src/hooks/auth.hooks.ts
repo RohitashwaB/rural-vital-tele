@@ -1,21 +1,19 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { authApi, apiClient, type User, type LoginRequest } from '@/lib/apiClient';
+import { authApi, type User, type LoginRequest } from '@/lib/apiClient';
 import { useRouter } from 'next/navigation';
-import { useCallback } from 'react';
 
 export function useLogin() {
-  const router = useRouter();
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ email, password }: LoginRequest) => authApi.login(email, password),
+    mutationFn: ({ identifier, password }: LoginRequest) => {
+      if (!identifier) throw new Error('Identifier is required');
+      return authApi.login(identifier, password);
+    },
     onSuccess: (response) => {
       queryClient.setQueryData(['user'], response.user);
-      const defaultRoute = response.user.role === 'ADMIN' ? '/admin' : '/doctor';
-      router.push(defaultRoute);
-      router.refresh();
     },
   });
 }
@@ -42,10 +40,10 @@ export function useCurrentUser(): { user: User | null; isLoading: boolean; error
     retry: false,
   });
 
-  return { user: user ?? null, isLoading, error: error as Error | null };
+  return { user: user ?? null, isLoading, error: error };
 }
 
-export function useRequireAuth(allowedRoles?: ('ADMIN' | 'DOCTOR')[]) {
+export function useRequireAuth(allowedRoles?: ('ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT')[]) {
   const { user, isLoading, error } = useCurrentUser();
   const router = useRouter();
 

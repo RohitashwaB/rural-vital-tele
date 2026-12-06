@@ -2,12 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { prescriptionApi } from '@/api';
-import type { DrugFormulary, Prescription, PrescriptionItem } from '@/types';
 
-export function useFormulary() {
+export function useFormulary(params?: { search?: string; essentialOnly?: boolean }) {
   return useQuery({
-    queryKey: ['formulary'],
-    queryFn: () => prescriptionApi.getFormulary(),
+    queryKey: ['formulary', params],
+    queryFn: () => prescriptionApi.getFormulary(params),
     staleTime: 24 * 60 * 60 * 1000,
   });
 }
@@ -16,25 +15,25 @@ export function useCreatePrescription() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: {
-      patientId: string;
-      encounterId?: string;
-      referralId?: string;
-      diagnosisId: string;
-      items: Omit<PrescriptionItem, 'id'>[];
-      smsNotify?: boolean;
-      smsTemplateId?: string;
+      encounterId: string;
+      diagnosisId?: string;
+      diagnosis?: { icd10Code: string; diagnosisTitle: string; clinicalNotes?: string; followUpDate?: string };
+      items: Array<{ drugId: string; dosageSchedule?: string; durationDays: number; route?: string; mealInstruction?: string; quantityDispensed?: number }>;
+      doctorNotes?: string;
+      doctorSigHex?: string;
+      validDays?: number;
     }) => prescriptionApi.createPrescription(data),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['patient-prescriptions', variables.patientId] });
+      void queryClient.invalidateQueries({ queryKey: ['patient-prescriptions', variables.encounterId] });
     },
   });
 }
 
-export function usePatientPrescriptions(patientId: string) {
+export function usePatientPrescriptions(params?: { patientId?: string; page?: number; limit?: number }) {
   return useQuery({
-    queryKey: ['patient-prescriptions', patientId],
-    queryFn: () => prescriptionApi.getPatientPrescriptions(patientId),
-    enabled: !!patientId,
+    queryKey: ['patient-prescriptions', params],
+    queryFn: () => prescriptionApi.getPrescriptions(params),
+    enabled: !!params?.patientId,
   });
 }
 

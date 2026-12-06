@@ -1,6 +1,7 @@
 'use client';
 
-import { Fragment, ReactNode, useEffect } from 'react';
+import type { ReactNode} from 'react';
+import { Fragment, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -23,6 +24,14 @@ export function DrawerContent({ children }: DrawerContentProps) {
 }
 
 export function Drawer({ open, onOpenChange, children, title, description, position = 'right', size = 'md' }: DrawerProps) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onOpenChange(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [onOpenChange]);
+
   if (!open) return null;
 
   const sizes = {
@@ -36,14 +45,6 @@ export function Drawer({ open, onOpenChange, children, title, description, posit
     left: 'left-0',
     right: 'right-0',
   };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onOpenChange(false);
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onOpenChange]);
 
   return (
     <Fragment>

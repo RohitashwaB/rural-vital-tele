@@ -1,0 +1,227 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin SMS Governance — Rural Vitals Governance</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Admin Top Navigation Bar -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">admin_panel_settings</span>
+          </div>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rural Vitals — Admin Governance</h1>
+            <div class="flex items-center gap-gutter-sm">
+              <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Healthy</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">ZERO-PHI SMS</span>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label="Admin Navigation" class="flex flex-wrap items-center gap-gutter-sm">
+          <a href="#overview" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Overview</a>
+          <a href="#users" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Users</a>
+          <a href="#devices" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Devices</a>
+          <a href="#rulesets" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Rulesets</a>
+          <a href="#sms" aria-current="page" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg">SMS</a>
+          <a href="#audit" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Audit</a>
+          <button type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-danger-container border border-danger rounded font-label text-label-lg hover:bg-danger-container">Logout</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- Approved Zero-PHI Templates -->
+      <section aria-labelledby="templates-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <h2 id="templates-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Approved Zero-PHI Templates</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/sms/templates</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-card items-stretch">
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">RX_READY (EN)</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">GSM7 · 160</span>
+            </div>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">
+              Char Rajibpur UHC: Your prescription ref {ref} is ready for collection.
+            </p>
+          </article>
+
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">REFERRAL_URGENT (BN)</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">UCS2 · 70</span>
+            </div>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">
+              জরুরি রেফারেল: কোড {ref} নিয়ে দ্রুত উপজেলা স্বাস্থ্য কমপ্লেক্সে আসুন।
+            </p>
+          </article>
+
+          <article class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">FOLLOWUP (EN)</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">GSM7 · 160</span>
+            </div>
+            <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant">
+              Reminder: Please visit Char Rajibpur UHC for follow-up ref {ref}.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- SMS Dispatch Audit Logs -->
+      <section aria-labelledby="sms-logs-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <h2 id="sms-logs-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">SMS Dispatch Audit Logs</h2>
+          <select id="sms-status-filter" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md">
+            <option value="ALL">All Statuses</option>
+            <option value="DELIVERED">DELIVERED</option>
+            <option value="BLOCKED_NO_CONSENT">BLOCKED_NO_CONSENT</option>
+          </select>
+        </header>
+
+        <div class="flex flex-col gap-gutter-sm">
+          <article data-sms-row data-status="DELIVERED" class="bg-surface-container border border-outline rounded p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">RX_READY · RVT-88412 · +88017****821 · 1 seg · BTRC-GW</span>
+            <span class="px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">DELIVERED</span>
+          </article>
+
+          <article data-sms-row data-status="BLOCKED_NO_CONSENT" class="bg-danger-container border border-danger rounded p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-danger-container tabular-nums">FOLLOWUP · RVT-88409 · +88019****104 · 0 seg · Consent False</span>
+            <span class="px-gutter-md py-gutter-xs bg-danger text-on-danger rounded-full font-label text-label-md">BLOCKED_NO_CONSENT</span>
+          </article>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const filter = document.getElementById('sms-status-filter');
+      const rows = Array.from(document.querySelectorAll('[data-sms-row]'));
+      filter.addEventListener('change', () => {
+        const val = filter.value;
+        rows.forEach((r) => {
+          r.hidden = !(val === 'ALL' || r.dataset.status === val);
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

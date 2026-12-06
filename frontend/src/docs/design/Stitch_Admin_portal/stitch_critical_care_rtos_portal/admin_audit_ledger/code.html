@@ -1,0 +1,218 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Audit Ledger — Rural Vitals Governance</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Admin Top Navigation Bar -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">admin_panel_settings</span>
+          </div>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rural Vitals — Admin Governance</h1>
+            <div class="flex items-center gap-gutter-sm">
+              <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Healthy</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">APPEND-ONLY · ZERO-PHI</span>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label="Admin Navigation" class="flex flex-wrap items-center gap-gutter-sm">
+          <a href="#overview" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Overview</a>
+          <a href="#users" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Users</a>
+          <a href="#devices" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Devices</a>
+          <a href="#rulesets" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Rulesets</a>
+          <a href="#sms" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">SMS</a>
+          <a href="#audit" aria-current="page" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg">Audit</a>
+          <button type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-danger-container border border-danger rounded font-label text-label-lg hover:bg-danger-container">Logout</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Audit Ledger Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+
+      <section aria-labelledby="audit-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <h2 id="audit-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Immutable Clinical Audit Ledger</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">sync_audit.clinical_audit_logs · Zero-PHI Operational Trail</span>
+        </div>
+
+        <select id="audit-role-filter" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md">
+          <option value="ALL">All Actor Roles</option>
+          <option value="DOCTOR">DOCTOR</option>
+          <option value="ADMIN">ADMIN</option>
+          <option value="CAREGIVER">CAREGIVER</option>
+        </select>
+      </section>
+
+      <section class="flex flex-col gap-gutter-card">
+        <article data-audit-row data-role="DOCTOR" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">VIEW_VITALS</span>
+              <span class="px-gutter-sm py-gutter-xs bg-primary-container text-on-primary-container rounded-full font-label text-label-md">DOCTOR</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              aud-99412 · Actor: usr_48219 · Target: clinical.patients (RVT-88412) · GET /api/v1/patients/RVT-88412 → 200
+            </span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">05 Dec 2026 02:18:04</span>
+        </article>
+
+        <article data-audit-row data-role="ADMIN" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">REVOKE_DEVICE_KEY</span>
+              <span class="px-gutter-sm py-gutter-xs bg-danger-container text-on-danger-container rounded-full font-label text-label-md">ADMIN</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              aud-99401 · Actor: adm_001 · Target: edge.devices (ESP32-RVT-0108) · POST /api/v1/devices/0108/revoke → 200
+            </span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">01 Dec 2026 14:09:22</span>
+        </article>
+
+        <article data-audit-row data-role="CAREGIVER" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">SYNC_REFERRAL_PACKET</span>
+              <span class="px-gutter-sm py-gutter-xs bg-surface-container text-on-surface border border-outline rounded-full font-label text-label-md">CAREGIVER</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              aud-99398 · Actor: chw_0145 · Target: clinical.referrals (ref-7710) · POST /api/v1/sync/push → 201
+            </span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">05 Dec 2026 02:05:11</span>
+        </article>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const filter = document.getElementById('audit-role-filter');
+      const rows = Array.from(document.querySelectorAll('[data-audit-row]'));
+      filter.addEventListener('change', () => {
+        const val = filter.value;
+        rows.forEach((r) => {
+          r.hidden = !(val === 'ALL' || r.dataset.role === val);
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

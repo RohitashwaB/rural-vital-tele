@@ -1,4 +1,6 @@
 /** @type {import('next').NextConfig} */
+const BACKEND_ORIGIN = process.env.BACKEND_ORIGIN ?? 'http://localhost:4000';
+
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -37,10 +39,15 @@ const nextConfig = {
       },
     ];
   },
-  // NOTE: No `rewrites` here on purpose. `src/lib/apiClient.ts` calls the
-  // absolute `NEXT_PUBLIC_API_URL` directly, and WebSockets connect via
-  // `NEXT_PUBLIC_WS_URL`. A rewrite whose destination interpolates an unset
-  // env var would emit `undefined/...` rules and break routing.
+  // Route /api/v1 and JWKS through the Next.js server (same origin) so the
+  // browser never makes a cross-origin request — zero CORS preflights. The
+  // backend origin is configurable via BACKEND_ORIGIN (defaults to :4000).
+  async rewrites() {
+    return [
+      { source: '/api/v1/:path*', destination: `${BACKEND_ORIGIN}/api/v1/:path*` },
+      { source: '/.well-known/jwks.json', destination: `${BACKEND_ORIGIN}/.well-known/jwks.json` },
+    ];
+  },
 };
 
 export default nextConfig;

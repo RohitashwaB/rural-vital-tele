@@ -1,9 +1,9 @@
 import { apiClient } from '@/lib/apiClient';
-import type { User, Facility, UserProvisionData } from '@/types';
+import type { User, Facility, UserProvisionData, PaginatedResponse } from '@/types';
 
 export const userApi = {
-  listUsers: (params?: { role?: string; facilityId?: string; page?: number; limit?: number }) =>
-    apiClient.get<{ users: User[]; total: number }>('/users', { params }),
+  listUsers: (params?: { role?: string; facilityId?: string; page?: number; limit?: number; search?: string }) =>
+    apiClient.get<PaginatedResponse<User>>('/users', { params }),
 
   createUser: (data: UserProvisionData) => apiClient.post<User>('/users', data),
 
@@ -16,4 +16,6 @@ export const userApi = {
   listFacilities: () => apiClient.get<Facility[]>('/facilities'),
 
   getFacility: (id: string) => apiClient.get<Facility>(`/facilities/${id}`),
+
+  getMe: () => apiClient.get<User>('/users/me'),
 };

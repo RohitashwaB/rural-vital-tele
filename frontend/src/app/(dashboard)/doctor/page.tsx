@@ -1,238 +1,227 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
-import { DashboardHeader } from '@/components/layouts/dashboard';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { useState } from 'react';
+import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { RedAlertToastBanner } from '@/components/clinical/RedAlertToastBanner';
-import { News2TierBadge, News2TierBadgeFromScore } from '@/components/clinical/News2TierBadge';
-import { useRedAlertSocket } from '@/hooks/useRedAlertSocket';
-import { useReferralQueue, useResolveReferral } from '@/hooks/referral.hooks';
-import { Plus, Search, Eye, AlertTriangle, Stethoscope, Wifi, WifiOff, CheckCircle, Loader2 } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { Select } from '@/components/ui/field';
+import { useReferralQueue } from '@/hooks/referral.hooks';
+import { useCurrentUser } from '@/hooks/auth.hooks';
 import type { ReferralSummary } from '@/types';
-import dynamic from 'next/dynamic';
 
-const CardScannerModal = dynamic(
-  () => import('@/components/clinical/CardScannerModal').then((mod) => mod.CardScannerModal),
-  { ssr: false, loading: () => <div className="flex items-center justify-center p-8"><Loader2 className="h-8 w-8 animate-spin text-deep-teal" /></div> }
-);
+export default function DoctorPatientRollPage() {
+  const [tierFilter, setTierFilter] = useState<'ALL' | 'RED' | 'YELLOW' | 'GREEN'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED' | 'ALL'>('OPEN');
+  const { user } = useCurrentUser();
+  const facilityId = user?.facilityId || 'uhc-04';
+  const { data: queueData, isLoading } = useReferralQueue({ facilityId });
 
-const mockReferrals: ReferralSummary[] = [
-  { id: 'REF-2026-045', patientUid: 'RV-2026-012', patientName: 'Ahmed Ali', fromFacility: 'Rural UHC-1', toFacility: 'Dhaka Medical College', news2Tier: 'RED', news2Score: 7, status: 'PENDING', createdAt: '2026-12-01T10:15:00Z', chiefComplaint: 'Severe dyspnea, SpO2 85%, altered mental status' },
-  { id: 'REF-2026-044', patientUid: 'RV-2026-034', patientName: 'Fatima Begum', fromFacility: 'UZHC-3', toFacility: 'Chittagong Medical College', news2Tier: 'RED', news2Score: 6, status: 'PENDING', createdAt: '2026-12-01T09:45:00Z', chiefComplaint: 'Chest pain, HR 135, BP 90/60, diaphoresis' },
-  { id: 'REF-2026-043', patientUid: 'RV-2026-056', patientName: 'Rahim Uddin', fromFacility: 'MCWC-1', toFacility: 'Dhaka Shishu Hospital', news2Tier: 'YELLOW', news2Score: 3, status: 'PENDING', createdAt: '2026-12-01T08:30:00Z', chiefComplaint: 'Fever 39.2°C, RR 24, mild dehydration' },
-  { id: 'REF-2026-042', patientUid: 'RV-2026-078', patientName: 'Karim Hasan', fromFacility: 'Rural UHC-1', toFacility: undefined, news2Tier: 'YELLOW', news2Score: 2, status: 'PENDING', createdAt: '2026-12-01T07:15:00Z', chiefComplaint: 'Persistent cough, SpO2 93%, HR 105' },
-  { id: 'REF-2026-041', patientUid: 'RV-2026-023', patientName: 'Ayesha Khatun', fromFacility: 'UHC-2', toFacility: undefined, news2Tier: 'GREEN', news2Score: 0, status: 'PENDING', createdAt: '2026-12-01T06:00:00Z', chiefComplaint: 'Routine antenatal checkup' },
-];
+  const referrals = (queueData?.data) || [];
+  const total = queueData?.meta?.total || 0;
 
-export default function DoctorDashboardPage() {
-  const [scannerOpen, setScannerOpen] = useState(false);
-  const [selectedReferral, setSelectedReferral] = useState<ReferralSummary | null>(null);
-  const [redAlert, setRedAlert] = useState<ReferralSummary | null>(null);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'REJECTED'>('ALL');
-  const resolveMutation = useResolveReferral();
+  const redCount = referrals.filter((r) => r.effectiveTier === 'RED').length;
+  const yellowCount = referrals.filter((r) => r.effectiveTier === 'YELLOW').length;
+  const greenCount = referrals.filter((r) => r.effectiveTier === 'GREEN').length;
 
-  const facilityId = 'FAC-001';
-  const { isConnected } = useRedAlertSocket({
-    facilityId,
-    onRedAlert: (referral) => {
-      setRedAlert(referral);
-    },
-    enabled: true,
+  const filteredReferrals = referrals.filter((referral: ReferralSummary) => {
+    const matchTier = tierFilter === 'ALL' || referral.effectiveTier === tierFilter;
+    const matchStatus = statusFilter === 'ALL' || referral.status === statusFilter;
+    return matchTier && matchStatus;
   });
 
-  const { data: queueData } = useReferralQueue({ facilityId, status: statusFilter === 'ALL' ? undefined : statusFilter });
-
-  const referrals = queueData?.referrals || mockReferrals;
-
-  const sortedReferrals = [...referrals].sort((a, b) => {
+  const sortedReferrals = [...filteredReferrals].sort((a, b) => {
     const tierOrder = { RED: 0, YELLOW: 1, GREEN: 2 };
-    return tierOrder[a.news2Tier] - tierOrder[b.news2Tier];
+    const tierDiff = tierOrder[a.effectiveTier as keyof typeof tierOrder] - tierOrder[b.effectiveTier as keyof typeof tierOrder];
+    if (tierDiff !== 0) return tierDiff;
+    return new Date(a.referredAt).getTime() - new Date(b.referredAt).getTime();
   });
-
-  const filteredReferrals = sortedReferrals.filter((r) =>
-    r.patientName.toLowerCase().includes(search.toLowerCase()) ||
-    r.patientUid.toLowerCase().includes(search.toLowerCase()) ||
-    r.fromFacility.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const handleAccept = (referral: ReferralSummary) => {
-    resolveMutation.mutate({ id: referral.id, data: { status: 'ACCEPTED' } });
-  };
-
-  const handleReject = (referral: ReferralSummary) => {
-    resolveMutation.mutate({ id: referral.id, data: { status: 'REJECTED' } });
-  };
-
-  const handleView = (referral: ReferralSummary) => {
-    setSelectedReferral(referral);
-  };
 
   return (
-    <div className="space-y-6">
-      <DashboardHeader
-        title="Live NEWS2 Triage Queue"
-        subtitle="RED → YELLOW → GREEN priority ordering with real-time alerts"
-        actions={
-          <div className="flex items-center gap-3">
-            <div className={cn('flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm', isConnected ? 'bg-news2-green/20 text-news2-green' : 'bg-news2-red/20 text-news2-red')}>
-              {isConnected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-              {isConnected ? 'Live' : 'Offline'}
-            </div>
-            <Button onClick={() => setScannerOpen(true)}>
-              <Plus className="h-4 w-4 mr-2" />
-              Walk-in Scan
-            </Button>
-          </div>
-        }
-      />
-
-      <div className="flex flex-col sm:flex-row gap-4 mb-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
-          <input
-            type="text"
-            placeholder="Search queue..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 bg-slate-800 border border-slate-600 rounded-md text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-deep-teal"
-          />
+    <div className="flex flex-col gap-gutter-lg">
+      {/* Queue Controls: Severity & Status Filters */}
+      <section aria-label="Queue Filters" className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-end justify-between gap-gutter-lg">
+        <div className="flex flex-col gap-gutter-xs">
+          <h2 className="font-headline text-headline-md text-on-surface">Prioritized Patient Roll</h2>
+          <p className="font-body text-body-md text-on-surface-variant tabular-nums" id="queue-summary">
+            Showing {sortedReferrals.length} of {total} referrals · {redCount} Red · {yellowCount} Yellow · {greenCount} Green
+          </p>
         </div>
-        <Select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as any)}
-          options={[
-            { value: 'ALL', label: 'All Status' },
-            { value: 'PENDING', label: 'Pending' },
-            { value: 'ACCEPTED', label: 'Accepted' },
-            { value: 'REJECTED', label: 'Rejected' },
-          ]}
-          className="w-48"
-        />
-      </div>
 
-      <Card className="bg-slate-800/50 border-slate-700">
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-12">Tier</TableHead>
-                  <TableHead>Patient</TableHead>
-                  <TableHead>UID</TableHead>
-                  <TableHead>From Facility</TableHead>
-                  <TableHead>To Facility</TableHead>
-                  <TableHead>Score</TableHead>
-                  <TableHead>Time</TableHead>
-                  <TableHead>Chief Complaint</TableHead>
-                  <TableHead className="w-32">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredReferrals.map((referral) => (
-                  <TableRow key={referral.id} className={cn(
-                    referral.news2Tier === 'RED' && 'bg-news2-red/5',
-                    referral.news2Tier === 'YELLOW' && 'bg-news2-yellow/5'
-                  )}>
-                    <TableCell>
-                      <News2TierBadge tier={referral.news2Tier} score={referral.news2Score} size="sm" />
-                    </TableCell>
-                    <TableCell className="font-medium text-white">{referral.patientName}</TableCell>
-                    <TableCell className="font-mono text-slate-300">{referral.patientUid}</TableCell>
-                    <TableCell className="text-slate-300">{referral.fromFacility}</TableCell>
-                    <TableCell className="text-slate-300">{referral.toFacility || '—'}</TableCell>
-                    <TableCell className="font-mono font-bold text-lg">
-                      {referral.news2Score}
-                    </TableCell>
-                    <TableCell className="text-sm text-slate-400">
-                      {new Date(referral.createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                    </TableCell>
-                    <TableCell className="max-w-xs truncate text-slate-300">{referral.chiefComplaint}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => handleView(referral)} aria-label="View details">
-                          <Eye className="h-4 w-4" />
-                        </Button>
-                        {referral.status === 'PENDING' && referral.news2Tier === 'RED' && (
-                          <Button variant="destructive" size="icon" onClick={() => handleAccept(referral)} className="bg-news2-green hover:bg-news2-green/90" aria-label="Accept referral">
-                            <CheckCircle className="h-4 w-4" />
-                          </Button>
-                        )}
-                        {referral.status === 'PENDING' && (
-                          <Button variant="ghost" size="icon" className="text-news2-red hover:text-news2-red" onClick={() => handleReject(referral)} aria-label="Reject referral">
-                            <AlertTriangle className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+        <div className="flex flex-wrap items-center gap-gutter-md">
+          <label className="flex flex-col gap-gutter-xs min-w-72">
+            <span className="font-label text-label-md text-on-surface-variant">Severity Tier</span>
+            <select
+              id="tier-filter"
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value as 'ALL' | 'RED' | 'YELLOW' | 'GREEN')}
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="ALL">All Priorities (Red → Yellow → Green)</option>
+              <option value="RED">Red Only (Critical)</option>
+              <option value="YELLOW">Yellow Only (Urgent)</option>
+              <option value="GREEN">Green Only (Standard)</option>
+            </select>
+          </label>
 
-      {redAlert && (
-        <RedAlertToastBanner
-          referral={redAlert}
-          onDismiss={() => setRedAlert(null)}
-          onView={() => handleView(redAlert)}
-        />
+          <label className="flex flex-col gap-gutter-xs min-w-72">
+            <span className="font-label text-label-md text-on-surface-variant">Referral Status</span>
+            <select
+              id="status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED' | 'ALL')}
+              className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+            >
+              <option value="OPEN">Open</option>
+              <option value="IN_CONSULTATION">In Consultation</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="REASSIGNED">Reassigned</option>
+              <option value="CANCELLED">Cancelled</option>
+              <option value="ALL">All Active</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      {/* Deterministic Severity Sections */}
+      {isLoading && (
+        <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+          Loading prioritized patient roll…
+        </Card>
       )}
+      <div id="patient-sections" className="flex flex-col gap-gutter-xl">
+        {/* 1. RED SECTION (Pinned at Top) */}
+        <section data-tier-section="RED" aria-labelledby="red-heading" className="flex flex-col gap-gutter-card">
+          <div className="flex items-center justify-between gap-gutter-md">
+            <h3 id="red-heading" className="font-headline text-headline-md text-danger">RED — Immediate Priority</h3>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {sortedReferrals.filter((r) => r.effectiveTier === 'RED').length} Patients
+            </span>
+          </div>
 
-      <Dialog open={scannerOpen} onOpenChange={setScannerOpen}>
-        <DialogContent className="max-w-md max-h-[90vh]">
-          <DialogHeader>
-            <DialogTitle>Walk-in Card Verification</DialogTitle>
-          </DialogHeader>
-          <CardScannerModal
-            open={scannerOpen}
-            onOpenChange={setScannerOpen}
-            onVerify={(result) => {
-              if (result.valid && result.payload) {
-                // Navigate to patient view
-                console.log('Card verified:', result.payload.patient_uid);
-              }
-            }}
-          />
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!selectedReferral} onOpenChange={() => setSelectedReferral(null)}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Referral Details</DialogTitle>
-          </DialogHeader>
-          {selectedReferral && (
-            <div className="space-y-4 p-4">
-              <div className="flex items-center gap-4">
-                <News2TierBadge tier={selectedReferral.news2Tier} score={selectedReferral.news2Score} size="lg" />
-                <div>
-                  <p className="font-medium text-white">{selectedReferral.patientName}</p>
-                  <p className="text-sm text-slate-400 font-mono">{selectedReferral.patientUid}</p>
+          {sortedReferrals.filter((r) => r.effectiveTier === 'RED').length === 0 ? (
+            <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+              No RED tier patients in queue
+            </Card>
+          ) : (
+            sortedReferrals.filter((r) => r.effectiveTier === 'RED').map((referral: ReferralSummary) => (
+              <a
+                key={referral.referralId}
+                href={`/doctor/referrals/${referral.referralId}`}
+                className="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-danger rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              >
+                <header className="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+                  <div className="flex flex-wrap items-center gap-gutter-md">
+                    <h4 className="font-title text-title-lg text-on-surface">{referral.patient.fullName}</h4>
+                    <span className="font-body text-body-md text-on-surface-variant">
+                      {referral.patient.ageYears ? `${referral.patient.ageYears} yrs` : ''} · {referral.patient.sex} · {referral.patient.villageName}
+                    </span>
+                  </div>
+                  <Badge variant="news2-red" className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-danger text-on-danger rounded-full">
+                    <span className="material-symbols-outlined text-label-lg" aria-hidden="true">emergency</span>
+                    <span className="font-mono text-mono-md tabular-nums">RED — NEWS2: {referral.news2TotalScore}</span>
+                  </Badge>
+                </header>
+                <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+                  <span className="font-mono text-mono-md text-danger tabular-nums">
+                    From: {referral.fromFacility.name} → {referral.toFacility.name}
+                  </span>
+                  <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                    Waiting {Math.floor((Date.now() - new Date(referral.referredAt).getTime()) / 60000)} mins
+                  </span>
                 </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div><p className="text-slate-400">From</p><p className="font-medium">{selectedReferral.fromFacility}</p></div>
-                <div><p className="text-slate-400">To</p><p className="font-medium">{selectedReferral.toFacility || 'Not assigned'}</p></div>
-                <div><p className="text-slate-400">Status</p><p className="font-medium capitalize">{selectedReferral.status.toLowerCase()}</p></div>
-                <div><p className="text-slate-400">Time</p><p className="font-medium">{new Date(selectedReferral.createdAt).toLocaleString()}</p></div>
-              </div>
-              <div className="border-t border-slate-700 pt-4">
-                <p className="text-slate-400 mb-1">Chief Complaint</p>
-                <p className="text-white">{selectedReferral.chiefComplaint}</p>
-              </div>
-            </div>
+              </a>
+            ))
           )}
-        </DialogContent>
-      </Dialog>
+        </section>
+
+        {/* 2. YELLOW SECTION (Urgent) */}
+        <section data-tier-section="YELLOW" aria-labelledby="yellow-heading" className="flex flex-col gap-gutter-card">
+          <div className="flex items-center justify-between gap-gutter-md">
+            <h3 id="yellow-heading" className="font-headline text-headline-md text-warning">YELLOW — Urgent Review</h3>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {sortedReferrals.filter((r) => r.effectiveTier === 'YELLOW').length} Patients
+            </span>
+          </div>
+
+          {sortedReferrals.filter((r) => r.effectiveTier === 'YELLOW').length === 0 ? (
+            <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+              No YELLOW tier patients in queue
+            </Card>
+          ) : (
+            sortedReferrals.filter((r) => r.effectiveTier === 'YELLOW').map((referral: ReferralSummary) => (
+              <a
+                key={referral.referralId}
+                href={`/doctor/referrals/${referral.referralId}`}
+                className="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-warning-accent rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              >
+                <header className="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+                  <div className="flex flex-wrap items-center gap-gutter-md">
+                    <h4 className="font-title text-title-lg text-on-surface">{referral.patient.fullName}</h4>
+                    <span className="font-body text-body-md text-on-surface-variant">
+                      {referral.patient.ageYears ? `${referral.patient.ageYears} yrs` : ''} · {referral.patient.sex} · {referral.patient.villageName}
+                    </span>
+                  </div>
+                  <Badge variant="news2-yellow" className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-warning-container text-on-warning-container border border-warning-accent rounded-full">
+                    <span className="material-symbols-outlined text-label-lg" aria-hidden="true">warning</span>
+                    <span className="font-mono text-mono-md tabular-nums">YELLOW — NEWS2: {referral.news2TotalScore}</span>
+                  </Badge>
+                </header>
+                <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+                  <span className="font-mono text-mono-md text-warning tabular-nums">
+                    From: {referral.fromFacility.name} → {referral.toFacility.name}
+                  </span>
+                  <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                    Waiting {Math.floor((Date.now() - new Date(referral.referredAt).getTime()) / 60000)} mins
+                  </span>
+                </div>
+              </a>
+            ))
+          )}
+        </section>
+
+        {/* 3. GREEN SECTION (Standard) */}
+        <section data-tier-section="GREEN" aria-labelledby="green-heading" className="flex flex-col gap-gutter-card">
+          <div className="flex items-center justify-between gap-gutter-md">
+            <h3 id="green-heading" className="font-headline text-headline-md text-primary">GREEN — Standard Queue</h3>
+            <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {sortedReferrals.filter((r) => r.effectiveTier === 'GREEN').length} Patients
+            </span>
+          </div>
+
+          {sortedReferrals.filter((r) => r.effectiveTier === 'GREEN').length === 0 ? (
+            <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+              No GREEN tier patients in queue
+            </Card>
+          ) : (
+            sortedReferrals.filter((r) => r.effectiveTier === 'GREEN').map((referral: ReferralSummary) => (
+              <a
+                key={referral.referralId}
+                href={`/doctor/referrals/${referral.referralId}`}
+                className="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-primary rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              >
+                <header className="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+                  <div className="flex flex-wrap items-center gap-gutter-md">
+                    <h4 className="font-title text-title-lg text-on-surface">{referral.patient.fullName}</h4>
+                    <span className="font-body text-body-md text-on-surface-variant">
+                      {referral.patient.ageYears ? `${referral.patient.ageYears} yrs` : ''} · {referral.patient.sex} · {referral.patient.villageName}
+                    </span>
+                  </div>
+                  <Badge variant="news2-green" className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-news2-green text-on-news2-green rounded-full">
+                    <span className="material-symbols-outlined text-label-lg" aria-hidden="true">check_circle</span>
+                    <span className="font-mono text-mono-md tabular-nums">GREEN — NEWS2: {referral.news2TotalScore}</span>
+                  </Badge>
+                </header>
+                <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+                  <span className="font-mono text-mono-md text-on-surface-variant tabular-nums">
+                    From: {referral.fromFacility.name} → {referral.toFacility.name}
+                  </span>
+                  <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                    Waiting {Math.floor((Date.now() - new Date(referral.referredAt).getTime()) / 60000)} mins
+                  </span>
+                </div>
+              </a>
+            ))
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -1,31 +1,36 @@
 'use client';
 
-import { forwardRef, ButtonHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes } from 'react';
+import { forwardRef } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructive';
-  size?: 'sm' | 'md' | 'lg' | 'icon';
+  variant?: 'primary' | 'secondary' | 'with-icon' | 'icon' | 'danger' | 'ghost' | 'outline' | 'destructive';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'icon';
   loading?: boolean;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'primary', size = 'md', loading, disabled, children, ...props }, ref) => {
-    const baseStyles = 'inline-flex items-center justify-center font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-deep-teal focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none';
+    const baseStyles = 'inline-flex items-center justify-center gap-gutter-sm font-label transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 disabled:pointer-events-none';
 
     const variants = {
-      primary: 'bg-deep-teal text-white hover:bg-deep-teal/90',
-      secondary: 'bg-clinical-slate text-white hover:bg-slate-700 border border-slate-600',
-      outline: 'border-2 border-deep-teal text-deep-teal hover:bg-deep-teal/10',
-      ghost: 'text-deep-teal hover:bg-deep-teal/10',
-      destructive: 'bg-news2-red text-white hover:bg-red-700',
+      primary: 'bg-primary text-on-primary rounded min-h-12 px-gutter-lg py-gutter-sm hover:bg-secondary',
+      secondary: 'bg-surface-lowest text-primary border border-primary rounded min-h-12 px-gutter-lg py-gutter-sm hover:bg-primary-container',
+      'with-icon': 'bg-primary-container text-on-primary-container border border-primary rounded min-h-12 px-gutter-lg py-gutter-sm hover:bg-secondary-container',
+      icon: 'bg-surface-lowest text-on-surface border border-outline rounded min-h-10 min-w-10 px-gutter-md',
+      danger: 'bg-danger-container text-on-danger-container border border-danger rounded min-h-12 px-gutter-md hover:bg-danger hover:text-on-danger',
+      ghost: 'bg-transparent text-on-surface hover:bg-surface-container rounded min-h-12 px-gutter-md',
+      outline: 'bg-transparent text-primary border border-primary rounded min-h-12 px-gutter-lg py-gutter-sm hover:bg-primary-container',
+      destructive: 'bg-danger text-on-danger rounded min-h-12 px-gutter-lg py-gutter-sm hover:bg-red-700',
     };
 
     const sizes = {
-      sm: 'h-8 px-3 text-sm rounded-md',
-      md: 'h-10 px-4 text-base rounded-md',
-      lg: 'h-12 px-6 text-lg rounded-lg',
-      icon: 'h-10 w-10 rounded-md',
+      sm: 'min-h-10 px-gutter-md text-label-md',
+      md: 'min-h-12 px-gutter-lg text-label-lg',
+      lg: 'min-h-14 px-gutter-xl text-label-lg',
+      xl: 'min-h-14 px-gutter-xl text-label-lg w-full',
+      icon: 'min-h-10 min-w-10 p-0',
     };
 
     return (
@@ -36,7 +41,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         {...props}
       >
         {loading && (
-          <svg className="mr-2 h-4 w-4 animate-spin" viewBox="0 0 24 24">
+          <svg className="animate-spin" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>

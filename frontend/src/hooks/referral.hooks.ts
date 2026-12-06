@@ -2,12 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { referralApi } from '@/api';
-import type { Referral } from '@/types';
 
 export function useReferralQueue(params?: {
   facilityId?: string;
-  status?: string;
-  priority?: string;
+  status?: 'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED';
+  tier?: 'RED' | 'YELLOW' | 'GREEN';
+  facility?: string;
+  assignedDoctorId?: string;
   page?: number;
   limit?: number;
 }) {
@@ -26,26 +27,14 @@ export function useReferralDetail(id: string) {
   });
 }
 
-export function useResolveReferral() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { status: 'ACCEPTED' | 'REJECTED' | 'COMPLETED'; toDoctorId?: string; overrideReason?: string } }) =>
-      referralApi.resolveReferral(id, data),
-    onSuccess: (_, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
-      queryClient.invalidateQueries({ queryKey: ['referral', id] });
-    },
-  });
-}
-
 export function useUpdateReferral() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { status?: Referral['status']; toFacilityId?: string; toDoctorId?: string; overrideReason?: string } }) =>
+    mutationFn: ({ id, data }: { id: string; data: { action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL'; assignedDoctorId?: string; effectiveTier?: 'RED' | 'YELLOW' | 'GREEN'; overrideReason?: string } }) =>
       referralApi.updateReferral(id, data),
     onSuccess: (_, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
-      queryClient.invalidateQueries({ queryKey: ['referral', id] });
+      void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
+      void queryClient.invalidateQueries({ queryKey: ['referral', id] });
     },
   });
 }

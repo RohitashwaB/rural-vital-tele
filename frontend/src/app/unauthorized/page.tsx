@@ -1,10 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { AuthLayout } from '@/components/layouts/public';
-import { Logo } from '@/asset/svg/Logo';
 import { ShieldAlert } from 'lucide-react';
 
 export default function UnauthorizedPage() {
@@ -17,7 +15,7 @@ export default function UnauthorizedPage() {
           </div>
           <CardTitle className="text-2xl">Access Denied</CardTitle>
           <p className="text-slate-400 mt-2">
-            You don't have permission to access this page. Your role doesn't match the required permissions.
+            You don&apos;t have permission to access this page. Your role doesn&apos;t match the required permissions.
           </p>
         </CardHeader>
         <CardContent className="space-y-4">

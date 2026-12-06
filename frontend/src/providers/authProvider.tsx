@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect } from 'react';
 import { authApi, type User } from '@/lib/apiClient';
 
 interface AuthContextType {
@@ -17,16 +18,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const refreshUser = async () => {
+  const refreshUser = () => {
     const storedUser = authApi.getCurrentUser();
     setUser(storedUser);
+    return Promise.resolve();
   };
 
   useEffect(() => {
-    refreshUser().finally(() => setIsLoading(false));
+    void refreshUser().finally(() => setIsLoading(false));
   }, []);
 
-  const login = (newUser: User, accessToken: string, refreshToken: string) => {
+  const login = (newUser: User, _accessToken: string, _refreshToken: string) => {
     // Tokens are stored in cookies by apiClient
     setUser(newUser);
   };

@@ -1,0 +1,442 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patient Roll — RVT Doctor Workstation</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Navigation Header -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-6xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-lg">
+        <!-- Facility Identity & Live WS Status -->
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">local_hospital</span>
+          </div>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Char Rajibpur UHC</h1>
+            <div class="flex items-center gap-gutter-sm">
+              <!-- COMPONENT: badge-success -->
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">wifi</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Online</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">WS /ws/alerts/uhc-04</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Primary Navigation Switcher & Walk-In Scanner -->
+        <nav aria-label="Doctor Workstation Navigation" class="flex flex-wrap items-center gap-gutter-md">
+          <!-- COMPONENT: button-primary -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" aria-current="page" class="inline-flex items-center justify-center min-h-12 px-gutter-lg py-gutter-sm bg-primary text-on-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span data-design-text-token="label-lg" class="text-label-lg">Patient Roll</span>
+          </button>
+
+          <!-- COMPONENT: button-secondary -->
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm min-h-12 px-gutter-lg py-gutter-sm bg-surface-lowest text-primary border border-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span data-design-text-token="label-lg" class="text-label-lg">Personal</span>
+            <!-- COMPONENT: badge-numeric -->
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" aria-label="3 unread notifications" class="inline-flex items-center justify-center min-w-6 h-6 px-gutter-sm bg-danger text-on-danger rounded-full">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">3</span>
+            </span>
+          </button>
+
+          <!-- COMPONENT: button-with-icon -->
+          <button id="open-scanner-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm min-h-12 px-gutter-lg py-gutter-sm bg-primary-container text-on-primary-container border border-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-secondary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">qr_code_scanner</span>
+            <span data-design-text-token="label-lg" class="text-label-lg">Scan Walk-In QR / NFC Card</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+
+      <!-- Live WebSocket Red Alert Banner -->
+      <section id="ws-red-alert" aria-live="assertive" class="bg-danger-container border border-danger rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded-full bg-danger text-on-danger flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">emergency</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-danger-container">LIVE TRIAGE ALERT — NEW RED REFERRAL</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-danger-container tabular-nums">Pinned #1 · Just now</span>
+            </div>
+            <p data-design-text-token="body-md" class="text-body-md text-on-danger-container">
+              Rahima Begum (64 yrs · Female · Kodalkati) — NEWS2: 9 · SpO₂ 88%, Temp 39.2°C
+            </p>
+          </div>
+        </div>
+        <div class="flex items-center gap-gutter-sm">
+          <button id="dismiss-alert-btn" type="button" aria-label="Dismiss alert" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-danger-container border border-danger rounded font-label transition-colors duration-state-change ease-state-change hover:bg-surface-container">
+            <span data-design-text-token="label-md" class="font-label text-label-md">Acknowledge</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Queue Controls: Severity & Status Filters -->
+      <section aria-label="Queue Filters" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-end justify-between gap-gutter-lg">
+        <div class="flex flex-col gap-gutter-xs">
+          <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Prioritized Patient Roll</h2>
+          <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant tabular-nums" id="queue-summary">
+            Showing 5 referrals · 2 Red · 2 Yellow · 1 Green
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <!-- COMPONENT: select-native -->
+          <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs min-w-72">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Severity Tier</span>
+            <select id="tier-filter" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container">
+              <option value="ALL" data-design-text-token="body-md">All Priorities (Red → Yellow → Green)</option>
+              <option value="RED" data-design-text-token="body-md">Red Only (Critical)</option>
+              <option value="YELLOW" data-design-text-token="body-md">Yellow Only (Urgent)</option>
+              <option value="GREEN" data-design-text-token="body-md">Green Only (Standard)</option>
+            </select>
+          </label>
+
+          <!-- COMPONENT: select-native -->
+          <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs min-w-72">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Referral Status</span>
+            <select id="status-filter" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container">
+              <option value="OPEN" data-design-text-token="body-md">Open</option>
+              <option value="IN_CONSULTATION" data-design-text-token="body-md">In Consultation</option>
+              <option value="ALL" data-design-text-token="body-md">All Active</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <!-- Deterministic Severity Sections -->
+      <div id="patient-sections" class="flex flex-col gap-gutter-xl">
+
+        <!-- 1. RED SECTION (Pinned at Top) -->
+        <section data-tier-section="RED" aria-labelledby="red-heading" class="flex flex-col gap-gutter-card">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h3 id="red-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-danger">RED — Immediate Priority</h3>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">2 Patients</span>
+          </div>
+
+          <!-- RED Patient 1 -->
+          <!-- COMPONENT: card-interactive -->
+          <a href="#patient-portal-rahima" data-patient-card data-tier="RED" data-status="OPEN" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-danger rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+              <div class="flex flex-wrap items-center gap-gutter-md">
+                <h4 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rahima Begum</h4>
+                <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">64 yrs · Female · Kodalkati Village</span>
+              </div>
+              <!-- COMPONENT: badge-error -->
+              <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-danger text-on-danger rounded-full">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">emergency</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md tabular-nums">RED — NEWS2: 9</span>
+              </span>
+            </header>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-danger tabular-nums">SpO₂ 88% · Temp 39.2°C · RR 26/min</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Waiting 12 mins</span>
+            </div>
+          </a>
+
+          <!-- RED Patient 2 -->
+          <!-- COMPONENT: card-interactive -->
+          <a href="#patient-portal-karim" data-patient-card data-tier="RED" data-status="IN_CONSULTATION" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-danger rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+              <div class="flex flex-wrap items-center gap-gutter-md">
+                <h4 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Abdul Karim</h4>
+                <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">58 yrs · Male · Mohongonj Village</span>
+              </div>
+              <!-- COMPONENT: badge-error -->
+              <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-danger text-on-danger rounded-full">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">emergency</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md tabular-nums">RED — NEWS2: 8</span>
+              </span>
+            </header>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-danger tabular-nums">BP 84/52 mmHg · HR 118 bpm</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">In Consultation · Waiting 19 mins</span>
+            </div>
+          </a>
+        </section>
+
+        <!-- 2. YELLOW SECTION (Urgent) -->
+        <section data-tier-section="YELLOW" aria-labelledby="yellow-heading" class="flex flex-col gap-gutter-card">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h3 id="yellow-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-warning">YELLOW — Urgent Review</h3>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">2 Patients</span>
+          </div>
+
+          <!-- YELLOW Patient 1 -->
+          <a href="#patient-portal-morium" data-patient-card data-tier="YELLOW" data-status="OPEN" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-warning-accent rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+              <div class="flex flex-wrap items-center gap-gutter-md">
+                <h4 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Morium Akter</h4>
+                <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">29 yrs · Female · Baliaghata Village</span>
+              </div>
+              <!-- COMPONENT: badge-warning -->
+              <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-warning-container text-on-warning-container border border-warning-accent rounded-full">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">warning</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md tabular-nums">YELLOW — NEWS2: 5</span>
+              </span>
+            </header>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-warning tabular-nums">Temp 38.6°C · HR 104 bpm</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Waiting 24 mins</span>
+            </div>
+          </a>
+
+          <!-- YELLOW Patient 2 -->
+          <a href="#patient-portal-jamal" data-patient-card data-tier="YELLOW" data-status="OPEN" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-warning-accent rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+              <div class="flex flex-wrap items-center gap-gutter-md">
+                <h4 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Jamal Uddin</h4>
+                <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">47 yrs · Male · Shankar Madhabpur</span>
+              </div>
+              <!-- COMPONENT: badge-warning -->
+              <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-warning-container text-on-warning-container border border-warning-accent rounded-full">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">warning</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md tabular-nums">YELLOW — NEWS2: 4</span>
+              </span>
+            </header>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-warning tabular-nums">SpO₂ 93% · Supplemental O₂</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Waiting 31 mins</span>
+            </div>
+          </a>
+        </section>
+
+        <!-- 3. GREEN SECTION (Standard) -->
+        <section data-tier-section="GREEN" aria-labelledby="green-heading" class="flex flex-col gap-gutter-card">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h3 id="green-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-primary">GREEN — Standard Queue</h3>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">1 Patient</span>
+          </div>
+
+          <!-- GREEN Patient 1 -->
+          <a href="#patient-portal-fatema" data-patient-card data-tier="GREEN" data-status="OPEN" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block bg-surface-lowest text-on-surface-lowest border border-outline border-l-8 border-l-primary rounded-md p-gutter-lg transition-colors duration-state-change ease-state-change hover:bg-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <header class="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-sm">
+              <div class="flex flex-wrap items-center gap-gutter-md">
+                <h4 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Fatema Khatun</h4>
+                <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">35 yrs · Female · Nayarhat Village</span>
+              </div>
+              <!-- COMPONENT: badge-success -->
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-lg" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md tabular-nums">GREEN — NEWS2: 1</span>
+              </span>
+            </header>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant tabular-nums">Vitals Stable · SpO₂ 98% · Temp 37.1°C</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Waiting 40 mins</span>
+            </div>
+          </a>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Walk-In QR / NFC Card Scanner Modal -->
+  <div id="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-modal-title" class="hidden fixed inset-0 z-50 bg-on-surface/50 items-center justify-center p-gutter-lg">
+    <div class="bg-surface-lowest border border-outline rounded-lg max-w-lg w-full p-gutter-xl flex flex-col gap-gutter-lg">
+      <header class="flex items-center justify-between gap-gutter-md">
+        <h2 id="scanner-modal-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">
+          Scan Walk-In QR / NFC Card
+        </h2>
+        <!-- COMPONENT: button-icon -->
+        <button id="close-scanner-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Close scanner modal" class="inline-flex items-center justify-center min-h-12 min-w-12 bg-surface-lowest text-on-surface border border-outline rounded transition-colors duration-state-change ease-state-change hover:bg-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <div class="bg-surface-container border border-outline rounded-md p-gutter-xl flex flex-col items-center justify-center gap-gutter-md text-center">
+        <span class="material-symbols-outlined text-display-lg text-primary" aria-hidden="true">contactless</span>
+        <p data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Ready for QR Camera or Web NFC Tap</p>
+        <p data-design-text-token="body-md" class="text-body-md text-on-surface-variant text-balance">
+          Decodes CBOR payload locally and verifies 64-byte ECDSA P-256 signature against cached JWKS in &lt;15 ms.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-gutter-md">
+        <button id="simulate-scan-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-lg py-gutter-sm bg-primary text-on-primary font-label rounded transition-colors duration-state-change ease-state-change hover:bg-secondary">
+          <span data-design-text-token="label-lg" class="text-label-lg">Verify Sample Card</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tierFilter = document.getElementById('tier-filter');
+      const statusFilter = document.getElementById('status-filter');
+      const cards = Array.from(document.querySelectorAll('[data-patient-card]'));
+      const sections = Array.from(document.querySelectorAll('[data-tier-section]'));
+      const summary = document.getElementById('queue-summary');
+
+      function applyFilters() {
+        const tier = tierFilter.value;
+        const status = statusFilter.value;
+        let visibleCount = 0;
+
+        cards.forEach((card) => {
+          const matchTier = tier === 'ALL' || card.dataset.tier === tier;
+          const matchStatus = status === 'ALL' || card.dataset.status === status;
+          const show = matchTier && matchStatus;
+          card.hidden = !show;
+          if (show) visibleCount += 1;
+        });
+
+        sections.forEach((sec) => {
+          const secTier = sec.dataset.tierSection;
+          const anyVisible = cards.some((c) => c.dataset.tier === secTier && !c.hidden);
+          sec.hidden = !anyVisible;
+        });
+
+        summary.textContent = 'Showing ' + visibleCount + ' referral' + (visibleCount === 1 ? '' : 's');
+      }
+
+      tierFilter.addEventListener('change', applyFilters);
+      statusFilter.addEventListener('change', applyFilters);
+
+      const dismissAlertBtn = document.getElementById('dismiss-alert-btn');
+      const wsAlert = document.getElementById('ws-red-alert');
+      if (dismissAlertBtn && wsAlert) {
+        dismissAlertBtn.addEventListener('click', () => {
+          wsAlert.hidden = true;
+        });
+      }
+
+      const modal = document.getElementById('scanner-modal');
+      const openBtn = document.getElementById('open-scanner-btn');
+      const closeBtn = document.getElementById('close-scanner-btn');
+      const simBtn = document.getElementById('simulate-scan-btn');
+
+      function openModal() {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+      function closeModal() {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      if (openBtn && modal) {
+        openBtn.addEventListener('click', openModal);
+      }
+      if (closeBtn && modal) {
+        closeBtn.addEventListener('click', closeModal);
+      }
+      if (simBtn && modal) {
+        simBtn.addEventListener('click', closeModal);
+      }
+    })();
+  </script>
+
+
+</body></html>

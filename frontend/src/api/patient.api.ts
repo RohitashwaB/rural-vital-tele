@@ -1,9 +1,9 @@
 import { apiClient } from '@/lib/apiClient';
-import type { Patient, VerificationResult } from '@/types';
+import type { Patient, VerificationResult, PaginatedResponse } from '@/types';
 
 export const patientApi = {
-  listPatients: (params?: { facilityId?: string; search?: string; page?: number; limit?: number }) =>
-    apiClient.get<{ patients: Patient[]; total: number }>('/patients', { params }),
+  listPatients: (params?: { facilityId?: string; search?: string; cardUid?: string; phone?: string; page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<Patient>>('/patients', { params }),
 
   createPatient: (data: Partial<Patient>) => apiClient.post<Patient>('/patients', data),
 
@@ -13,8 +13,9 @@ export const patientApi = {
 
   updatePatient: (id: string, data: Partial<Patient>) => apiClient.patch<Patient>(`/patients/${id}`, data),
 
-  updateSmsPrefs: (id: string, data: { smsConsent: boolean; preferredLanguage: 'EN' | 'BN' }) =>
+  updateSmsPrefs: (id: string, data: { smsConsent?: boolean; phoneOwnership?: 'PERSONAL' | 'SHARED_HOUSEHOLD' | 'NONE'; smsLanguage?: 'BN' | 'EN'; smsPin?: string | null; emergencyContactPhone?: string | null }) =>
     apiClient.patch<Patient>(`/patients/${id}/sms-prefs`, data),
 
-  verifyCard: (cborBase64: string) => apiClient.post<VerificationResult>('/patients/verify-card', { cborBase64 }),
+  verifyCard: (deviceId: string, cborBase64: string, signature: string, payloadSha256?: string) =>
+    apiClient.post<VerificationResult>('/verify', { device_id: deviceId, cbor_payload_b64: cborBase64, ecdsa_sig_raw_hex: signature, payload_sha256_hex: payloadSha256 }),
 };

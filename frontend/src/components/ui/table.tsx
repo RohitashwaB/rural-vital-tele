@@ -1,6 +1,7 @@
 'use client';
 
-import { HTMLAttributes, forwardRef, ReactNode } from 'react';
+import type { HTMLAttributes} from 'react';
+import { forwardRef } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface TableProps extends HTMLAttributes<HTMLTableElement> {}

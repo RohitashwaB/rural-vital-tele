@@ -1,10 +1,25 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { userApi, deviceApi, rulesetApi, smsApi, syncApi } from '@/api';
-import type { UserProvisionData, DeviceEnrollData, RulesetPublishData, SmsTemplateFormData, News2Thresholds } from '@/types';
+import { userApi, deviceApi, rulesetApi, smsApi, syncApi, facilityApi, healthApi } from '@/api';
+import type { UserProvisionData, DeviceEnrollData, RulesetPublishData } from '@/types';
 
-export function useUsers(params?: { role?: string; facilityId?: string; page?: number; limit?: number }) {
+export function useHealthzQuery() {
+  return useQuery({
+    queryKey: ['healthz'],
+    queryFn: () => healthApi.getHealthz(),
+    refetchInterval: 30000,
+  });
+}
+
+export function useFacilitiesQuery(params?: { tierLevel?: string; search?: string; page?: number; limit?: number }) {
+  return useQuery({
+    queryKey: ['facilities', params],
+    queryFn: () => facilityApi.listFacilities(params),
+  });
+}
+
+export function useUsersQuery(params?: { role?: string; facilityId?: string; page?: number; limit?: number; search?: string }) {
   return useQuery({
     queryKey: ['users', params],
     queryFn: () => userApi.listUsers(params),
@@ -27,7 +42,7 @@ export function useUpdateUser() {
   });
 }
 
-export function useDevices(params?: { facilityId?: string; status?: string }) {
+export function useDevicesQuery(params?: { status?: 'ACTIVE' | 'SUSPENDED' | 'REVOKED'; facilityId?: string; page?: number; limit?: number }) {
   return useQuery({
     queryKey: ['devices', params],
     queryFn: () => deviceApi.listDevices(params),
@@ -50,10 +65,17 @@ export function useRevokeDevice() {
   });
 }
 
-export function useRuleset(version?: number) {
+export function useRuleset() {
   return useQuery({
-    queryKey: ['ruleset', version],
-    queryFn: () => rulesetApi.getRuleset(version),
+    queryKey: ['ruleset'],
+    queryFn: () => rulesetApi.getRuleset(),
+  });
+}
+
+export function useRulesets() {
+  return useQuery({
+    queryKey: ['rulesets'],
+    queryFn: () => rulesetApi.listRulesets(),
   });
 }
 
@@ -65,40 +87,30 @@ export function usePublishRuleset() {
   });
 }
 
-export function useAuditLogs(params?: { page?: number; limit?: number }) {
+export function useAuditLogsQuery(params?: { role?: string; actionType?: string; targetTable?: string; page?: number; limit?: number }) {
   return useQuery({
     queryKey: ['audit-logs', params],
-    queryFn: () => syncApi.pullDelta(Date.now() - 30 * 24 * 60 * 60 * 1000),
+    queryFn: () => syncApi.getAuditLogs(params),
   });
 }
 
-export function useCreateSmsTemplate() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (data: SmsTemplateFormData) => smsApi.createTemplate(data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sms-templates'] }),
-  });
-}
-
-export function useUpdateSmsTemplate() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<SmsTemplateFormData> }) => smsApi.updateTemplate(id, data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sms-templates'] }),
-  });
-}
-
-export function useDeleteSmsTemplate() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => smsApi.deleteTemplate(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sms-templates'] }),
-  });
-}
-
-export function useSmsAuditLogs(params?: { action?: string; targetType?: string; from?: string; to?: string; page?: number; limit?: number }) {
+export function useGatewayRejectionsQuery(params?: { facilityId?: string; reason?: string; page?: number; limit?: number }) {
   return useQuery({
-    queryKey: ['sms-audit-logs', params],
-    queryFn: () => smsApi.getAuditLogs(params),
+    queryKey: ['gateway-rejections', params],
+    queryFn: () => syncApi.getGatewayRejections(params),
+  });
+}
+
+export function useSmsTemplatesQuery() {
+  return useQuery({
+    queryKey: ['sms-templates'],
+    queryFn: () => smsApi.listTemplates(),
+  });
+}
+
+export function useSmsLogsQuery(params?: { patientId?: string; status?: 'QUEUED' | 'SENT_TO_GATEWAY' | 'DELIVERED' | 'FAILED' | 'BLOCKED_NO_CONSENT'; page?: number; limit?: number }) {
+  return useQuery({
+    queryKey: ['sms-logs', params],
+    queryFn: () => smsApi.getDispatchLogs(params),
   });
 }

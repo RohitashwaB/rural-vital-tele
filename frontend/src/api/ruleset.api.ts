@@ -1,11 +1,10 @@
 import { apiClient } from '@/lib/apiClient';
-import type { Ruleset, News2Thresholds, RulesetPublishData } from '@/types';
+import type { Ruleset, RulesetPublishData, PaginatedResponse } from '@/types';
 
 export const rulesetApi = {
-  getRuleset: (version?: number) =>
-    apiClient.get<Ruleset>('/triage/ruleset', { params: version ? { version } : undefined }),
+  getRuleset: () => apiClient.get<Ruleset>('/triage/ruleset'),
 
   publishRuleset: (data: RulesetPublishData) => apiClient.post<Ruleset>('/triage/ruleset', data),
 
-  listRulesets: () => apiClient.get<Ruleset[]>('/triage/ruleset/history'),
+  listRulesets: () => apiClient.get<PaginatedResponse<Ruleset>>('/triage/rulesets'),
 };

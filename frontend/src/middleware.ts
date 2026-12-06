@@ -7,7 +7,7 @@ const USER_KEY = 'rv_user';
 function parseUser(cookie: string | undefined): { role: 'ADMIN' | 'DOCTOR' } | null {
   if (!cookie) return null;
   try {
-    const user = JSON.parse(decodeURIComponent(cookie));
+    const user = JSON.parse(decodeURIComponent(cookie)) as { role?: unknown };
     if (user && (user.role === 'ADMIN' || user.role === 'DOCTOR')) {
       return { role: user.role };
     }

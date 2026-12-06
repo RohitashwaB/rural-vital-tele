@@ -83,14 +83,14 @@ export function clamp(value: number, min: number, max: number): number {
 
 export function parseJsonSafe<T>(json: string, fallback: T): T {
   try {
-    return JSON.parse(json);
+    return JSON.parse(json) as T;
   } catch {
     return fallback;
   }
 }
 
 export function deepClone<T>(obj: T): T {
-  return JSON.parse(JSON.stringify(obj));
+  return JSON.parse(JSON.stringify(obj)) as T;
 }
 
 export function isEqual(a: unknown, b: unknown): boolean {

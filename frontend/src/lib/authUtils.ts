@@ -11,7 +11,7 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | null 
         .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
         .join('')
     );
-    return JSON.parse(jsonPayload);
+    return JSON.parse(jsonPayload) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -84,17 +84,18 @@ export function getRedirectPath(role: 'ADMIN' | 'DOCTOR' | null, pathname: strin
   return pathname;
 }
 
-export async function requireAuth(): Promise<User> {
+export function requireAuth(): Promise<User> {
   const user = authApi.getCurrentUser();
   if (!user) {
     throw new Error('Authentication required');
   }
-  return user;
+  return Promise.resolve(user);
 }
 
 export async function requireRole(allowedRoles: ('ADMIN' | 'DOCTOR')[]): Promise<User> {
   const user = await requireAuth();
-  if (!allowedRoles.includes(user.role)) {
+  const userRole = user.role as 'ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT';
+  if (!allowedRoles.includes(userRole as 'ADMIN' | 'DOCTOR')) {
     throw new Error(`Access denied. Required role: ${allowedRoles.join(' or ')}`);
   }
   return user;

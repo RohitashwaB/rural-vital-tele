@@ -1,40 +1,12 @@
 import { apiClient } from '@/lib/apiClient';
-import type { SmsTemplate, SmsDispatchRequest, SmsDispatchLog, SmsAuditLog } from '@/types';
-import { SMS_CHAR_LIMITS, SMS_ENCODING } from '@/types/sms.types';
-
-function enrichTemplateData(data: { type: string; language: 'EN' | 'BN'; content: string }) {
-  return {
-    ...data,
-    maxChars: SMS_CHAR_LIMITS[data.language],
-    encoding: SMS_ENCODING[data.language],
-    isActive: true,
-  };
-}
+import type { SmsTemplate, SmsLog, PaginatedResponse } from '@/types';
 
 export const smsApi = {
-  listTemplates: (params?: { type?: string; language?: string; isActive?: boolean }) =>
-    apiClient.get<SmsTemplate[]>('/sms/templates', { params }),
+  listTemplates: () => apiClient.get<SmsTemplate[]>('/sms/templates'),
 
-  createTemplate: (data: { type: string; language: 'EN' | 'BN'; content: string }) =>
-    apiClient.post<SmsTemplate>('/sms/templates', enrichTemplateData(data)),
+  dispatchSms: (data: { patientId: string; encounterId?: string; prescriptionId?: string; templateCode: string; language?: 'BN' | 'EN' }) =>
+    apiClient.post<SmsLog>('/sms/dispatch', data),
 
-  updateTemplate: (id: string, data: Partial<{ type: string; language: 'EN' | 'BN'; content: string }>) =>
-    apiClient.patch<SmsTemplate>(`/sms/templates/${id}`, enrichTemplateData(data as { type: string; language: 'EN' | 'BN'; content: string })),
-
-  deleteTemplate: (id: string) => apiClient.delete(`/sms/templates/${id}`),
-
-  dispatchSms: (data: SmsDispatchRequest) => apiClient.post<SmsDispatchLog>('/sms/dispatch', data),
-
-  getDispatchLogs: (params?: {
-    templateId?: string;
-    status?: string;
-    patientUid?: string;
-    from?: string;
-    to?: string;
-    page?: number;
-    limit?: number;
-  }) => apiClient.get<{ logs: SmsDispatchLog[]; total: number }>('/sms/audit-logs', { params }),
-
-  getAuditLogs: (params?: { action?: string; targetType?: string; from?: string; to?: string; page?: number; limit?: number }) =>
-    apiClient.get<{ logs: SmsAuditLog[]; total: number }>('/sms/audit-logs', { params }),
+  getDispatchLogs: (params?: { patientId?: string; status?: 'QUEUED' | 'SENT_TO_GATEWAY' | 'DELIVERED' | 'FAILED' | 'BLOCKED_NO_CONSENT'; page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<SmsLog>>('/sms/logs', { params }),
 };

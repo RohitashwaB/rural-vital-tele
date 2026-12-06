@@ -1,0 +1,234 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin NEWS2 Rulesets — Rural Vitals Governance</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[1024px] antialiased" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Admin Top Navigation Bar -->
+    <header class="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-11 h-11 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">admin_panel_settings</span>
+          </div>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rural Vitals — Admin Governance</h1>
+            <div class="flex items-center gap-gutter-sm">
+              <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full">
+                <span class="material-symbols-outlined text-label-md" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Healthy</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">POST /api/v1/triage/ruleset</span>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label="Admin Navigation" class="flex flex-wrap items-center gap-gutter-sm">
+          <a href="#overview" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Overview</a>
+          <a href="#users" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Users</a>
+          <a href="#devices" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Devices</a>
+          <a href="#rulesets" aria-current="page" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg">Rulesets</a>
+          <a href="#sms" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">SMS</a>
+          <a href="#audit" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label text-label-lg hover:bg-primary-container">Audit</a>
+          <button type="button" class="inline-flex items-center justify-center min-h-12 px-gutter-md bg-surface-lowest text-on-danger-container border border-danger rounded font-label text-label-lg hover:bg-danger-container">Logout</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- Active Ruleset Banner -->
+      <section aria-labelledby="active-ruleset-heading" class="bg-surface-lowest border border-primary rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <h2 id="active-ruleset-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Active Ruleset: NEWS2-BD-1.0.0</h2>
+            <span class="px-gutter-md py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">ACTIVE</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Published 01 Nov 2026</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
+          <div class="bg-danger-container border border-danger rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-danger-container">RED Threshold</span>
+            <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-danger-container tabular-nums">≥ 7 (or Single Param 3)</span>
+          </div>
+          <div class="bg-warning-container border border-warning-accent rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-warning-container">YELLOW Threshold</span>
+            <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-warning-container tabular-nums">5 – 6</span>
+          </div>
+          <div class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">SHA-256 Digest</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">e3b0c44298fc1c14…991b7852b855</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Publish New Ruleset Version -->
+      <section aria-labelledby="publish-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-xl flex flex-col gap-gutter-md">
+        <h2 id="publish-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Publish New Signed Ruleset</h2>
+
+        <form id="ruleset-form" class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Version Tag</span>
+            <input type="text" placeholder="NEWS2-BD-1.1.0" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-sm">
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Single Parameter Red Override</span>
+            <select class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md">
+              <option value="true" selected>Enabled (true)</option>
+              <option value="false">Disabled (false)</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Red Score Threshold (1–20)</span>
+            <input type="number" value="7" min="1" max="20" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-md tabular-nums">
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Yellow Score Threshold (&lt; Red)</span>
+            <input type="number" value="5" min="1" max="19" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-md tabular-nums">
+          </label>
+
+          <label class="md:col-span-2 flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Admin Cryptographic Signature (Base64)</span>
+            <input type="text" placeholder="admin_signature_b64" class="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-sm">
+          </label>
+
+          <div id="ruleset-feedback" class="hidden md:col-span-2 bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-primary-container">New ruleset signed and activated across gateway and edge sync.</span>
+          </div>
+
+          <div class="md:col-span-2 flex justify-end">
+            <button type="submit" class="inline-flex items-center justify-center min-h-14 px-gutter-xl bg-primary text-on-primary rounded font-label text-label-lg hover:bg-secondary">
+              Publish Active Ruleset
+            </button>
+          </div>
+        </form>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const form = document.getElementById('ruleset-form');
+      const feedback = document.getElementById('ruleset-feedback');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        feedback.classList.remove('hidden');
+        feedback.classList.add('flex');
+      });
+    })();
+  </script>
+
+
+</body></html>

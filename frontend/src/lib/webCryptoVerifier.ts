@@ -56,7 +56,7 @@ function extractPublicKey(jwk: JsonWebKey): Promise<CryptoKey> {
  * the remaining fields in the same deterministic order to verify the signature.
  */
 function reconstructUnsignedCborBytes(payload: CBORPayload): Uint8Array {
-  const { sig, ...unsignedPayload } = payload;
+  const unsignedPayload = payload;
   // Sort keys for deterministic CBOR encoding (matches ESP32's map key order)
   // ESP32 typically encodes map keys in insertion order: patient_uid, vitals, timestamp, kid
   const orderedPayload = {
@@ -283,38 +283,46 @@ export async function verifyCborCardPayload(cborBytes: Uint8Array): Promise<Veri
 export function calculateNews2Score(vitals: Vitals): number {
   let score = 0;
 
+  const spo2 = vitals.spo2 ?? vitals.spo2_pct;
+  const hr = vitals.hr ?? vitals.heart_rate_bpm;
+  const temp = vitals.temp ?? vitals.body_temp_c;
+  const bpSys = vitals.bpSys ?? vitals.systolic_bp_mmhg;
+  const rr = vitals.rr ?? 0;
+  const acvpu = vitals.acvpu ?? 'A';
+  const o2Therapy = vitals.o2Therapy ?? false;
+
   // SpO₂: RED ≤91 (3), YELLOW 92-93 (1), GREEN ≥94 (0)
-  if (vitals.spo2 <= 91) score += 3;
-  else if (vitals.spo2 <= 93) score += 1;
+  if (spo2 <= 91) score += 3;
+  else if (spo2 <= 93) score += 1;
   // ≥94 => +0 (GREEN)
 
   // HR: RED ≤40 or ≥131 (3), YELLOW 41-50 or 111-130 (2), GREEN 51-110 (0)
-  if (vitals.hr <= 40 || vitals.hr >= 131) score += 3;
-  else if ((vitals.hr >= 41 && vitals.hr <= 50) || (vitals.hr >= 111 && vitals.hr <= 130)) score += 2;
+  if (hr <= 40 || hr >= 131) score += 3;
+  else if ((hr >= 41 && hr <= 50) || (hr >= 111 && hr <= 130)) score += 2;
   // 51-110 => +0 (GREEN)
 
   // Temp: RED ≤35.0 or ≥39.1 (3), YELLOW 35.1-36.0 or 38.1-39.0 (1), GREEN 36.1-38.0 (0)
-  if (vitals.temp <= 35.0 || vitals.temp >= 39.1) score += 3;
-  else if ((vitals.temp >= 35.1 && vitals.temp <= 36.0) || (vitals.temp >= 38.1 && vitals.temp <= 39.0)) score += 1;
+  if (temp <= 35.0 || temp >= 39.1) score += 3;
+  else if ((temp >= 35.1 && temp <= 36.0) || (temp >= 38.1 && temp <= 39.0)) score += 1;
   // 36.1-38.0 => +0 (GREEN)
 
   // BP Sys: RED ≤90 or ≥220 (3), YELLOW 91-100 or 200-219 (2), GREEN 101-199 (0)
-  if (vitals.bpSys <= 90 || vitals.bpSys >= 220) score += 3;
-  else if ((vitals.bpSys >= 91 && vitals.bpSys <= 100) || (vitals.bpSys >= 200 && vitals.bpSys <= 219)) score += 2;
+  if (bpSys <= 90 || bpSys >= 220) score += 3;
+  else if ((bpSys >= 91 && bpSys <= 100) || (bpSys >= 200 && bpSys <= 219)) score += 2;
   // 101-199 => +0 (GREEN)
 
   // RR: RED ≤8 or ≥25 (3), YELLOW 9-11 or 21-24 (2), GREEN 12-20 (0)
-  if (vitals.rr <= 8 || vitals.rr >= 25) score += 3;
-  else if ((vitals.rr >= 9 && vitals.rr <= 11) || (vitals.rr >= 21 && vitals.rr <= 24)) score += 2;
+  if (rr <= 8 || rr >= 25) score += 3;
+  else if ((rr >= 9 && rr <= 11) || (rr >= 21 && rr <= 24)) score += 2;
   // 12-20 => +0 (GREEN)
 
   // ACVPU: RED U (3), YELLOW V/P (2), GREEN A/C (0)
-  if (vitals.acvpu === 'U') score += 3;
-  else if (vitals.acvpu === 'V' || vitals.acvpu === 'P') score += 2;
+  if (acvpu === 'U') score += 3;
+  else if (acvpu === 'V' || acvpu === 'P') score += 2;
   // A, C => +0 (GREEN)
 
   // O₂ Therapy: RED Yes (2), GREEN No (0)
-  if (vitals.o2Therapy) score += 2;
+  if (o2Therapy) score += 2;
 
   return score;
 }

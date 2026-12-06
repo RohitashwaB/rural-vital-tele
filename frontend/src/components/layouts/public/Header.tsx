@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { cn } from '@/lib/utils';
 import { Logo } from '@/asset/svg/Logo';
 
 export function Header() {

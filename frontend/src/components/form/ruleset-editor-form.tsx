@@ -1,15 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { useForm, useFieldArray, type Control, type FieldErrors, type UseFormRegister } from 'react-hook-form';
+import { useForm, type Control, type FieldErrors, type UseFormRegister } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
-import { Input, Select } from '@/components/ui/field';
+import { Input } from '@/components/ui/field';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
-import type { News2Thresholds, RulesetPublishData } from '@/types';
+import type { RulesetPublishData } from '@/types';
 
 const thresholdSchema = z.object({
   spo2: z.object({
@@ -64,8 +63,6 @@ export function RulesetEditorForm({ onSubmit, isSubmitting, initialData }: Rules
     register,
     control,
     handleSubmit,
-    watch,
-    setValue,
     formState: { errors },
   } = useForm<ThresholdFormData>({
     resolver: zodResolver(thresholdSchema),
@@ -86,10 +83,26 @@ export function RulesetEditorForm({ onSubmit, isSubmitting, initialData }: Rules
   const handleFormSubmit = async (data: ThresholdFormData) => {
     setError(null);
     try {
+      // Compute summary thresholds from detailed thresholds
+      const redScoreThreshold = 7; // Default NEWS2 RED threshold
+      const yellowScoreThreshold = 5; // Default NEWS2 YELLOW threshold
+      const singleParamRed = true; // Default single parameter RED override
+      
       await onSubmit({
-        thresholds: data,
-        signedBy: 'current-admin',
-        signature: 'pending-crypto-sign',
+        versionTag: `NEWS2-BD-${Date.now()}`,
+        thresholds: {
+          redScoreThreshold,
+          yellowScoreThreshold,
+          singleParamRed,
+          hr: data.hr,
+          spo2: data.spo2,
+          temp: data.temp,
+          bpSys: data.bpSys,
+          rr: data.rr,
+          acvpu: data.acvpu,
+          o2Therapy: data.o2Therapy,
+        },
+        adminSignatureB64: 'pending-crypto-sign',
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to publish ruleset');
@@ -102,7 +115,7 @@ export function RulesetEditorForm({ onSubmit, isSubmitting, initialData }: Rules
         <CardTitle className="text-2xl">NEWS2 Ruleset Editor</CardTitle>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-6" noValidate>
+        <form onSubmit={(e) => void handleSubmit(handleFormSubmit)(e)} className="space-y-6" noValidate>
           {error && (
             <div className="p-3 bg-news2-red/10 border border-news2-red/30 rounded-lg text-news2-red text-sm" role="alert">
               {error}
@@ -194,7 +207,6 @@ export function RulesetEditorForm({ onSubmit, isSubmitting, initialData }: Rules
 function ThresholdSection({
   title,
   register,
-  control,
   name,
   errors,
   fields,
@@ -261,7 +273,7 @@ function ThresholdSection({
   );
 }
 
-function ACVPUSection({ register, control, errors }: { register: (path: string) => ReturnType<UseFormRegister<ThresholdFormData>>; control: Control<ThresholdFormData>; errors?: FieldErrors<ThresholdFormData>[keyof ThresholdFormData] }) {
+function ACVPUSection({ register }: { register: (path: string) => ReturnType<UseFormRegister<ThresholdFormData>>; control: Control<ThresholdFormData>; errors?: FieldErrors<ThresholdFormData>[keyof ThresholdFormData] }) {
   const options = ['A', 'C', 'V', 'P', 'U'];
   const labels: Record<string, string> = { A: 'Alert', C: 'Confusion', V: 'Voice', P: 'Pain', U: 'Unresponsive' };
 
@@ -290,7 +302,7 @@ function ACVPUSection({ register, control, errors }: { register: (path: string) 
   );
 }
 
-function O2TherapySection({ register, control, errors }: { register: (path: string) => ReturnType<UseFormRegister<ThresholdFormData>>; control: Control<ThresholdFormData>; errors?: FieldErrors<ThresholdFormData>[keyof ThresholdFormData] }) {
+function O2TherapySection({ register }: { register: (path: string) => ReturnType<UseFormRegister<ThresholdFormData>>; control: Control<ThresholdFormData>; errors?: FieldErrors<ThresholdFormData>[keyof ThresholdFormData] }) {
   return (
     <div className="grid grid-cols-3 gap-4">
       {['red', 'yellow', 'green'].map((tier) => (

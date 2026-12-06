@@ -1,178 +1,218 @@
 'use client';
 
-import { DashboardHeader } from '@/components/layouts/dashboard';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useState, useEffect } from 'react';
+import Link from 'next/link';
+import { ArrowLeft, ShieldCheck, ShieldAlert, Loader2, QrCode, Pill, Stethoscope } from 'lucide-react';
+import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { News2TierBadge, News2TierBadgeFromScore } from '@/components/clinical/News2TierBadge';
-import { VitalsBreakdownGrid } from '@/components/clinical/VitalsBreakdownGrid';
 import { CryptoSignatureBadge } from '@/components/common/CryptoSignatureBadge';
+import { CardScannerModal } from '@/components/clinical/CardScannerModal';
 import { usePatientClinicalView } from '@/hooks/patient.hooks';
-import { AlertTriangle, Pill, Clock, ShieldCheck, FileText } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { usePatientPrescriptions } from '@/hooks/prescription.hooks';
+import type { VerificationResult } from '@/lib/webCryptoVerifier';
 
-const mockPatient = {
-  id: 'RV-2026-012',
-  uid: 'RV-2026-012',
-  firstName: 'Ahmed',
-  lastName: 'Ali',
-  dateOfBirth: '1985-03-15',
-  gender: 'M',
-  phone: '+8801712345678',
-  address: 'Village: Charpara, Upazila: Raipura, District: Narsingdi',
-  emergencyContact: 'Rahima Begum - +8801812345678',
-  smsConsent: true,
-  preferredLanguage: 'BN',
-  createdAt: '2026-10-15T08:30:00Z',
-};
+function computeAge(dateOfBirth: string): number | null {
+  const dob = new Date(dateOfBirth);
+  if (Number.isNaN(dob.getTime())) return null;
+  const diff = Date.now() - dob.getTime();
+  return Math.floor(diff / (365.25 * 24 * 60 * 60 * 1000));
+}
 
-const mockEncounters = [
-  { id: 'ENC-001', date: '2026-12-01T10:15:00Z', vitals: { spo2: 85, hr: 118, temp: 37.2, bpSys: 92, bpDia: 60, rr: 28, acvpu: 'V' as const, o2Therapy: true }, news2Score: { total: 7, tier: 'RED' as const, breakdown: { spo2: 3, hr: 2, temp: 0, bpSys: 1, rr: 3, acvpu: 1, o2Therapy: 2 } }, chiefComplaint: 'Severe dyspnea, SpO2 85%, altered mental status', status: 'REFERRED' },
-  { id: 'ENC-002', date: '2026-11-20T14:30:00Z', vitals: { spo2: 96, hr: 88, temp: 36.8, bpSys: 128, bpDia: 82, rr: 16, acvpu: 'A' as const, o2Therapy: false }, news2Score: { total: 0, tier: 'GREEN' as const, breakdown: { spo2: 0, hr: 0, temp: 0, bpSys: 0, rr: 0, acvpu: 0, o2Therapy: 0 } }, chiefComplaint: 'Follow-up hypertension', status: 'COMPLETED' },
-  { id: 'ENC-003', date: '2026-10-15T09:00:00Z', vitals: { spo2: 94, hr: 92, temp: 37.0, bpSys: 142, bpDia: 90, rr: 18, acvpu: 'A' as const, o2Therapy: false }, news2Score: { total: 1, tier: 'YELLOW' as const, breakdown: { spo2: 1, hr: 0, temp: 0, bpSys: 1, rr: 0, acvpu: 0, o2Therapy: 0 } }, chiefComplaint: 'Initial hypertension diagnosis', status: 'COMPLETED' },
-];
+const cardStatusVariant = (status: string) =>
+  status === 'ACTIVE' ? 'success' : status === 'LOST' ? 'warning' : status === 'REPLACED' ? 'primary' : 'error';
 
-const mockPrescriptions = [
-  { id: 'RX-2026-078', date: '2026-11-20', diagnosis: 'Essential Hypertension (I10)', items: [{ drugName: 'Amlodipine', strength: '5mg', form: 'TABLET', dosage: '5mg', frequency: '1+0+0', duration: 30, durationUnit: 'DAYS' }], status: 'DISPENSED' },
-  { id: 'RX-2026-045', date: '2026-10-15', diagnosis: 'Essential Hypertension (I10)', items: [{ drugName: 'Losartan', strength: '50mg', form: 'TABLET', dosage: '50mg', frequency: '1+0+0', duration: 30, durationUnit: 'DAYS' }], status: 'DISPENSED' },
-];
+export default function DoctorPatientPage({ params }: { params: Promise<{ patientId: string }> }) {
+  const [resolvedParams, setResolvedParams] = useState<{ patientId: string } | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [verification, setVerification] = useState<VerificationResult | null>(null);
 
-export default function DoctorPatientPage({ params }: { params: { patientId: string } }) {
-  const { data: patient } = usePatientClinicalView(params.patientId);
+  useEffect(() => {
+    void params.then(setResolvedParams);
+  }, [params]);
 
-  const p = patient || mockPatient;
-  const encounters = mockEncounters;
-  const prescriptions = mockPrescriptions;
+  const patientId = resolvedParams?.patientId || '';
+  const { data: patient, isLoading } = usePatientClinicalView(patientId);
+  const { data: prescriptionsData } = usePatientPrescriptions({ patientId, limit: 50 });
 
-  const latestEncounter = encounters[0]!;
+  const p = patient;
+  const prescriptions = (prescriptionsData?.data) ?? [];
+  const age = p?.dateOfBirth ? computeAge(p.dateOfBirth) : null;
+
+  const cryptoStatus = verification ? (verification.valid ? 'verified' : 'failed') : p ? 'pending' : 'pending';
+
+  if (!resolvedParams) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px] text-on-surface-variant">
+        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading patient…
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      <DashboardHeader
-        title={`${p.firstName} ${p.lastName}`}
-        subtitle={`UID: ${p.uid} • ${new Date(p.dateOfBirth).getFullYear()} • ${p.gender === 'M' ? 'Male' : 'Female'}`}
-      />
+    <div className="flex flex-col gap-gutter-lg">
+      {/* Minimalist Top Bar */}
+      <header className="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-md">
+            <Link
+              href="/doctor"
+              aria-label="Back to Patient Roll"
+              className="inline-flex items-center justify-center gap-gutter-xs min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-label transition-colors duration-state-change ease-state-change hover:bg-surface-container"
+            >
+              <ArrowLeft className="h-5 w-5" />
+              <span className="text-label-lg">Roll</span>
+            </Link>
+            <div className="flex flex-col">
+              <h1 className="font-title text-title-lg text-on-surface">{p?.fullName ?? 'Patient Clinical Record'}</h1>
+              <span className="text-body-md text-on-surface-variant">Patient Status &amp; Cryptographic Clinical Record</span>
+            </div>
+          </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle className="flex items-center gap-2">
-                  <AlertTriangle className="h-5 w-5 text-deep-teal" />
-                  Latest Encounter
-                </CardTitle>
-                <News2TierBadge tier={latestEncounter.news2Score.tier} score={latestEncounter.news2Score.total} size="lg" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <VitalsBreakdownGrid
-                vitals={{
-                  ...latestEncounter.vitals,
-                  sqi: { spo2: 95, hr: 92, temp: 98, bp: 88, rr: 90 },
-                }}
-                news2Score={latestEncounter.news2Score.total}
-              />
-              <div className="mt-4 flex items-center gap-4">
-                <CryptoSignatureBadge status="verified" keyId="esp32-kit-001" timestamp={Date.now()} />
-                <span className="text-sm text-slate-400">Verified via ESP32 ECDSA P-256</span>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-deep-teal" />
-                Encounter History
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-3">
-                {encounters.map((encounter) => (
-                  <div key={encounter.id} className="p-4 bg-slate-800/50 border border-slate-700 rounded-lg">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="font-medium text-white">{encounter.chiefComplaint}</p>
-                        <p className="text-sm text-slate-400">{new Date(encounter.date).toLocaleString()}</p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <News2TierBadge tier={encounter.news2Score.tier} score={encounter.news2Score.total} size="sm" />
-                        <Badge variant={encounter.status === 'REFERRED' ? 'news2-red' : 'news2-green'}>
-                          {encounter.status}
-                        </Badge>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+          <Button variant="with-icon" onClick={() => setScannerOpen(true)}>
+            <QrCode className="h-5 w-5 mr-2" />
+            Verify Walk-In Card
+          </Button>
         </div>
+      </header>
 
-        <div className="space-y-6">
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-deep-teal" />
-                Patient Info
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <p className="text-sm text-slate-400">Phone</p>
-                <p className="font-medium text-white">{p.phone}</p>
+      <main className="flex-1 max-w-5xl w-full mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+        {isLoading && (
+          <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+            Loading patient record…
+          </Card>
+        )}
+
+        {p && (
+          <>
+            {/* Patient Identity Header */}
+            <section
+              aria-label="Patient Identity"
+              className="bg-surface-lowest border border-primary rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md"
+            >
+              <div className="flex flex-col gap-gutter-xs">
+                <div className="flex flex-wrap items-center gap-gutter-sm">
+                  <h2 className="font-headline text-headline-lg text-on-surface">{p.fullName}</h2>
+                  <Badge variant="primary">{p.sex}</Badge>
+                  {p.bloodGroup !== 'UNKNOWN' && <Badge variant="outline">{p.bloodGroup.replace('_', ' ')}</Badge>}
+                </div>
+                <p className="font-mono text-mono-md text-on-surface-variant tabular-nums">
+                  {age != null ? `${age} yrs` : 'Age unknown'} · {p.villageName}, {p.upazila} · {p.phoneE164}
+                </p>
               </div>
-              <div>
-                <p className="text-sm text-slate-400">Address</p>
-                <p className="text-sm text-slate-300">{p.address}</p>
+              <div className="flex flex-col items-end gap-gutter-xs">
+                <span className="font-label text-label-md text-on-surface-variant">Smart Card</span>
+                {p.cards.length > 0 ? (
+                  <div className="flex flex-wrap gap-gutter-sm justify-end">
+                    {p.cards.map((card) => (
+                      <Badge key={card.cardId} variant={cardStatusVariant(card.cardStatus)}>
+                        {card.cardStatus}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <Badge variant="outline">No Card</Badge>
+                )}
               </div>
-              <div>
-                <p className="text-sm text-slate-400">Emergency Contact</p>
-                <p className="text-sm text-slate-300">{p.emergencyContact}</p>
-              </div>
-              <div>
-                <p className="text-sm text-slate-400">SMS Preferences</p>
-                <div className="flex items-center gap-2 mt-1">
-                  <Badge variant={p.smsConsent ? 'news2-green' : 'news2-red'}>{p.smsConsent ? 'Opted In' : 'Opted Out'}</Badge>
-                  <Badge variant="outline">{p.preferredLanguage}</Badge>
+            </section>
+
+            {/* Cryptographic Provenance Banner */}
+            <section
+              aria-label="Cryptographic Provenance"
+              className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md"
+            >
+              <div className="flex items-center gap-gutter-md">
+                <div className="w-11 h-11 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                  {verification && !verification.valid ? (
+                    <ShieldAlert className="h-6 w-6 text-danger" />
+                  ) : (
+                    <ShieldCheck className="h-6 w-6 text-primary" />
+                  )}
+                </div>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-title text-title-md text-on-surface">
+                    {verification
+                      ? verification.valid
+                        ? 'ECDSA P-256 Signature Verified'
+                        : 'Signature Verification Failed'
+                      : 'Awaiting Card Verification'}
+                  </span>
+                  <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                    {verification
+                      ? verification.valid
+                        ? `Key ID: ${verification.keyId} · Verified ${new Date(verification.verifiedAt).toLocaleTimeString()}`
+                        : verification.error
+                      : 'Scan the patient smart card to verify the DS3231-signed CBOR payload against cached JWKS.'}
+                  </span>
                 </div>
               </div>
-            </CardContent>
-          </Card>
+              <CryptoSignatureBadge
+                status={cryptoStatus}
+                keyId={verification?.keyId || undefined}
+                timestamp={verification?.verifiedAt}
+              />
+            </section>
 
-          <Card className="bg-slate-800/50 border-slate-700">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Pill className="h-5 w-5 text-deep-teal" />
-                Prescription History
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-3">
-                {prescriptions.map((rx) => (
-                  <div key={rx.id} className="p-3 bg-slate-800/50 border border-slate-700 rounded-lg">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="font-medium text-white">{rx.diagnosis}</p>
-                        <p className="text-sm text-slate-400">{rx.date}</p>
+            {/* Longitudinal Prescriptions */}
+            <section
+              aria-label="Longitudinal Prescriptions"
+              className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md"
+            >
+              <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <h2 className="font-headline text-headline-md text-on-surface flex items-center gap-gutter-sm">
+                  <Stethoscope className="h-5 w-5 text-primary" /> Longitudinal Prescriptions
+                </h2>
+                <span className="font-mono text-mono-sm text-on-surface-variant">GET /api/v1/prescriptions?patientId</span>
+              </header>
+
+              {prescriptions.length === 0 ? (
+                <p className="text-body-md text-on-surface-variant">No prior prescriptions recorded for this patient.</p>
+              ) : (
+                <div className="flex flex-col gap-gutter-card">
+                  {prescriptions.map((rx) => (
+                    <Card key={rx.prescriptionId} variant="filled" className="p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+                      <div className="flex items-center gap-gutter-md">
+                        <div className="w-11 h-11 rounded bg-primary/10 flex items-center justify-center shrink-0">
+                          <Pill className="h-5 w-5 text-primary" />
+                        </div>
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-mono text-mono-md text-on-surface">{rx.prescriptionCode}</span>
+                          <span className="font-body text-body-md text-on-surface-variant truncate">
+                            {rx.diagnosis.icd10Code} — {rx.diagnosis.diagnosisTitle}
+                          </span>
+                        </div>
                       </div>
-                      <Badge variant={rx.status === 'DISPENSED' ? 'news2-green' : 'news2-yellow'}>{rx.status}</Badge>
-                    </div>
-                    <div className="mt-2 space-y-1">
-                      {rx.items.map((item, i) => (
-                        <p key={i} className="text-sm text-slate-300">
-                          {item.drugName} {item.strength} {item.form} - {item.dosage} {item.frequency} x {item.duration} {item.durationUnit}
-                        </p>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
+                      <div className="flex flex-col items-end gap-gutter-xs">
+                        <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                          {new Date(rx.issuedAt).toLocaleDateString()} · {rx.items.length} item(s)
+                        </span>
+                        <Link
+                          href="/doctor"
+                          className="font-label text-label-md text-primary hover:underline"
+                        >
+                          Issued by Dr. {rx.doctorUserId.slice(0, 8)}
+                        </Link>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {!isLoading && !p && (
+          <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
+            Patient record not found.
           </Card>
-        </div>
-      </div>
+        )}
+      </main>
+
+      <CardScannerModal
+        open={scannerOpen}
+        onOpenChange={setScannerOpen}
+        onVerify={(result) => setVerification(result)}
+      />
     </div>
   );
 }
