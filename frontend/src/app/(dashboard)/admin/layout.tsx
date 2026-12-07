@@ -16,8 +16,6 @@ const navItems = [
   { href: '/admin/audit', label: 'Audit', icon: 'history' },
 ] as const;
 
-type NavItem = typeof navItems[number];
-
 export default function AdminLayout({
   children,
 }: {
@@ -30,12 +28,7 @@ export default function AdminLayout({
     logoutMutation.mutate();
   };
 
-  const getActiveItem = (): NavItem => {
-    const found = navItems.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'));
-    return found ?? navItems[0];
-  };
 
-  const activeItem = getActiveItem();
 
   return (
     <RoleGuard allowedRoles={['ADMIN']}>
@@ -60,7 +53,7 @@ export default function AdminLayout({
 
             <nav aria-label="Admin Navigation" className="flex flex-wrap items-center gap-gutter-sm">
               {navItems.map((item) => {
-                const isActive = item.href === activeItem.href;
+                const isActive = item.href === pathname;
                 return (
                   <a
                     key={item.href}

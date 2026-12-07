@@ -57,7 +57,7 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const { data: facilitiesData } = useFacilitiesQuery({ limit: 200 });
-  const facilities = facilitiesData?.data ?? [];
+  const facilities = facilitiesData ?? [];
 
   const {
     register,
@@ -122,19 +122,19 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
         <label className="flex flex-col gap-gutter-xs">
           <span className="font-label text-label-md text-on-surface-variant">Username</span>
-          <input type="text" placeholder="3–64 chars" className={inputClass} {...register('username')} disabled={isSubmitting} />
+          <input type="text" placeholder="3–64 chars" className={inputClass} {...register('username')} disabled={isSubmitting} autoComplete="off" />
           {errors.username && <span className="font-label text-label-md text-danger">{errors.username.message}</span>}
         </label>
         <label className="flex flex-col gap-gutter-xs">
           <span className="font-label text-label-md text-on-surface-variant">Phone (E.164)</span>
-          <input type="text" placeholder="+8801XXXXXXXXX" className="font-mono text-mono-sm min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded focus:border-primary focus:ring-2 focus:ring-primary-container" {...register('phoneE164')} disabled={isSubmitting} />
+          <input type="text" placeholder="+8801XXXXXXXXX" className="font-mono text-mono-sm min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded focus:border-primary focus:ring-2 focus:ring-primary-container" {...register('phoneE164')} disabled={isSubmitting} autoComplete="off" />
           {errors.phoneE164 && <span className="font-label text-label-md text-danger">{errors.phoneE164.message}</span>}
         </label>
       </div>
 
       <label className="flex flex-col gap-gutter-xs">
         <span className="font-label text-label-md text-on-surface-variant">Email (optional)</span>
-        <input type="email" placeholder="user@clinic.gov.bd" className={inputClass} {...register('email')} disabled={isSubmitting} />
+        <input type="email" placeholder="user@clinic.gov.bd" className={inputClass} {...register('email')} disabled={isSubmitting} autoComplete="off" />
         {errors.email && <span className="font-label text-label-md text-danger">{errors.email.message}</span>}
       </label>
 
@@ -163,7 +163,7 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
 
       <label className="flex flex-col gap-gutter-xs">
         <span className="font-label text-label-md text-on-surface-variant">Password (≥10 chars, letter + digit)</span>
-        <input type="password" placeholder="••••••••••" className={inputClass} {...register('password')} disabled={isSubmitting} />
+        <input type="password" placeholder="••••••••••" className={inputClass} {...register('password')} disabled={isSubmitting} autoComplete="new-password" />
         {errors.password && <span className="font-label text-label-md text-danger">{errors.password.message}</span>}
       </label>
 

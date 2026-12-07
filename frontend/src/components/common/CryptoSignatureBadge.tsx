@@ -1,5 +1,6 @@
 'use client';
 
+import React from 'react';
 import { Shield, ShieldCheck, ShieldAlert, Clock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -11,28 +12,35 @@ interface CryptoSignatureBadgeProps {
   className?: string;
 }
 
+type Config = {
+  icon: React.ComponentType<{ className?: string; ariaHidden?: boolean }>;
+  label: string;
+  variant: 'news2-green' | 'news2-red' | 'news2-yellow';
+  iconColor: string;
+};
+
 export function CryptoSignatureBadge({ status, keyId, timestamp, className }: CryptoSignatureBadgeProps) {
-  const configs = {
+  const configs: Record<CryptoSignatureBadgeProps['status'], Config> = {
     verified: {
-      icon: ShieldCheck,
+      icon: ShieldCheck as React.ComponentType<{ className?: string; ariaHidden?: boolean }>,
       label: 'Verified',
       variant: 'news2-green' as const,
       iconColor: 'text-news2-green',
     },
     failed: {
-      icon: ShieldAlert,
+      icon: ShieldAlert as React.ComponentType<{ className?: string; ariaHidden?: boolean }>,
       label: 'Failed',
       variant: 'news2-red' as const,
       iconColor: 'text-news2-red',
     },
     pending: {
-      icon: Shield,
+      icon: Shield as React.ComponentType<{ className?: string; ariaHidden?: boolean }>,
       label: 'Verifying...',
       variant: 'news2-yellow' as const,
       iconColor: 'text-news2-yellow',
     },
     revoked: {
-      icon: ShieldAlert,
+      icon: ShieldAlert as React.ComponentType<{ className?: string; ariaHidden?: boolean }>,
       label: 'Key Revoked',
       variant: 'news2-red' as const,
       iconColor: 'text-news2-red',

@@ -46,7 +46,8 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   useEffect(() => {
-    void params.then(setResolvedParams);
+    const resolved = typeof (params as { then?: unknown })?.then === 'function' ? (params as unknown as Promise<{ referralId: string }>) : Promise.resolve(params as unknown as { referralId: string });
+    void resolved.then(setResolvedParams);
   }, [params]);
 
   const { user } = useCurrentUser();
@@ -374,21 +375,23 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
 
       {/* Rapid Rx Modal */}
       {rxOpen && (
-        <div className="fixed inset-0 z-50 bg-on-surface/50 flex items-start justify-center overflow-y-auto p-gutter-lg">
-          <div className="bg-surface w-full max-w-3xl rounded-lg border border-outline p-gutter-xl flex flex-col gap-gutter-lg my-8">
-            <header className="flex items-center justify-between gap-gutter-md">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto print:hidden">
+          <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-8 print:hidden">
+            <header className="shrink-0 border-b px-6 py-4 flex items-center justify-between gap-gutter-md print:hidden">
               <h2 className="font-headline text-headline-md text-on-surface">Rapid Prescription — {r.patient.fullName}</h2>
-              <Button variant="ghost" size="icon" onClick={() => setRxOpen(false)} aria-label="Close">
+              <Button variant="ghost" size="icon" onClick={() => setRxOpen(false)} aria-label="Close" className="print:hidden">
                 <XCircle className="h-5 w-5" />
               </Button>
             </header>
-            <RapidRxForm
-              encounterId={r.encounterId}
-              patientId={r.patientId}
-              referralId={r.referralId}
-              smsConsent={false}
-              onClose={() => setRxOpen(false)}
-            />
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 print:hidden">
+              <RapidRxForm
+                encounterId={r.encounterId}
+                patientId={r.patientId}
+                referralId={r.referralId}
+                smsConsent={false}
+                onClose={() => setRxOpen(false)}
+              />
+            </div>
           </div>
         </div>
       )}

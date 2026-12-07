@@ -46,12 +46,7 @@ export default function DoctorLayout({
     logoutMutation.mutate();
   };
 
-  const getActiveItem = (): NavItem => {
-    const found = navItems.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'));
-    return found as NavItem || navItems[0];
-  };
 
-  const activeItem = getActiveItem();
 
   return (
     <RoleGuard allowedRoles={['DOCTOR']}>
@@ -76,7 +71,7 @@ export default function DoctorLayout({
 
             <nav aria-label="Doctor Workstation Navigation" className="flex flex-wrap items-center gap-gutter-md">
               {navItems.map((item) => {
-                const isActive = item.href === activeItem.href;
+                const isActive = item.href === pathname;
                 const badgeCount = item.badge;
                 return (
                   <Button

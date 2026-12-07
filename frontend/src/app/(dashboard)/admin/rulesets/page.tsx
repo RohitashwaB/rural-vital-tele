@@ -12,7 +12,7 @@ export default function AdminRulesetsPage() {
   const publishMutation = usePublishRuleset();
 
   const activeRuleset = activeRulesetData;
-  const rulesets = (rulesetsData)?.data || [];
+  const rulesets = rulesetsData || [];
 
   const handlePublish = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -67,7 +67,7 @@ export default function AdminRulesetsPage() {
           </Card>
           <Card variant="filled" className="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
             <span className="font-label text-label-md text-on-surface-variant">SHA-256 Digest</span>
-            <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+            <span className="font-mono text-mono-sm text-on-surface tabular-nums break-all">
               {activeRuleset?.sha256Digest || 'e3b0c44298fc1c14…991b7852b855'}
             </span>
           </Card>

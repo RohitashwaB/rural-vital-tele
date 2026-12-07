@@ -14,7 +14,7 @@ export default function AdminDevicesPage() {
   const enrollMutation = useEnrollDevice();
   const revokeMutation = useRevokeDevice();
   const { data: facilitiesData } = useFacilitiesQuery({ limit: 200 });
-  const facilities = facilitiesData?.data ?? [];
+  const facilities = facilitiesData ?? [];
 
   const handleEnrollSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -37,7 +37,7 @@ export default function AdminDevicesPage() {
     }
   };
 
-  const filteredDevices = (devicesData)?.data?.filter((device: Device) => {
+  const filteredDevices = devicesData?.filter((device: Device) => {
     const matchStatus = statusFilter === 'ALL' || device.status === statusFilter;
     return matchStatus;
   }) || [];

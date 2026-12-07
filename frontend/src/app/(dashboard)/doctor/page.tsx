@@ -14,8 +14,8 @@ export default function DoctorPatientRollPage() {
   const facilityId = user?.facilityId || 'uhc-04';
   const { data: queueData, isLoading } = useReferralQueue({ facilityId });
 
-  const referrals = (queueData?.data) || [];
-  const total = queueData?.meta?.total || 0;
+  const referrals = (Array.isArray(queueData) ? (queueData as ReferralSummary[]) : (queueData?.data ?? []));
+  const total = (Array.isArray(queueData) ? queueData.length : (queueData?.meta?.total ?? 0));
 
   const redCount = referrals.filter((r) => r.effectiveTier === 'RED').length;
   const yellowCount = referrals.filter((r) => r.effectiveTier === 'YELLOW').length;

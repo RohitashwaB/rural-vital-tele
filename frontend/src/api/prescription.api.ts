@@ -1,9 +1,13 @@
 import { apiClient } from '@/lib/apiClient';
 import type { FormularyDrug, Prescription, PaginatedResponse } from '@/types';
+import { cacheFormulary, type DrugFormulary } from '@/lib/offlineJwksCache';
 
 export const prescriptionApi = {
-  getFormulary: (params?: { search?: string; essentialOnly?: boolean }) =>
-    apiClient.get<FormularyDrug[]>('/formulary', { params }),
+  getFormulary: async (params?: { search?: string; essentialOnly?: boolean }) => {
+    const data = await apiClient.get<FormularyDrug[]>('/formulary', { params });
+    await cacheFormulary(data as unknown as DrugFormulary[]);
+    return data;
+  },
 
   createPrescription: (data: {
     encounterId: string;
@@ -13,7 +17,27 @@ export const prescriptionApi = {
     doctorNotes?: string;
     doctorSigHex?: string;
     validDays?: number;
-  }) => apiClient.post<Prescription>('/prescriptions', data),
+  }) => apiClient.post<Prescription>('/prescriptions', {
+    encounter_id: data.encounterId,
+    diagnosis_id: data.diagnosisId,
+    diagnosis: data.diagnosis ? {
+      icd10_code: data.diagnosis.icd10Code,
+      diagnosis_title: data.diagnosis.diagnosisTitle,
+      clinical_notes: data.diagnosis.clinicalNotes,
+      follow_up_date: data.diagnosis.followUpDate,
+    } : undefined,
+    items: data.items.map((item) => ({
+      drug_id: item.drugId,
+      dosage_schedule: item.dosageSchedule,
+      duration_days: item.durationDays,
+      route: item.route,
+      meal_instruction: item.mealInstruction,
+      quantity_dispensed: item.quantityDispensed,
+    })),
+    doctor_notes: data.doctorNotes,
+    doctor_sig_hex: data.doctorSigHex,
+    valid_days: data.validDays,
+  }),
 
   getPrescriptions: (params?: { patientId?: string; page?: number; limit?: number }) =>
     apiClient.get<PaginatedResponse<Prescription>>('/prescriptions', { params }),

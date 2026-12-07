@@ -44,7 +44,7 @@ export function LoginForm() {
   const facilitiesQuery = useFacilitiesQuery({ limit: 100 });
 
   const facilities =
-    facilitiesQuery.data?.data?.map((f) => ({ id: f.facilityId, name: f.name })) ??
+    facilitiesQuery.data?.map((f) => ({ id: f.facilityId, name: f.name })) ??
     FALLBACK_FACILITIES;
 
   const {
