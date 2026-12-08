@@ -8,7 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { CardScannerModal } from '@/components/clinical/CardScannerModal';
 import { RedAlertToastBanner } from '@/components/clinical/RedAlertToastBanner';
 import { useRedAlertSocket } from '@/hooks/useRedAlertSocket';
-import { useState, useCallback } from 'react';
+import { useReferralQueue } from '@/hooks/referral.hooks';
+import { useState, useCallback, useEffect } from 'react';
 import type { ReferralSummary } from '@/types';
 
 interface NavItem {
@@ -20,7 +21,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { href: '/doctor', label: 'Patient Roll', icon: 'local_hospital' },
-  { href: '/doctor/profile', label: 'Personal', icon: 'person', badge: 3 },
+  { href: '/doctor/profile', label: 'Personal', icon: 'person' },
 ];
 
 export default function DoctorLayout({
@@ -30,8 +31,9 @@ export default function DoctorLayout({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user } = useCurrentUser();
+  const { user, isLoading } = useCurrentUser();
   const facilityId = user?.facilityId || 'uhc-04';
+  const doctorId = user?.userId;
   const logoutMutation = useLogout();
   const [scannerOpen, setScannerOpen] = useState(false);
   const [redAlert, setRedAlert] = useState<ReferralSummary | null>(null);
@@ -41,6 +43,26 @@ export default function DoctorLayout({
   }, []);
 
   const { isConnected } = useRedAlertSocket({ facilityId, onRedAlert: handleRedAlert });
+
+  const { data: queueData } = useReferralQueue({
+    assignedDoctorId: doctorId ?? undefined,
+    limit: 20,
+  });
+
+  // No authenticated session → send to login (not /unauthorized).
+  useEffect(() => {
+    if (!isLoading && !user) {
+      router.push('/login');
+    }
+  }, [isLoading, user, router]);
+
+  // Live count of referrals assigned to this doctor (badge count for the Personal tab).
+  // `useReferralQueue` is typed as PaginatedResponse but apiClient unwraps `envelope.data`
+  // to the referral array at runtime, so handle both shapes.
+  const referralsList = Array.isArray(queueData)
+    ? (queueData as ReferralSummary[])
+    : (queueData?.data ?? []);
+  const personalBadgeCount = referralsList.length;
 
   const handleLogout = () => {
     logoutMutation.mutate();
@@ -72,7 +94,7 @@ export default function DoctorLayout({
             <nav aria-label="Doctor Workstation Navigation" className="flex flex-wrap items-center gap-gutter-md">
               {navItems.map((item) => {
                 const isActive = item.href === pathname;
-                const badgeCount = item.badge;
+                const badgeCount = item.label === 'Personal' ? personalBadgeCount : item.badge;
                 return (
                   <Button
                     key={item.href}
@@ -82,7 +104,7 @@ export default function DoctorLayout({
                   >
                     {item.icon && <span className="material-symbols-outlined text-title-md" aria-hidden="true">{item.icon}</span>}
                     <span className="text-label-lg">{item.label}</span>
-                    {badgeCount && (
+                    {badgeCount && badgeCount > 0 && (
                       <Badge variant="numeric" className="inline-flex items-center justify-center min-w-6 h-6 px-gutter-sm">
                         <span className="font-mono text-mono-sm tabular-nums">{badgeCount}</span>
                       </Badge>

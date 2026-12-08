@@ -55,6 +55,7 @@ interface UserProvisionFormProps {
 
 export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormProps) {
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [success, setSuccess] = useState(false);
   const { data: facilitiesData } = useFacilitiesQuery({ limit: 200 });
   const facilities = facilitiesData ?? [];
@@ -89,7 +90,18 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
       reset({ role: data.role, email: '' });
       setSuccess(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create user');
+      const err = e as { message?: string; details?: unknown };
+      const details = err?.details as Array<{ path?: string; message?: string }> | undefined;
+      if (details && Array.isArray(details)) {
+        const entries = Object.fromEntries(
+          details.map((d) => [String(d.path), String(d.message ?? '')])
+        ) as Record<string, string>;
+        setFieldErrors(entries);
+        setError(`Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`);
+      } else {
+        setFieldErrors({});
+        setError(err?.message ?? 'Failed to create user');
+      }
     }
   };
 
@@ -100,7 +112,17 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
     <form id="provision-form" onSubmit={(e) => void handleSubmit(handleFormSubmit)(e)} className="flex flex-col gap-gutter-md" noValidate>
       {error && (
         <div className="bg-danger-container border border-danger rounded p-gutter-md font-label text-label-lg text-on-danger-container" role="alert">
-          {error}
+          {Object.keys(fieldErrors).length > 0 ? (
+            <ul className="list-disc pl-4 mt-gutter-sm space-y-gutter-xs text-on-danger-container">
+              {Object.entries(fieldErrors).map(([field, message]) => (
+                <li key={field} className="font-label text-label-md text-on-danger-container">
+                  {field}: {message}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            error
+          )}
         </div>
       )}
 

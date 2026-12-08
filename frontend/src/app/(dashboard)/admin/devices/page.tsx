@@ -15,17 +15,60 @@ export default function AdminDevicesPage() {
   const revokeMutation = useRevokeDevice();
   const { data: facilitiesData } = useFacilitiesQuery({ limit: 200 });
   const facilities = facilitiesData ?? [];
+  const [enrollError, setEnrollError] = useState<string | null>(null);
+  const [enrollFieldErrors, setEnrollFieldErrors] = useState<Record<string, string>>({});
+  const [publicKeyPem, setPublicKeyPem] = useState('');
+
+  const generateTestPem = async () => {
+    try {
+      const keyPair = await crypto.subtle.generateKey(
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        true,
+        ['sign', 'verify'],
+      );
+      const exported = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+      const binary = String.fromCharCode(...new Uint8Array(exported));
+      const base64 = btoa(binary);
+      const pem = `-----BEGIN PUBLIC KEY-----\n${base64.match(/.{1,64}/g)!.join('\n')}\n-----END PUBLIC KEY-----`;
+      setPublicKeyPem(pem);
+    } catch {
+      setEnrollError('Failed to generate test P-256 key pair');
+    }
+  };
 
   const handleEnrollSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setEnrollError(null);
+    setEnrollFieldErrors({});
     const formData = new FormData(e.currentTarget);
-    await enrollMutation.mutateAsync({
-      hardwareSerial: formData.get('hardwareSerial') as string,
-      facilityId: formData.get('facilityId') as string,
-      firmwareVersion: formData.get('firmwareVersion') as string,
-      publicKeyPem: formData.get('publicKeyPem') as string,
-    });
-    (e.target as HTMLFormElement).reset();
+    try {
+      await enrollMutation.mutateAsync({
+        hardwareSerial: formData.get('hardwareSerial') as string,
+        facilityId: formData.get('facilityId') as string,
+        firmwareVersion: formData.get('firmwareVersion') as string,
+        publicKeyPem: formData.get('publicKeyPem') as string,
+      });
+      setEnrollError(null);
+      (e.target as HTMLFormElement).reset();
+      const feedback = document.getElementById('enroll-feedback');
+      if (feedback) feedback.classList.remove('hidden');
+      setTimeout(() => {
+        if (feedback) feedback.classList.add('hidden');
+      }, 4000);
+    } catch (err) {
+      const e = err as { message?: string; details?: unknown };
+      const details = e?.details as Array<{ path?: string; message?: string }> | undefined;
+      if (details && Array.isArray(details)) {
+        const entries = Object.fromEntries(
+          details.map((d) => [String(d.path), String(d.message ?? '')])
+        ) as Record<string, string>;
+        setEnrollFieldErrors(entries);
+        setEnrollError(`Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`);
+      } else {
+        setEnrollFieldErrors({});
+        setEnrollError(e?.message ?? 'Failed to enroll device');
+      }
+    }
   };
 
   const handleRevoke = async (deviceId: string) => {
@@ -113,6 +156,20 @@ export default function AdminDevicesPage() {
           </header>
 
           <form id="enroll-form" onSubmit={(e) => void handleEnrollSubmit(e)} className="flex flex-col gap-gutter-md">
+            {enrollError && (
+              <div className="bg-danger-container border border-danger rounded p-gutter-md font-label text-label-lg text-on-danger-container" role="alert">
+                {enrollError}
+                {Object.keys(enrollFieldErrors).length > 0 && (
+                  <ul className="list-disc pl-4 mt-gutter-sm space-y-gutter-xs text-on-danger-container">
+                    {Object.entries(enrollFieldErrors).map(([field, message]) => (
+                      <li key={field} className="font-label text-label-md text-on-danger-container">
+                        {field}: {message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <label className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-md text-on-surface-variant">Hardware Serial</span>
               <input
@@ -153,13 +210,26 @@ export default function AdminDevicesPage() {
 
             <label className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-md text-on-surface-variant">ECDSA P-256 Public Key (SPKI PEM)</span>
-              <textarea
-                name="publicKeyPem"
-                rows={4}
-                placeholder="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-                required
-                className="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-sm"
-              />
+              <div className="flex flex-col gap-gutter-sm">
+                <textarea
+                  name="publicKeyPem"
+                  rows={4}
+                  value={publicKeyPem}
+                  onChange={(e) => setPublicKeyPem(e.target.value)}
+                  placeholder="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+                  required
+                  className="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-mono text-mono-sm"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void generateTestPem()}
+                  disabled={enrollMutation.isPending}
+                >
+                  Generate Test P-256 PEM
+                </Button>
+              </div>
             </label>
 
             <div id="enroll-feedback" className="hidden bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">

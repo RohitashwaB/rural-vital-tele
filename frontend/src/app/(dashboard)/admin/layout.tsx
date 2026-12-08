@@ -1,11 +1,13 @@
 'use client';
 
 import { RoleGuard } from '@/components/common/RoleGuard';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useLogout } from '@/hooks/auth.hooks';
+import { useCurrentUser } from '@/hooks/auth.hooks';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { useEffect } from 'react';
 
 const navItems = [
   { href: '/admin', label: 'Overview', icon: 'admin_panel_settings' },
@@ -22,11 +24,20 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, isLoading } = useCurrentUser();
   const logoutMutation = useLogout();
 
   const handleLogout = () => {
     logoutMutation.mutate();
   };
+
+  // No authenticated session → send to login (not /unauthorized).
+  useEffect(() => {
+    if (!isLoading && !user) {
+      router.push('/login');
+    }
+  }, [isLoading, user, router]);
 
 
 

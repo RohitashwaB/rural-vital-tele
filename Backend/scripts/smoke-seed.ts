@@ -15,6 +15,21 @@ const YELLOW_VITAL_ID = '66666666-6666-4666-8666-666666666666';
 const YELLOW_NEWS2_ID = '77777777-7777-4777-8777-777777777777';
 const YELLOW_REFERRAL_ID = '88888888-8888-4888-8888-888888888888';
 
+// GREEN encounter/referral rows (smoke test, idempotent via upsert)
+const GREEN_ENCOUNTER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const GREEN_VITAL_ID = 'aaabbbcc-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const GREEN_NEWS2_ID = 'aaadddee-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const GREEN_REFERRAL_ID = 'aaaaf123-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+const GREEN2_ENCOUNTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const GREEN2_VITAL_ID = 'bbbcccdd-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const GREEN2_NEWS2_ID = 'bbbeeeff-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const GREEN2_REFERRAL_ID = 'bbbbf456-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+const DR_AYESHA_EMAIL = 'dr.ayesha@ruralvital.health';
+const DR_AYESHA_PASSWORD = 'Doctor@12345';
+const DR_AYESHA_USER_ID = 'c3a3b4d5-e6f7-4819-9a01-b2c3d4e5f6a7';
+
 async function getExistingData() {
   const facilities = await prisma.facility.findMany();
   const users = await prisma.user.findMany();
@@ -128,14 +143,16 @@ async function seedSmokePatients(users: any, facilities: any) {
   return createdPatients;
 }
 
-async function seedEncountersAndReferrals(users: any, facilities: any, patients: any) {
+async function seedEncountersAndReferrals(users: any, facilities: any, patients: any, uhcDoctor: any, villageDoctor: any, ayesha: any) {
   const { uhc, village, district } = facilities;
-  const { doctor, chw } = users;
-  
+  const { chw } = users;
+
   // Find patient IDs
   const karim = patients.find(p => p.full_name === 'Abdul Karim')!;
   const fatema = patients.find(p => p.full_name === 'Fatema Begum')!;
-  
+  const mohammad = patients.find(p => p.full_name === 'Mohammad Ali')!;
+  const shahana = patients.find(p => p.full_name === 'Shahana Akter')!;
+
   const edgeDevice = await prisma.edgeDevice.upsert({
     where: { hardware_serial: 'SMOKE-DEVICE-001' },
     update: {},
@@ -153,156 +170,157 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
   const ruleset = (await prisma.triageRuleset.findFirst({ where: { is_active: true } }))!.ruleset_id;
   const karimCard = (await prisma.patientCard.findFirst({ where: { patient_id: karim.patient_id } }))!;
   const fatemaCard = (await prisma.patientCard.findFirst({ where: { patient_id: fatema.patient_id } }))!;
-  
+  const mohammadCard = (await prisma.patientCard.findFirst({ where: { patient_id: mohammad.patient_id } }))!;
+  const shahanaCard = (await prisma.patientCard.findFirst({ where: { patient_id: shahana.patient_id } }))!;
+
   console.log('[smoke-seed] device_id:', device);
-  console.log('[smoke-seed] karimCard:', karimCard.card_id);
-  console.log('[smoke-seed] fatemaCard:', fatemaCard.card_id);
   console.log('[smoke-seed] ruleset:', ruleset);
-  
-  // RED encounter for Abdul Karim (critical vitals)
-  const redEncounter = await prisma.encounter.create({
-    data: {
-      encounter_id: RED_ENCOUNTER_ID,
-      patient_id: karim.patient_id,
-      card_id: karimCard.card_id,
-      device_id: device,
-      chw_user_id: chw.user_id,
-      facility_id: uhc.facility_id,
-      ruleset_id: ruleset,
-      recorded_at_rtc: new Date(Date.now() - 2 * 60 * 60 * 1000),
-      news2_total_score: 9,
-      triage_tier: 'RED',
-      triggered_params: ['spo2'],
-      cbor_payload_b64: '',
-      payload_sha256_hex: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      ecdsa_sig_raw_hex: '0000000000000000000000000000000000000000000000000000000000000000',
-      signature_verified: true,
-    },
+
+  const now = Date.now();
+
+  function createEncounter(id: string, patientId: string, cardId: string, facilityId: string, tier: 'RED' | 'YELLOW' | 'GREEN', score: number, triggered: string[]) {
+    return prisma.encounter.upsert({
+      where: { encounter_id: id },
+      update: {
+        triage_tier: tier,
+        news2_total_score: score,
+        triggered_params: triggered,
+        facility_id: facilityId,
+      },
+      create: {
+        encounter_id: id,
+        patient_id: patientId,
+        card_id: cardId,
+        device_id: device,
+        chw_user_id: chw.user_id,
+        facility_id: facilityId,
+        ruleset_id: ruleset,
+        recorded_at_rtc: new Date(now),
+        news2_total_score: score,
+        triage_tier: tier,
+        triggered_params: triggered,
+        cbor_payload_b64: '',
+        payload_sha256_hex: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        ecdsa_sig_raw_hex: '0000000000000000000000000000000000000000000000000000000000000000',
+        signature_verified: true,
+      },
+    });
+  }
+
+  function createVitals(id: string, encounterId: string, vitals: { spo2_pct: number; heart_rate_bpm: number; body_temp_c: number; systolic_bp_mmhg: number; diastolic_bp_mmhg: number; bp_source: string; signal_quality_idx: number }) {
+    return prisma.encounterVitals.upsert({
+      where: { encounter_id: encounterId },
+      update: vitals,
+      create: {
+        vital_id: id,
+        encounter_id: encounterId,
+        measured_at: new Date(now),
+        ...vitals,
+      },
+    });
+  }
+
+  function createNews2(id: string, encounterId: string, input: { respiratory_rate_bpm: number; supplemental_oxygen: boolean; consciousness_acvpu: 'ALERT' | 'CONFUSION' | 'VOICE' | 'PAIN' | 'UNRESPONSIVE'; resp_subscore: number; spo2_subscore: number; temp_subscore: number; sbp_subscore: number; hr_subscore: number; acvpu_subscore: number; o2_subscore: number }) {
+    return prisma.encounterNews2Input.upsert({
+      where: { encounter_id: encounterId },
+      update: input,
+      create: {
+        news2_input_id: id,
+        encounter_id: encounterId,
+        ...input,
+      },
+    });
+  }
+
+  function createReferral(id: string, encounterId: string, patientId: string, fromFacilityId: string, toFacilityId: string, assignedDoctorId: string | null, tier: 'RED' | 'YELLOW' | 'GREEN') {
+    return prisma.referral.upsert({
+      where: { referral_id: id },
+      update: {
+        status: 'OPEN',
+        effective_tier: tier,
+        initial_tier: tier,
+        assigned_doctor_id: assignedDoctorId,
+        seen_at: null,
+        resolved_at: null,
+      },
+      create: {
+        referral_id: id,
+        encounter_id: encounterId,
+        patient_id: patientId,
+        from_facility_id: fromFacilityId,
+        to_facility_id: toFacilityId,
+        assigned_doctor_id: assignedDoctorId,
+        initial_tier: tier,
+        effective_tier: tier,
+        status: 'OPEN',
+        referred_at: new Date(now),
+      },
+    });
+  }
+
+  // RED encounter/referral: Karim at Village CC, referred UP to UHC (critical)
+  const redEncounter = await createEncounter(RED_ENCOUNTER_ID, karim.patient_id, karimCard.card_id, village.facility_id, 'RED', 9, ['spo2']);
+  await createVitals(RED_VITAL_ID, RED_ENCOUNTER_ID, {
+    spo2_pct: 85, heart_rate_bpm: 125, body_temp_c: 38.5,
+    systolic_bp_mmhg: 85, diastolic_bp_mmhg: 55,
+    bp_source: 'BLE_GATT_0x1810', signal_quality_idx: 85,
   });
-  
-  // Create vitals for RED encounter
-  await prisma.encounterVitals.create({
-    data: {
-      vital_id: RED_VITAL_ID,
-      encounter_id: RED_ENCOUNTER_ID,
-      spo2_pct: 85,
-      heart_rate_bpm: 125,
-      body_temp_c: 38.5,
-      systolic_bp_mmhg: 85,
-      diastolic_bp_mmhg: 55,
-      bp_source: 'BLE_GATT_0x1810',
-      signal_quality_idx: 85,
-      measured_at: new Date(Date.now() - 2 * 60 * 60 * 1000),
-    },
+  await createNews2(RED_NEWS2_ID, RED_ENCOUNTER_ID, {
+    respiratory_rate_bpm: 28, supplemental_oxygen: true, consciousness_acvpu: 'VOICE',
+    resp_subscore: 3, spo2_subscore: 3, temp_subscore: 1,
+    sbp_subscore: 2, hr_subscore: 2, acvpu_subscore: 3, o2_subscore: 1,
   });
-  
-  await prisma.encounterNews2Input.create({
-    data: {
-      news2_input_id: RED_NEWS2_ID,
-      encounter_id: RED_ENCOUNTER_ID,
-      respiratory_rate_bpm: 28,
-      supplemental_oxygen: true,
-      consciousness_acvpu: 'VOICE',
-      resp_subscore: 3,
-      spo2_subscore: 3,
-      temp_subscore: 1,
-       sbp_subscore: 2,
-       hr_subscore: 2,
-      acvpu_subscore: 3,
-      o2_subscore: 1,
-    },
+  const redReferral = await createReferral(RED_REFERRAL_ID, RED_ENCOUNTER_ID, karim.patient_id, village.facility_id, uhc.facility_id, uhcDoctor?.user_id ?? null, 'RED');
+
+  // YELLOW encounter/referral: Fatema at UHC, referred DOWN to Village CC
+  const yellowEncounter = await createEncounter(YELLOW_ENCOUNTER_ID, fatema.patient_id, fatemaCard.card_id, uhc.facility_id, 'YELLOW', 5, ['spo2_pct', 'respiratory_rate_bpm']);
+  await createVitals(YELLOW_VITAL_ID, YELLOW_ENCOUNTER_ID, {
+    spo2_pct: 92, heart_rate_bpm: 95, body_temp_c: 37.8,
+    systolic_bp_mmhg: 130, diastolic_bp_mmhg: 85,
+    bp_source: 'MANUAL_CUFF_ENTRY', signal_quality_idx: 78,
   });
-  
-  // Create RED referral (auto-created by gateway, but we create it manually for smoke test)
-  const redReferral = await prisma.referral.create({
-    data: {
-      referral_id: RED_REFERRAL_ID,
-      encounter_id: RED_ENCOUNTER_ID,
-      patient_id: karim.patient_id,
-      from_facility_id: uhc.facility_id,
-      to_facility_id: district.facility_id,
-      assigned_doctor_id: doctor.user_id,
-      initial_tier: 'RED',
-      effective_tier: 'RED',
-      status: 'OPEN',
-      referred_at: new Date(Date.now() - 90 * 60 * 1000), // 1.5 hours ago
-    },
+  await createNews2(YELLOW_NEWS2_ID, YELLOW_ENCOUNTER_ID, {
+    respiratory_rate_bpm: 22, supplemental_oxygen: false, consciousness_acvpu: 'ALERT',
+    resp_subscore: 2, spo2_subscore: 2, temp_subscore: 1,
+    sbp_subscore: 0, hr_subscore: 0, acvpu_subscore: 0, o2_subscore: 0,
   });
-  
-  // YELLOW encounter for Fatema Begum
-  const yellowEncounter = await prisma.encounter.create({
-    data: {
-      encounter_id: YELLOW_ENCOUNTER_ID,
-      patient_id: fatema.patient_id,
-      card_id: fatemaCard.card_id,
-      device_id: device,
-      chw_user_id: chw.user_id,
-      facility_id: village.facility_id,
-      ruleset_id: ruleset,
-      recorded_at_rtc: new Date(Date.now() - 4 * 60 * 60 * 1000), // 4 hours ago
-      news2_total_score: 5,
-      triage_tier: 'YELLOW',
-      triggered_params: ['spo2_pct', 'respiratory_rate_bpm'],
-      cbor_payload_b64: '',
-      payload_sha256_hex: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-       ecdsa_sig_raw_hex: '0000000000000000000000000000000000000000000000000000000000000000',
-      signature_verified: true,
-    },
+  const yellowReferral = await createReferral(YELLOW_REFERRAL_ID, YELLOW_ENCOUNTER_ID, fatema.patient_id, uhc.facility_id, village.facility_id, villageDoctor?.user_id ?? null, 'YELLOW');
+
+  // GREEN encounter/referral: Mohammad Ali at Village CC, referred to UHC
+  const greenEncounter = await createEncounter(GREEN_ENCOUNTER_ID, mohammad.patient_id, mohammadCard.card_id, village.facility_id, 'GREEN', 2, []);
+  await createVitals(GREEN_VITAL_ID, GREEN_ENCOUNTER_ID, {
+    spo2_pct: 97, heart_rate_bpm: 78, body_temp_c: 36.8,
+    systolic_bp_mmhg: 118, diastolic_bp_mmhg: 76,
+    bp_source: 'MANUAL_CUFF_ENTRY', signal_quality_idx: 92,
   });
-  
-  await prisma.encounterVitals.create({
-    data: {
-      vital_id: YELLOW_VITAL_ID,
-      encounter_id: YELLOW_ENCOUNTER_ID,
-      spo2_pct: 92,
-      heart_rate_bpm: 95,
-      body_temp_c: 37.8,
-      systolic_bp_mmhg: 130,
-      diastolic_bp_mmhg: 85,
-      bp_source: 'MANUAL_CUFF_ENTRY',
-      signal_quality_idx: 78,
-      measured_at: new Date(Date.now() - 4 * 60 * 60 * 1000),
-    },
+  await createNews2(GREEN_NEWS2_ID, GREEN_ENCOUNTER_ID, {
+    respiratory_rate_bpm: 16, supplemental_oxygen: false, consciousness_acvpu: 'ALERT',
+    resp_subscore: 0, spo2_subscore: 0, temp_subscore: 0,
+    sbp_subscore: 0, hr_subscore: 0, acvpu_subscore: 0, o2_subscore: 0,
   });
-  
-  await prisma.encounterNews2Input.create({
-    data: {
-      news2_input_id: YELLOW_NEWS2_ID,
-      encounter_id: YELLOW_ENCOUNTER_ID,
-      respiratory_rate_bpm: 22,
-      supplemental_oxygen: false,
-      consciousness_acvpu: 'ALERT',
-      resp_subscore: 2,
-      spo2_subscore: 2,
-      temp_subscore: 1,
-       sbp_subscore: 0,
-       hr_subscore: 0,
-      acvpu_subscore: 0,
-      o2_subscore: 0,
-    },
+  const greenReferral = await createReferral(GREEN_REFERRAL_ID, GREEN_ENCOUNTER_ID, mohammad.patient_id, village.facility_id, uhc.facility_id, ayesha?.user_id ?? uhcDoctor?.user_id ?? null, 'GREEN');
+
+  // GREEN encounter/referral: Shahana at UHC, referred to Village CC
+  const green2Encounter = await createEncounter(GREEN2_ENCOUNTER_ID, shahana.patient_id, shahanaCard.card_id, uhc.facility_id, 'GREEN', 3, []);
+  await createVitals(GREEN2_VITAL_ID, GREEN2_ENCOUNTER_ID, {
+    spo2_pct: 95, heart_rate_bpm: 82, body_temp_c: 37.0,
+    systolic_bp_mmhg: 122, diastolic_bp_mmhg: 80,
+    bp_source: 'MANUAL_CUFF_ENTRY', signal_quality_idx: 88,
   });
-  
-  const yellowReferral = await prisma.referral.create({
-    data: {
-      referral_id: YELLOW_REFERRAL_ID,
-      encounter_id: YELLOW_ENCOUNTER_ID,
-      patient_id: fatema.patient_id,
-      from_facility_id: village.facility_id,
-      to_facility_id: uhc.facility_id,
-      assigned_doctor_id: doctor.user_id,
-      initial_tier: 'YELLOW',
-      effective_tier: 'YELLOW',
-      status: 'IN_CONSULTATION',
-      referred_at: new Date(Date.now() - 3 * 60 * 60 * 1000), // 3 hours ago
-      seen_at: new Date(Date.now() - 60 * 60 * 1000), // 1 hour ago
-    },
+  await createNews2(GREEN2_NEWS2_ID, GREEN2_ENCOUNTER_ID, {
+    respiratory_rate_bpm: 18, supplemental_oxygen: false, consciousness_acvpu: 'ALERT',
+    resp_subscore: 0, spo2_subscore: 0, temp_subscore: 0,
+    sbp_subscore: 0, hr_subscore: 0, acvpu_subscore: 0, o2_subscore: 0,
   });
-  
+  const green2Referral = await createReferral(GREEN2_REFERRAL_ID, GREEN2_ENCOUNTER_ID, shahana.patient_id, uhc.facility_id, village.facility_id, villageDoctor?.user_id ?? null, 'GREEN');
+
   return { 
     redEncounter: { encounter_id: RED_ENCOUNTER_ID }, 
     redReferral: { referral_id: RED_REFERRAL_ID },
     yellowEncounter: { encounter_id: YELLOW_ENCOUNTER_ID }, 
-    yellowReferral: { referral_id: YELLOW_REFERRAL_ID }
+    yellowReferral: { referral_id: YELLOW_REFERRAL_ID },
+    greenReferral: { referral_id: GREEN_REFERRAL_ID },
+    green2Referral: { referral_id: GREEN2_REFERRAL_ID }
   };
 }
 
@@ -437,22 +455,60 @@ async function main(): Promise<void> {
   
   const { facilities, users, drugs } = await getExistingData();
 
-  // Idempotent cleanup of smoke-test records (child -> parent)
+  // Idempotent cleanup of smoke-test clinical records (child -> parent).
+  // Full reset of smoke-owned tables so prior smoke runs never leave stale
+  // non-UUID or half-seeded rows behind.
   await prisma.smsDispatchLog.deleteMany({});
   await prisma.clinicalAuditLog.deleteMany({});
-  await prisma.referral.deleteMany({ where: { referral_id: { in: [RED_REFERRAL_ID, YELLOW_REFERRAL_ID] } } });
-  await prisma.encounterNews2Input.deleteMany({ where: { encounter_id: { in: [RED_ENCOUNTER_ID, YELLOW_ENCOUNTER_ID] } } });
-  await prisma.encounterVitals.deleteMany({ where: { encounter_id: { in: [RED_ENCOUNTER_ID, YELLOW_ENCOUNTER_ID] } } });
-  await prisma.encounter.deleteMany({ where: { encounter_id: { in: [RED_ENCOUNTER_ID, YELLOW_ENCOUNTER_ID] } } });
-  console.log('[smoke-seed] existing data loaded', { facilities: Object.keys(facilities).length, users: Object.keys(users).length, drugs: drugs.length });
+  await prisma.prescription.deleteMany({});
+  await prisma.diagnosis.deleteMany({});
+  await prisma.referral.deleteMany({});
+  await prisma.encounterNews2Input.deleteMany({});
+  await prisma.encounterVitals.deleteMany({});
+  await prisma.encounter.deleteMany({});
+
+  // Ensure the verification doctor account (dr.ayesha) exists for smoke tests.
+  const ayesha = await prisma.user.upsert({
+    where: { email: DR_AYESHA_EMAIL },
+    update: {
+      full_name: 'Dr. Ayesha Rahman',
+      role: 'DOCTOR',
+      facility_id: facilities.uhc.facility_id,
+      bmdc_reg_no: 'BMDC-AYESHA-001',
+      is_active: true,
+    },
+    create: {
+      user_id: DR_AYESHA_USER_ID,
+      username: 'dr.ayesha',
+      email: DR_AYESHA_EMAIL,
+      phone_e164: '+8801712345699',
+      password_hash: await (async () => {
+        const { hashPassword } = await import('../src/app/module/user/user.service');
+        return hashPassword(DR_AYESHA_PASSWORD);
+      })(),
+      role: 'DOCTOR',
+      facility_id: facilities.uhc.facility_id,
+      bmdc_reg_no: 'BMDC-AYESHA-001',
+      full_name: 'Dr. Ayesha Rahman',
+      is_active: true,
+    },
+  });
+
+  console.log('[smoke-seed] existing data loaded', { facilities: Object.keys(facilities).length, users: Object.keys(users).length, drugs: drugs.length, ayesha: ayesha.user_id });
   
+  const allUsers = await prisma.user.findMany();
   const patients = await seedSmokePatients(users, facilities);
   console.log('[smoke-seed] patients created', patients.map(p => p.full_name));
   
-  const referrals = await seedEncountersAndReferrals(users, facilities, patients);
+  const uhcDoctor = allUsers.find((u: any) => u.role === 'DOCTOR' && u.facility_id === facilities.uhc.facility_id);
+  const villageDoctor = allUsers.find((u: any) => u.role === 'DOCTOR' && u.facility_id === facilities.village.facility_id);
+
+  const referrals = await seedEncountersAndReferrals(users, facilities, patients, uhcDoctor, villageDoctor, ayesha);
   console.log('[smoke-seed] encounters & referrals created', { 
     red: referrals.redReferral.referral_id, 
-    yellow: referrals.yellowReferral.referral_id 
+    yellow: referrals.yellowReferral.referral_id,
+    green: referrals.greenReferral.referral_id,
+    green2: referrals.green2Referral.referral_id
   });
   
   await seedAuditLogs(users, facilities, patients, referrals);

@@ -17,7 +17,16 @@ export const referralApi = {
   updateReferral: (id: string, data: {
     action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
     assignedDoctorId?: string;
+    toFacilityId?: string;
     effectiveTier?: 'RED' | 'YELLOW' | 'GREEN';
     overrideReason?: string;
-  }) => apiClient.patch<Referral>(`/referrals/${id}`, data),
+    reason?: string;
+  }) => apiClient.patch<Referral>(`/referrals/${id}`, {
+    action: data.action,
+    assigned_doctor_id: data.assignedDoctorId,
+    to_facility_id: data.toFacilityId,
+    reason: data.reason ?? data.overrideReason,
+    effective_tier: data.effectiveTier,
+    override_reason: data.overrideReason,
+  }),
 };

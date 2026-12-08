@@ -2,7 +2,6 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authApi, type User, type LoginRequest } from '@/lib/apiClient';
-import { useRouter } from 'next/navigation';
 
 export function useLogin() {
   const queryClient = useQueryClient();
@@ -19,15 +18,17 @@ export function useLogin() {
 }
 
 export function useLogout() {
-  const router = useRouter();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: () => authApi.logout(),
     onSuccess: () => {
       queryClient.clear();
-      router.push('/login');
-      router.refresh();
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem('rv_user');
+        window.localStorage.removeItem('rv_access_token');
+        window.location.replace('/login');
+      }
     },
   });
 }
@@ -45,14 +46,9 @@ export function useCurrentUser(): { user: User | null; isLoading: boolean; error
 
 export function useRequireAuth(allowedRoles?: ('ADMIN' | 'DOCTOR' | 'CAREGIVER' | 'PATIENT')[]) {
   const { user, isLoading, error } = useCurrentUser();
-  const router = useRouter();
 
   const userRole = user?.role;
   const hasAccess = allowedRoles ? (userRole ? allowedRoles.includes(userRole) : false) : !!user;
-
-  if (!isLoading && (!user || !hasAccess)) {
-    router.push('/unauthorized');
-  }
 
   return { user, isLoading, error, hasAccess };
 }

@@ -47,7 +47,16 @@ export function SmsDispatchDrawer({ open, onOpenChange, templates, patientId, re
       setResult({ success: true, message: 'Zero-PHI SMS dispatched to BTRC gateway.' });
       setSelectedTemplateCode('');
     } catch (error) {
-      setResult({ success: false, message: error instanceof Error ? error.message : 'Failed to send SMS' });
+      const e = error as { message?: string; details?: unknown };
+      const details = e?.details as Array<{ path?: string; message?: string }> | undefined;
+      if (details && Array.isArray(details)) {
+        setResult({
+          success: false,
+          message: `Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`,
+        });
+      } else {
+        setResult({ success: false, message: e?.message ?? 'Failed to send SMS' });
+      }
     } finally {
       setSending(false);
     }

@@ -9,7 +9,13 @@ export const deviceApi = {
     return data;
   },
 
-  enrollDevice: (data: DeviceEnrollData) => apiClient.post<Device>('/devices', data),
+  enrollDevice: (data: DeviceEnrollData) =>
+    apiClient.post<Device>('/devices', {
+      hardware_serial: data.hardwareSerial,
+      assigned_facility_id: data.facilityId,
+      public_key_pem: data.publicKeyPem,
+      firmware_version: data.firmwareVersion,
+    }),
 
   revokeDevice: (id: string, reason: string) => apiClient.post<Device>(`/devices/${id}/revoke`, { reason }),
 

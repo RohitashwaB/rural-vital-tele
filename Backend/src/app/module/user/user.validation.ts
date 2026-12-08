@@ -62,3 +62,10 @@ export const listUsersValidation = {
 export type ListUsersQueryInput = z.infer<typeof listUsersValidation.query>;
 
 export type CreateUserBody = z.infer<typeof createUserValidation.body>;
+
+export const toggleUserStatusValidation = {
+  params: z.object({ id: z.string().uuid() }),
+  body: z.object({ is_active: z.boolean() }),
+};
+
+export type ToggleUserStatusInput = z.infer<typeof toggleUserStatusValidation.body>;

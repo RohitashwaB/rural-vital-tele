@@ -246,46 +246,16 @@
     size: A4 portrait;
   }
 
-  * {
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+  body > *:not(#rx-print-slip) {
+    display: none !important;
   }
 
-  body {
-    background: white !important;
-    color: black !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
-  .print:slip {
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-  table {
-    border-collapse: collapse;
-  }
-
-  th, td {
-    border: 1px solid #d1d5db !important;
-    padding: 6px 8px;
-    font-size: 12px;
-  }
-
-  h1, h2, h3, h4, p, span, div {
-    color: black !important;
-  }
-
-  .border-slate-800 {
-    border-color: #1f2937 !important;
-  }
-
-  .border-b-2 {
-    border-bottom-width: 2px;
-  }
-
-  .font-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  #rx-print-slip {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 24px !important;
   }
 }

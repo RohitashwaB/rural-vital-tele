@@ -24,6 +24,8 @@ export interface ReferralListQuery {
 export interface ReferralUpdateInput {
   action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
   assigned_doctor_id?: string;
+  to_facility_id?: string;
+  reason?: string;
   effective_tier?: 'GREEN' | 'YELLOW' | 'RED';
   override_reason?: string;
 }
@@ -53,4 +55,17 @@ export interface ReferralView {
   seenAt: Date | null;
   resolvedAt: Date | null;
   syncSeq: string;
+  vitals: {
+    spo2_pct: number;
+    heart_rate_bpm: number;
+    body_temp_c: number;
+    systolic_bp_mmhg: number;
+    diastolic_bp_mmhg: number;
+    bp_source: string;
+    signal_quality_idx: number;
+    measured_at: Date;
+    rr?: number | null;
+    acvpu?: string | null;
+    o2Therapy?: boolean | null;
+  } | null;
 }

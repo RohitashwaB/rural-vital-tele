@@ -1,20 +1,36 @@
 # Web Smoke Test Log (2026-12-08)
 
 ## Verified & Fixed
-- **Local Infrastructure:** PostgreSQL (`5434`), Redis (`6379`), Backend Node.js (`4000`), and Next.js Frontend (`3000`) configured and running locally on Linux Mint.
-- **Database Seeding (`Backend/scripts/smoke-seed.ts`):** Resolved Prisma schema mismatches (`sbp_subscore`), foreign key ordering (`P2003`), and unique constraint conflicts to seed facilities, users, edge devices, clinical encounters, NEWS2 inputs, referrals, audit logs, and SMS dispatch logs.
-- **RBAC & Navigation:** Verified `/login`, cross-role `/unauthorized` guards, and fixed active tab highlighting (`pathname === '/doctor'` / `pathname === '/admin'`) so `Patient Roll` no longer stays stuck green on subpages.
-- **API Array Unwrapping:** Fixed list unwrapping across `/admin/facilities`, `/admin/users`, and `/doctor` referral queue so seeded rows render cleanly.
-- **Referral Detail & Rapid Prescription Flow:** Resolved `v.then is not a function` crash on `/doctor/referrals/[referralId]`, fixed modal backdrop/z-index stacking, fixed formulary drug search crashes, isolated per-row medicine search state with duplicate-selection prevention, and mapped `POST /api/v1/prescriptions` payload keys (`camelCase` → `snake_case`) so prescription creation succeeds (`201 Created`).
+### Backend (`http://localhost:4000`)
+- **Database seeding (`Backend/scripts/smoke-seed.ts`):** Idempotent re-runs via upsert. `EncounterVitals` (SpO₂, HR, temp, systolic/diastolic BP, resp rate, BP source, SQI) and `EncounterNews2Input` (respiratory rate, O₂ therapy, ACVPU, subscores) are seeded alongside each encounter so `NEWS2 Vitals Breakdown` cards render physiological metrics instead of `No data`. All seeded referrals reset to `status: 'OPEN'`; active OPEN referrals exist across RED, YELLOW, and GREEN tiers for both `Char Rajibpur Upazila Health Complex` and `Char Rajibpur Village Community Clinic`. Stale test prescriptions deleted from prior smoke runs. Verification doctor `dr.ayesha@ruralvital.health` / `Doctor@12345` provisioned at UHC.
+- **User soft-deactivation (`PATCH /api/v1/users/:id/status`):** ADMIN-only endpoint accepting `{ is_active }` (snake_case). Blocks self-deactivation (`currentUser.id === targetUser.id`), returns 404 for unknown users, and records `USER_DEACTIVATED` / `USER_REACTIVATED` in `clinical_audit_logs` inside the same transaction. `limit: 50` applied on `/admin/users` list query (backend Zod caps `limit` at 100).
+- **INACTIVE account enforcement:** `checkAuth` rejects `!user.is_active` (401 `Account is inactive or no longer exists`) on every authenticated request; `login` rejects `!user.is_active` (401 `Invalid credentials`); `refreshSession` rejects deactivated users (403 `User account is deactivated`). Deactivated accounts cannot log in or continue sessions.
+- **Referral back end:** `PATCH /api/v1/referrals/:id` accepts snake_case keys (`assigned_doctor_id`, `to_facility_id`, `reason`) for ASSIGN/REASSIGN/MARK_SEEN/COMPLETE/CANCEL. `GET /api/v1/referrals/:id` now includes `vitals` + `news2` (SpO₂, HR, temp, BP, resp rate, ACVPU, O₂, SQI). `POST /api/v1/prescriptions` permits any authenticated DOCTOR stationed at `from_facility_id`, `to_facility_id`, or assigned to the referral.
 
-## Remaining Known Issues (Next Session)
-1. **Rx Print Layout (`@media print`):** Clicking **Prescribe & Auto-Print** triggers `window.print()`, but currently prints the open modal/background page rather than a dedicated single-page clinical prescription slip (`print:hidden` / `print:block` layout needs final polish).
-2. **Backend Field-Level Validation Surfacing:** Forms on `/admin/users` (Provision New User), `/admin/devices` (Enroll Device Key), and `/doctor/referrals/[referralId]` (Dispatch Zero-PHI SMS) display generic `"Validation failed"` banners instead of rendering per-field Zod validation errors from `err.details`.
-3. **Admin Governance Actions:**
-   - `/admin/devices`: **Enroll Device Key** requires valid SPKI PEM key formatting and clearer feedback on submission.
-   - `/admin/rulesets`: **Publish Active Ruleset** button needs its mutation handler and validation feedback wired up.
-4. **Doctor Referral Actions:**
-   - **Reassign** button on `/doctor/referrals/[referralId]` needs a facility/doctor selector modal wired to the reassignment endpoint.
-   - **Override Tier** needs payload key alignment and cache invalidation so tier updates reflect immediately without reload.
-5. **Hardware & Live Telemetry Hooks:**
-   - `NEWS2 Vitals Breakdown` cards currently show `No data` where `EncounterVitals` rows are unpopulated, and `ECDSA P-256 provenance` / `JWKS` cache / `WS /ws/alerts` stay in `Verifying...` / `Offline` state until ESP32 signed telemetry and `/api/v1/jwks` endpoints are connected.
+### Frontend (`http://localhost:3000`)
+- **Array unwrapping:** `apiClient` unwraps `{ success, data }` envelopes so `/admin/facilities`, `/admin/users`, `/admin/sms-governance`, `/doctor` referral queues all render seeded rows instead of empty/"No data" states.
+- **RBAC & auth routing:** `middleware.ts` `parseUser` supports all roles (not just ADMIN/DOCTOR), breaking the `/login` ↔ `/doctor` loop. `CAREGIVER`/`CHW`/`NURSE`/`PATIENT` credentials route to `/unauthorized` (mobile-app notice) instead of bouncing; `/unauthorized` allows unauthenticated render and redirects `!user` to `/login`. Dashboard logout now uses `window.location.replace('/login')` to avoid flashing `/unauthorized`.
+- **Admin User Directory (`/admin/users`):** All roles (`ADMIN`, `DOCTOR`, `CAREGIVER`, `PATIENT`) render in cards with role badges. ACTIVE badge = emerald/green `success`; INACTIVE badge = muted/gray `outline` with dashed border + tinted background. Each card has a **Deactivate** (ACTIVE) / **Reactivate** (INACTIVE) button aligned right, hidden on the signed-in admin's own card. Deactivation requires a two-step "Confirm deactivate?" tap; list revalidates immediately via React Query cache invalidation. `limit: 50` avoids backend `limit` cap validation error.
+- **Per-field Zod errors:** Forms on `/admin/users`, `/admin/devices`, and `/doctor/referrals/[referralId]` (Dispatch Zero-PHI SMS) surface `err.details` per-field instead of generic "Validation failed" banners.
+- **Web Crypto ECDSA P-256:** `/admin/devices` device-enrollment PEM generation helper (`P-256` SPKI PEM) wired with per-field validation and clean feedback.
+- **Publish Active Ruleset:** `/admin/rulesets` publish mutation handler wired.
+- **Referral detail actions:** Assign to Me / Reassign (doctor + facility `z-50` modal, facility-coupled doctor picker — doctors filtered to selected facility, doctor excluded unless transferring facility, facility-only transfers allowed) / Mark In Consultation / Complete / Cancel Referral all wired with exact snake_case payloads, React Query cache invalidation (`['referral', id]` and `['referrals']`), and inline success/error alert banners inside the Case Assignment card.
+- **Live `Personal` tab badge:** Doctor layout badge shows live count of referrals assigned to the logged-in doctor (hidden at `0`).
+- **Rapid Prescription:** `snake_case` payload mapping (`camelCase` → `snake_case`) so `POST /api/v1/prescriptions` returns `201 Created`; `createPrescription` API errors render above the Cancel / Prescribe & Auto-Print footer buttons and scroll into view on failure.
+- **Rx Print Layout:** `window.print()` renders dedicated single-page `#rx-print-slip` slip via `createPortal` + `@media print` (`print:hidden` / `print:block`).
+- **SMS Governance:** `/admin/sms-governance` dispatch logs unwrap `GET /api/v1/sms/logs` array properly so `RVT-####` codes, `EN`/`BN` language, and delivery status render.
+
+### Live API Verification (`curl`, http://localhost:4000)
+Verified as `admin@ruralvital.health` / `Admin@12345` and `dr.ayesha@ruralvital.health` / `Doctor@12345`:
+- `GET /api/v1/users` → all users array, unwrapped, renders in User Directory
+- `GET /api/v1/users?role=DOCTOR` (doctor token) → 200, doctor list, no 403
+- `GET /api/v1/referrals` → 4 OPEN referrals (RED/YELLOW/GREEN × both facilities) with vitals
+- `GET /api/v1/referrals/:id` → `vitals` + `news2` present
+- `PATCH /api/v1/referrals/:id` (ASSIGN/REASSIGN/MARK_SEEN/COMPLETE) → 200, snake_case accepted
+- `POST /api/v1/prescriptions` → `201 Created` (RX-4236)
+
+### Build
+- `cd frontend && npm run build` → 0 errors, 15 pages generated. No dev server left running.
+
+## Remaining Known Issues
+- **Hardware & live telemetry hooks:** ECDSA P-256 provenance badge stays at `pending` until ESP32 signed telemetry is connected; JWKS cache status stays `Verifying` until `/.well-known/jwks.json` is served; `WS /ws/alerts/{facilityId}` remains `Offline` until the WebSocket alert gateway is live.

@@ -74,7 +74,12 @@ export function LoginForm() {
         window.localStorage.setItem('rv_access_token', response.accessToken);
       }
 
-      const roleRoute = response.user.role === 'ADMIN' ? '/admin' : '/doctor';
+      const roleRoute =
+        response.user.role === 'ADMIN'
+          ? '/admin'
+          : response.user.role === 'DOCTOR'
+          ? '/doctor'
+          : '/unauthorized';
       const target = getSafeRedirect() ?? roleRoute;
       router.push(target);
       router.refresh();

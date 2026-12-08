@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -13,14 +14,18 @@ export default function AdminRulesetsPage() {
 
   const activeRuleset = activeRulesetData;
   const rulesets = rulesetsData || [];
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishFieldErrors, setPublishFieldErrors] = useState<Record<string, string>>({});
 
   const handlePublish = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setPublishError(null);
+    setPublishFieldErrors({});
     const formData = new FormData(e.currentTarget);
     const versionTag = formData.get('versionTag') as string;
     const singleParamRed = formData.get('singleParamRed') === 'true';
-    const redScoreThreshold = parseInt(formData.get('redScoreThreshold') as string, 10);
-    const yellowScoreThreshold = parseInt(formData.get('yellowScoreThreshold') as string, 10);
+    const redScoreThreshold = Number(formData.get('redScoreThreshold'));
+    const yellowScoreThreshold = Number(formData.get('yellowScoreThreshold'));
     const adminSignatureB64 = formData.get('adminSignatureB64') as string;
 
     const thresholds: News2Thresholds = {
@@ -29,11 +34,31 @@ export default function AdminRulesetsPage() {
       singleParamRed,
     };
 
-    await publishMutation.mutateAsync({
-      versionTag,
-      thresholds,
-      adminSignatureB64,
-    });
+    try {
+      await publishMutation.mutateAsync({
+        versionTag,
+        thresholds,
+        adminSignatureB64,
+      });
+      const feedback = document.getElementById('ruleset-feedback');
+      if (feedback) {
+        feedback.classList.remove('hidden');
+        setTimeout(() => feedback.classList.add('hidden'), 4000);
+      }
+    } catch (err) {
+      const e = err as { message?: string; details?: unknown } | undefined;
+      const details = e?.details as Array<{ path?: string; message?: string }> | undefined;
+      if (details && Array.isArray(details)) {
+        const entries = Object.fromEntries(
+          details.map((d) => [String(d.path), String(d.message ?? '')])
+        ) as Record<string, string>;
+        setPublishFieldErrors(entries);
+        setPublishError(`Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`);
+      } else {
+        setPublishFieldErrors({});
+        setPublishError(e?.message ?? 'Failed to publish ruleset');
+      }
+    }
   };
 
   return (
@@ -79,6 +104,20 @@ export default function AdminRulesetsPage() {
         <h2 id="publish-heading" className="font-headline text-headline-md text-on-surface">Publish New Signed Ruleset</h2>
 
         <form id="ruleset-form" onSubmit={(e) => void handlePublish(e)} className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+          {publishError && (
+            <div className="md:col-span-2 bg-danger-container border border-danger rounded p-gutter-md font-label text-label-lg text-on-danger-container" role="alert">
+              {publishError}
+              {Object.keys(publishFieldErrors).length > 0 && (
+                <ul className="list-disc pl-4 mt-gutter-sm space-y-gutter-xs text-on-danger-container">
+                  {Object.entries(publishFieldErrors).map(([field, message]) => (
+                    <li key={field} className="font-label text-label-md text-on-danger-container">
+                      {field}: {message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <label className="flex flex-col gap-gutter-xs">
             <span className="font-label text-label-md text-on-surface-variant">Version Tag</span>
             <input

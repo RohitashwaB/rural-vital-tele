@@ -143,7 +143,7 @@ export async function createPrescription(
 ): Promise<PrescriptionView> {
   const encounter = await prisma.encounter.findUnique({
     where: { encounter_id: input.encounter_id },
-    include: { referral: { select: { referral_id: true, to_facility_id: true } } },
+    include: { referral: { select: { referral_id: true, to_facility_id: true, from_facility_id: true, assigned_doctor_id: true } } },
   });
 
   if (!encounter) throw new AppError(404, 'Encounter not found');
@@ -152,7 +152,9 @@ export async function createPrescription(
     if (!actor.facilityId) throw new AppError(403, 'Doctor is not assigned to a facility');
     const allowed =
       encounter.facility_id === actor.facilityId ||
-      encounter.referral?.to_facility_id === actor.facilityId;
+      encounter.referral?.to_facility_id === actor.facilityId ||
+      encounter.referral?.from_facility_id === actor.facilityId ||
+      encounter.referral?.assigned_doctor_id === actor.userId;
     if (!allowed) throw new AppError(403, 'Encounter is outside your clinical scope');
   }
 

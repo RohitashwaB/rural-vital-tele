@@ -15,7 +15,7 @@ export default function AdminSmsGovernancePage() {
   const { data: logsData } = useSmsLogsQuery({ status: statusFilter === 'ALL' ? undefined : statusFilter });
 
   const templates = templatesData || [];
-  const logs = (logsData)?.data || [];
+  const logs = logsData || [];
 
   return (
     <div className="flex flex-col gap-gutter-xl">
