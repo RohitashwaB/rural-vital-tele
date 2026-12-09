@@ -27,7 +27,8 @@ export const createUser = catchAsync(async (req: Request, res: Response) => {
 
 export const listUsers = catchAsync(async (req: Request, res: Response) => {
   const query = req.query as unknown as ListUsersQueryInput;
-  const result = await userService.listUsers(query);
+  const actor = requireUser(req);
+  const result = await userService.listUsers(query, actor);
   sendResponse(res, {
     statusCode: 200,
     message: 'Users retrieved',
@@ -39,4 +40,16 @@ export const listUsers = catchAsync(async (req: Request, res: Response) => {
 export const listFacilities = catchAsync(async (_req: Request, res: Response) => {
   const facilities = await userService.listFacilities();
   sendResponse(res, { statusCode: 200, message: 'Facilities retrieved', data: facilities });
+});
+
+export const toggleUserStatus = catchAsync(async (req: Request, res: Response) => {
+  const actor = requireUser(req);
+  const { id } = req.params as { id: string };
+  const { is_active } = req.body as { is_active: boolean };
+  const user = await userService.toggleUserStatus(id, is_active, actor);
+  sendResponse(res, {
+    statusCode: 200,
+    message: `User account ${is_active ? 'reactivated' : 'deactivated'}`,
+    data: user,
+  });
 });

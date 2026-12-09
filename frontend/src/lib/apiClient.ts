@@ -149,17 +149,23 @@ async function request<T>(
   }
 
   if (!response.ok) {
-    let errorData: { code?: string; message?: string; details?: unknown } = {};
+    let errorData: { code?: string; message?: string; details?: unknown; meta?: { details?: unknown } } = {};
     try {
-      errorData = (await response.json()) as { code?: string; message?: string; details?: unknown };
+      errorData = (await response.json()) as {
+        code?: string;
+        message?: string;
+        details?: unknown;
+        meta?: { details?: unknown };
+      };
     } catch {
       // Ignore parse errors
     }
+    const details = errorData.meta?.details ?? errorData.details;
     throw new ApiError(
       response.status,
       errorData.code ?? 'API_ERROR',
       errorData.message ?? `Request failed with status ${response.status}`,
-      errorData.details
+      details
     );
   }
 

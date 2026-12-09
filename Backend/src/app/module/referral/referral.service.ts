@@ -16,6 +16,25 @@ const REFERRAL_INCLUDE = {
       news2_total_score: true,
       triage_tier: true,
       recorded_at_rtc: true,
+      vitals: {
+        select: {
+          spo2_pct: true,
+          heart_rate_bpm: true,
+          body_temp_c: true,
+          systolic_bp_mmhg: true,
+          diastolic_bp_mmhg: true,
+          bp_source: true,
+          signal_quality_idx: true,
+          measured_at: true,
+        },
+      },
+      news2: {
+        select: {
+          respiratory_rate_bpm: true,
+          supplemental_oxygen: true,
+          consciousness_acvpu: true,
+        },
+      },
     },
   },
   patient: {
@@ -52,6 +71,21 @@ type ReferralRecord = {
     news2_total_score: number;
     triage_tier: string;
     recorded_at_rtc: Date;
+    vitals: {
+      spo2_pct: number;
+      heart_rate_bpm: number;
+      body_temp_c: number;
+      systolic_bp_mmhg: number;
+      diastolic_bp_mmhg: number;
+      bp_source: string;
+      signal_quality_idx: number;
+      measured_at: Date;
+    } | null;
+    news2: {
+      respiratory_rate_bpm: number;
+      supplemental_oxygen: boolean;
+      consciousness_acvpu: string;
+    } | null;
   };
   patient: {
     patient_id: string;
@@ -112,6 +146,21 @@ function toReferralView(referral: ReferralRecord): ReferralView {
     seenAt: referral.seen_at,
     resolvedAt: referral.resolved_at,
     syncSeq: referral.sync_seq.toString(),
+    vitals: referral.encounter.vitals
+      ? {
+          spo2_pct: Number(referral.encounter.vitals.spo2_pct),
+          heart_rate_bpm: referral.encounter.vitals.heart_rate_bpm,
+          body_temp_c: Number(referral.encounter.vitals.body_temp_c),
+          systolic_bp_mmhg: referral.encounter.vitals.systolic_bp_mmhg,
+          diastolic_bp_mmhg: referral.encounter.vitals.diastolic_bp_mmhg,
+          bp_source: referral.encounter.vitals.bp_source,
+          signal_quality_idx: referral.encounter.vitals.signal_quality_idx,
+          measured_at: referral.encounter.vitals.measured_at,
+          rr: referral.encounter.news2?.respiratory_rate_bpm ?? null,
+          acvpu: referral.encounter.news2?.consciousness_acvpu ?? null,
+          o2Therapy: referral.encounter.news2?.supplemental_oxygen ?? null,
+        }
+      : null,
   };
 }
 
@@ -239,7 +288,7 @@ export async function createReferral(
     include: REFERRAL_INCLUDE,
   });
 
-  return toReferralView(created);
+  return toReferralView(created as unknown as ReferralRecord);
 }
 
 export async function listReferrals(
@@ -264,7 +313,7 @@ export async function listReferrals(
   const referrals = allReferrals.slice((query.page - 1) * query.limit, query.page * query.limit);
 
   return {
-    referrals: referrals.map(toReferralView),
+    referrals: referrals.map((r) => toReferralView(r as unknown as ReferralRecord)),
     total,
     page: query.page,
     limit: query.limit,
@@ -282,7 +331,7 @@ export async function getReferralById(
 
   if (!referral) throw new AppError(404, 'Referral not found');
   await assertReferralAccess(referral, actor);
-  return toReferralView(referral);
+  return toReferralView(referral as unknown as ReferralRecord);
 }
 
 async function resolveDoctor(
@@ -324,10 +373,17 @@ export async function updateReferral(
     case 'ASSIGN':
     case 'REASSIGN': {
       const doctorId = input.assigned_doctor_id!;
-      await resolveDoctor(doctorId, referral.to_facility_id);
+      const targetFacilityId = input.to_facility_id ?? referral.to_facility_id;
+      await resolveDoctor(doctorId, targetFacilityId);
       data.assigned_doctor_id = doctorId;
+      if (input.to_facility_id && input.to_facility_id !== referral.to_facility_id) {
+        data.to_facility_id = input.to_facility_id;
+      }
       data.status = input.action === 'ASSIGN' ? 'IN_CONSULTATION' : 'REASSIGNED';
       data.seen_at = referral.seen_at ?? new Date();
+      if (input.reason) {
+        data.override_reason = input.reason;
+      }
       break;
     }
     case 'MARK_SEEN': {
@@ -372,5 +428,5 @@ export async function updateReferral(
     include: REFERRAL_INCLUDE,
   });
 
-  return toReferralView(updated);
+  return toReferralView(updated as unknown as ReferralRecord);
 }

@@ -44,7 +44,7 @@ export function LoginForm() {
   const facilitiesQuery = useFacilitiesQuery({ limit: 100 });
 
   const facilities =
-    facilitiesQuery.data?.data?.map((f) => ({ id: f.facilityId, name: f.name })) ??
+    facilitiesQuery.data?.map((f) => ({ id: f.facilityId, name: f.name })) ??
     FALLBACK_FACILITIES;
 
   const {
@@ -74,7 +74,12 @@ export function LoginForm() {
         window.localStorage.setItem('rv_access_token', response.accessToken);
       }
 
-      const roleRoute = response.user.role === 'ADMIN' ? '/admin' : '/doctor';
+      const roleRoute =
+        response.user.role === 'ADMIN'
+          ? '/admin'
+          : response.user.role === 'DOCTOR'
+          ? '/doctor'
+          : '/unauthorized';
       const target = getSafeRedirect() ?? roleRoute;
       router.push(target);
       router.refresh();

@@ -2,6 +2,7 @@ import argon2 from 'argon2';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
 import type { CreateUserBody } from './user.validation';
+import type { AuthenticatedUser } from '../../middleware/checkAuth';
 import type { FacilityView, ListUsersQuery, UserView } from './user.interface';
 
 const ARGON2_OPTIONS = {
@@ -95,13 +96,16 @@ export async function createUser(input: CreateUserBody): Promise<UserView> {
   return toUserView(created);
 }
 
-export async function listUsers(query: ListUsersQuery): Promise<{
+export async function listUsers(
+  query: ListUsersQuery,
+  actor?: AuthenticatedUser,
+): Promise<{
   users: UserView[];
   total: number;
   page: number;
   limit: number;
 }> {
-  const where = {
+  const where: Record<string, unknown> = {
     ...(query.role ? { role: query.role } : {}),
     ...(query.facility_id ? { facility_id: query.facility_id } : {}),
     ...(query.search
@@ -114,6 +118,13 @@ export async function listUsers(query: ListUsersQuery): Promise<{
         }
       : {}),
   };
+
+  // Authenticated doctors may only browse active doctor accounts (for the
+  // referral reassignment doctor picker). Admins see everything requested.
+  if (actor && actor.role === 'DOCTOR') {
+    where.role = 'DOCTOR';
+    where.is_active = true;
+  }
 
   const [users, total] = await prisma.$transaction([
     prisma.user.findMany({
@@ -152,4 +163,49 @@ export async function listFacilities(): Promise<FacilityView[]> {
     longitude: facility.longitude,
     isActive: facility.is_active,
   }));
+}
+
+export async function toggleUserStatus(
+  userId: string,
+  isActive: boolean,
+  actor: AuthenticatedUser,
+): Promise<UserView> {
+  if (actor.userId === userId) {
+    throw new AppError(403, 'You cannot deactivate your own account');
+  }
+
+  const target = await prisma.user.findUnique({ where: { user_id: userId } });
+  if (!target) {
+    throw new AppError(404, 'User not found');
+  }
+
+  const actionType = isActive ? 'USER_REACTIVATED' : 'USER_DEACTIVATED';
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({
+      where: { user_id: userId },
+      data: { is_active: isActive },
+      include: { facility: { select: { name: true } } },
+    });
+
+    await tx.clinicalAuditLog.create({
+      data: {
+        actor_user_id: actor.userId,
+        actor_role: actor.role,
+        action_type: actionType,
+        target_schema: 'auth_sec',
+        target_table: 'users',
+        target_record_id: userId,
+        metadata_jsonb: {
+          previous_is_active: target.is_active,
+          new_is_active: isActive,
+          changed_by: actor.username,
+        } as never,
+      },
+    });
+
+    return user;
+  });
+
+  return toUserView(updated);
 }

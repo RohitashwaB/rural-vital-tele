@@ -76,7 +76,7 @@ export function OfflineStatusBanner() {
 
   return (
     <div className={cn(
-      'fixed bottom-4 right-4 z-50 max-w-sm animate-slide-up',
+      'fixed bottom-4 right-4 z-50 max-w-sm animate-slide-up print:hidden',
       !online && 'border-2 border-news2-red'
     )}>
       <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-xl p-4">

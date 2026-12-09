@@ -4,11 +4,11 @@ import type { NextRequest } from 'next/server';
 const ACCESS_TOKEN_KEY = 'rv_access_token';
 const USER_KEY = 'rv_user';
 
-function parseUser(cookie: string | undefined): { role: 'ADMIN' | 'DOCTOR' } | null {
+function parseUser(cookie: string | undefined): { role: string } | null {
   if (!cookie) return null;
   try {
     const user = JSON.parse(decodeURIComponent(cookie)) as { role?: unknown };
-    if (user && (user.role === 'ADMIN' || user.role === 'DOCTOR')) {
+    if (user && typeof user.role === 'string') {
       return { role: user.role };
     }
     return null;

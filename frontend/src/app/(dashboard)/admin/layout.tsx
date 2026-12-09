@@ -1,11 +1,13 @@
 'use client';
 
 import { RoleGuard } from '@/components/common/RoleGuard';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useLogout } from '@/hooks/auth.hooks';
+import { useCurrentUser } from '@/hooks/auth.hooks';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { useEffect } from 'react';
 
 const navItems = [
   { href: '/admin', label: 'Overview', icon: 'admin_panel_settings' },
@@ -16,26 +18,28 @@ const navItems = [
   { href: '/admin/audit', label: 'Audit', icon: 'history' },
 ] as const;
 
-type NavItem = typeof navItems[number];
-
 export default function AdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, isLoading } = useCurrentUser();
   const logoutMutation = useLogout();
 
   const handleLogout = () => {
     logoutMutation.mutate();
   };
 
-  const getActiveItem = (): NavItem => {
-    const found = navItems.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'));
-    return found ?? navItems[0];
-  };
+  // No authenticated session → send to login (not /unauthorized).
+  useEffect(() => {
+    if (!isLoading && !user) {
+      router.push('/login');
+    }
+  }, [isLoading, user, router]);
 
-  const activeItem = getActiveItem();
+
 
   return (
     <RoleGuard allowedRoles={['ADMIN']}>
@@ -60,7 +64,7 @@ export default function AdminLayout({
 
             <nav aria-label="Admin Navigation" className="flex flex-wrap items-center gap-gutter-sm">
               {navItems.map((item) => {
-                const isActive = item.href === activeItem.href;
+                const isActive = item.href === pathname;
                 return (
                   <a
                     key={item.href}
