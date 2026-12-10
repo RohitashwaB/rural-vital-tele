@@ -1,8 +1,7 @@
 #include "system_contracts.h"
-#include "news2_engine.h"
+#include "news2.h"
 #include "drivers/i2c_sensors.h"
 #include "drivers/pn532_nfc.h"
-#include "triage/news2_engine.h"
 #include "crypto/cbor_encoder.h"
 #include "crypto/ecdsa_signer.h"
 #include "ble/gatt_triage_service.h"
@@ -177,4 +176,26 @@ void app_main(void)
             rvt_enter_deep_sleep();
         }
     }
+}
+
+/*--------------------------------------------------------------------------
+ * Stage-1 stubs: task entry points have no implementation in the tree yet.
+ * Pinned in app_main() above; they block on delay until real logic lands.
+ *--------------------------------------------------------------------------*/
+void rvt_sensor_task(void *pv)
+{
+    (void)pv;
+    for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+}
+
+void rvt_nfc_task(void *pv)
+{
+    (void)pv;
+    for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+}
+
+void rvt_triage_task(void *pv)
+{
+    (void)pv;
+    for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }

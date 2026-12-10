@@ -2,6 +2,8 @@
 #define RVT_I2C_SENSORS_H
 
 #include "system_contracts.h"
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
 #include <stdint.h>
 #include <stdbool.h>
 

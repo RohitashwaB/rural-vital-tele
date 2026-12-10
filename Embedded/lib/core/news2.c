@@ -42,11 +42,12 @@ static int8_t score_sbp(int16_t sbp)
 
 static int8_t score_hr(int8_t hr)
 {
-    if (hr <= 40)  return 3;
-    if (hr <= 50)  return 1;
-    if (hr <= 90)  return 0;
-    if (hr <= 110) return 1;
-    if (hr <= 130) return 2;
+    int h = hr;
+    if (h <= 40)  return 3;
+    if (h <= 50)  return 1;
+    if (h <= 90)  return 0;
+    if (h <= 110) return 1;
+    if (h <= 130) return 2;
     return 3; /* >= 131 */
 }
 
@@ -132,7 +133,8 @@ bool rvt_vitals_plausible(int8_t spo2, int8_t hr, int16_t temp_x10,
     /* Section 6.5 gates: SpO2 50-100, HR 20-250, temp 30.0-43.0 C,
      * SBP 50-300, DBP 20-200, RR 4-60, glucose 20-600 mg/dL */
     if (spo2 < 50 || spo2 > 100) return false;
-    if (hr < 20 || hr > 250) return false;
+    int h = hr;
+    if (h < 20 || h > 250) return false;
     if (temp_x10 < 300 || temp_x10 > 430) return false;
     if (sbp < 50 || sbp > 300) return false;
     if (dbp < 20 || dbp > 200) return false;

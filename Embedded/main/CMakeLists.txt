@@ -3,7 +3,6 @@ idf_component_register(
         "app_main.c"
         "drivers/i2c_sensors.c"
         "drivers/pn532_nfc.c"
-        "triage/news2_engine.c"
         "crypto/cbor_encoder.c"
         "crypto/ecdsa_signer.c"
         "ble/gatt_triage_service.c"
@@ -11,19 +10,20 @@ idf_component_register(
 
     INCLUDE_DIRS
         "include"
+        "../include"
+        "../lib/core"
         "drivers"
         "crypto"
         "ble"
         "storage"
-        "triage"
 
     REQUIRES
         driver
         esp_system
         nvs_flash
         freertos
-        esp_log
+        log
         esp_timer
-        esp_ble_nimble
+        bt
         mbedtls
 )

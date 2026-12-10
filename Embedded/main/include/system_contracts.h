@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "driver/gpio.h"
+
 /*--------------------------------------------------------------------------
  * Packed binary structs matching BLE GATT Service 0xFFE0 characteristics
  * 0xFFE1..0xFFE8. All multi-byte integers are little-endian on the wire.

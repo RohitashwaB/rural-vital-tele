@@ -170,7 +170,7 @@ void rvt_sjf_stats(char *buf, size_t buf_len)
         (unsigned long long)g_sjf.max_wait_us,
         (unsigned long long)g_sjf.starvation_promotions,
         (unsigned long long)g_sjf.critical_bypasses,
-        g_sjf.count);
+        (unsigned int)g_sjf.count);
     if (n < 0 || (size_t)n >= buf_len) buf[buf_len - 1] = 0;
 }
 

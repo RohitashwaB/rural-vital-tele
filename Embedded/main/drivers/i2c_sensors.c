@@ -111,6 +111,14 @@ esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
 /*--------------------------------------------------------------------------
  * MAX30102 INT GPIO ISR -> vTaskNotifyGiveFromISR (wakes SensorTask).
  *--------------------------------------------------------------------------*/
+static void IRAM_ATTR rvt_max30102_gpio_isr(void *arg)
+{
+    BaseType_t xHigher = pdFALSE;
+    TaskHandle_t h = (TaskHandle_t)arg;
+    vTaskNotifyGiveFromISR(h, &xHigher);
+    portYIELD_FROM_ISR(xHigher);
+}
+
 esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify)
 {
     gpio_config_t io_conf = {
@@ -122,14 +130,7 @@ esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify)
     esp_err_t err = gpio_config(&io_conf);
     if (err != ESP_OK) return err;
     gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
-    gpio_isr_handler_add(RVT_PIN_MAX30102_INT,
-        [](void *arg) {
-            BaseType_t xHigher = pdFALSE;
-            TaskHandle_t h = (TaskHandle_t)arg;
-            vTaskNotifyGiveFromISR(h, &xHigher);
-            portYIELD_FROM_ISR(xHigher);
-        },
-        (void *)task_to_notify);
+    gpio_isr_handler_add(RVT_PIN_MAX30102_INT, rvt_max30102_gpio_isr, (void *)task_to_notify);
     return ESP_OK;
 }
 

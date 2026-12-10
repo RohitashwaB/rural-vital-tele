@@ -107,7 +107,7 @@ static int cbor_put_ts(uint8_t *buf, size_t *pos, size_t len, uint32_t unix_secs
 {
     /* Stub: emit fixed-format ISO-8601 text from epoch. 32 bytes enough. */
     char ts[32];
-    int n = snprintf(ts, sizeof(ts), "%u", unix_secs);
+    int n = snprintf(ts, sizeof(ts), "%u", (unsigned int)unix_secs);
     if (n < 0 || (size_t)n >= sizeof(ts)) return -1;
     return rvt_cbor_append_text(buf, pos, len, ts);
 }
@@ -133,7 +133,8 @@ int rvt_cbor_encode_encounter(const ActiveEncounter_t *enc,
         bool all_zero = true;
         for (int i = 0; i < RVT_UUID_LEN; i++) if (enc->card_id.bytes[i] != 0) { all_zero = false; break; }
         if (all_zero) {
-            if (pos + 1 > out_len) return -1; out[pos++] = 0xF0; /* null */
+            if (pos + 1 > out_len) return -1;
+            out[pos++] = 0xF0; /* null */
         } else if (cbor_put_uuid(out, &pos, out_len, &enc->card_id) != 0) return -1;
     }
     /* 3. device_id */
