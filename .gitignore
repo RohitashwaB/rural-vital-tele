@@ -7,3 +7,7 @@ build/
 .env.*.local
 *.tsbuildinfo
 .DS_Store
+Embedded/secrets/
+Embedded/logs/
+Embedded/.venv/
+Embedded/sdkconfig.esp32_sim*
