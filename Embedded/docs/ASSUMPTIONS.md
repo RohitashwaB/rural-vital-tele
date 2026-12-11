@@ -6,7 +6,7 @@ Generated: 2026-12-10. All ambiguities resolved per rule #3 of the command (code
 The shopping PDF lists MAX30102 at 0x57 and the DS3231 module's AT24C32 EEPROM also commonly at 0x57 → collision on one bus. Default design uses **two I2C buses**: Bus A (Wire): DS3231 on SDA=GPIO21/SCL=GPIO22; Bus B (Wire1): MAX30102 on SDA=GPIO25/SCL=GPIO26. A shared-bus macro `I2C_SHARED_BUS=1` is provided in `include/pins.h` for humans who re-pad the EEPROM address. Preflight/boot self-test scans both buses and logs collisions explicitly.
 
 ## A-02: Temperature sensor
-The existing firmware references MLX90614 (0x5A), but the shopping PDF specifies DS18B20 (1-Wire, GPIO4). The command scope says DS18B20. Firmware implements DS18B20 as the temperature source; MLX90614 references in legacy files are treated as superseded and not used.
+The existing firmware referenced MLX90614 (0x5A), but the shopping PDF specifies DS18B20 (1-Wire, GPIO4). **Fully implemented**: DS18B20 driver in `main/drivers/i2c_sensors.c` with CRC8 (Dallas/Maxim polynomial), non-blocking conversion (750 ms for 12-bit), plausibility gate (30.0–43.0 °C), power-on reset rejection (0x0550 = 85.0 °C), and stability locking (10 consecutive 1 Hz samples within ±0.1 °C). MLX90614 references removed from `system_contracts.h`, `i2c_sensors.h`, `i2c_sensors.c`.
 
 ## A-03: ECG
 AD8232 is SIM-first (PQRST generator) with real driver second, auto-detected. Leads-off pins LO+/LO- on GPIO32/33, OUT on GPIO34 (ADC1), SDN tied to 3.3 V. Real ECG driver enabled only when probe passes; otherwise SIM.
@@ -26,8 +26,8 @@ Manual injection via GATT 0xFFEA (src=0) using `fake_phone.py glucose <mg_dl> --
 ## A-08: Network / backend
 Backend is `http://localhost:4000/api/v1` (dev HTTP). Production HTTPS + CA pinning is a clearly marked TODO (not implemented today). WiFi credentials come from `Embedded/secrets/`. Dev private key + WiFi/backend credentials live only in `secrets/`, added to `.gitignore`.
 
-## A-09: PlatformIO unavailable
-`pio` is not installed and there is no PyPI/network access to install it. ESP32 firmware cannot be built with PlatformIO on this host. The firmware source is written to be PlatformIO/ESP-IDF compatible, but build+flash is deferred to a host with the ESP-IDF toolchain. Native host unit tests (g++ `lib/core`) are the verification path today. This is a documented limitation, not a FAIL.
+## A-09: PlatformIO available
+PlatformIO is installed and functional in the project venv (`.venv/bin/pio`). ESP32 firmware builds (`pio run -e esp32_auto`, `pio run -e esp32_sim`, `pio run -e native`) complete successfully. Native host unit tests (g++ + Unity) are the primary verification path; ESP32 builds verify compile-time correctness.
 
 ## A-10: BLE scan permission
 `bleak` BLE scan is BLOCKED (needs `sudo hciconfig hci0 up` / root). Host tools `fake_phone.py` and `omron_bridge.py` use `--sim-omron` / simulation by default. Real BLE requires root or adapter bring-up.

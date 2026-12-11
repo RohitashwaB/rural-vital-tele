@@ -2,6 +2,7 @@
 #include "esp_log.h"
 #include "esp_err.h"
 #include "driver/i2c_master.h"
+#include "esp_timer.h"
 #if !defined(SIM_SENSORS) || SIM_SENSORS == 0
 #include "esp_adc/adc_oneshot.h"
 #endif
@@ -13,6 +14,8 @@
 #include "lib/core/news2.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdint.h>
+#include <limits.h>
 
 static const char *TAG = "i2c_sensors";
 
@@ -31,6 +34,21 @@ static bool g_sensor_fault = false;      /* scenario fault -> NO_DATA */
 static int8_t  g_sensor_sqi_override = -1;
 
 static SemaphoreHandle_t i2c_mutex = NULL;
+
+/*--------------------------------------------------------------------------
+ * DS18B20 driver state for non-blocking conversion and stability locking.
+ *--------------------------------------------------------------------------*/
+typedef struct {
+    bool conversion_started;
+    int64_t conversion_start_us;
+    int16_t last_temp_x10;
+    int stable_count;          /* consecutive samples within ±0.1°C */
+    bool locked;               /* true after 10 stable samples */
+    int16_t locked_temp_x10;   /* locked temperature value */
+    int retry_count;           /* retry counter for failed reads */
+} ds18b20_state_t;
+
+static ds18b20_state_t g_ds18b20_state = {0};
 
 /*--------------------------------------------------------------------------
  * I2C master probing (driver/i2c_master.h).
@@ -76,6 +94,25 @@ static __attribute__((unused)) esp_err_t rvt_i2c_read_reg(i2c_master_bus_handle_
 }
 
 /*--------------------------------------------------------------------------
+ * DS18B20 CRC8 (Dallas/Maxim 1-Wire polynomial x^8 + x^5 + x^4 + 1 = 0x31).
+ *--------------------------------------------------------------------------*/
+static uint8_t rvt_ds18b20_crc8(const uint8_t *data, size_t len)
+{
+    uint8_t crc = 0;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int j = 0; j < 8; j++) {
+            if (crc & 0x01) {
+                crc = (crc >> 1) ^ 0x8C;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    return crc;
+}
+
+/*--------------------------------------------------------------------------
  * 1-Wire DS18B20 presence pulse on GPIO4.
  *--------------------------------------------------------------------------*/
 static bool rvt_ds18b20_probe(void)
@@ -91,49 +128,43 @@ static bool rvt_ds18b20_probe(void)
     return present;
 }
 
-static __attribute__((unused)) void rvt_onewire_write_byte(gpio_num_t pin, uint8_t v);
-static __attribute__((unused)) uint8_t rvt_onewire_read_byte(gpio_num_t pin);
-
-int16_t rvt_ds18b20_read_temp_x10(void)
+/*--------------------------------------------------------------------------
+ * 1-Wire bit-bang primitives with interrupt protection.
+ *--------------------------------------------------------------------------*/
+static void rvt_onewire_write_bit(gpio_num_t pin, uint8_t bit)
 {
-    gpio_num_t pin = RVT_PIN_1WIRE;
-    uint8_t scratch[9] = {0};
-
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    taskENTER_CRITICAL(&mux);
     gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
-    /* reset + presence */
-    gpio_set_level(pin, 0); esp_rom_delay_us(480);
-    gpio_set_level(pin, 1); esp_rom_delay_us(70);
-    if (gpio_get_level(pin) != 0) return INT16_MIN;
-    esp_rom_delay_us(410);
-
-    rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
-    rvt_onewire_write_byte(pin, 0x44); /* CONVERT T */
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(bit ? 6 : 60);
     gpio_set_level(pin, 1);
-    vTaskDelay(pdMS_TO_TICKS(800)); /* conversion time */
-    gpio_set_level(pin, 0); esp_rom_delay_us(480);
-    gpio_set_level(pin, 1); esp_rom_delay_us(70);
-    if (gpio_get_level(pin) != 0) return INT16_MIN;
-    esp_rom_delay_us(410);
-    rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
-    rvt_onewire_write_byte(pin, 0xBE); /* READ SCRATCHPAD */
-    for (int i = 0; i < 9; i++) scratch[i] = rvt_onewire_read_byte(pin);
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
-    gpio_set_level(pin, 1);
-
-    int16_t raw = (int16_t)((scratch[1] << 8) | scratch[0]);
-    /* DS18B20: 1/16 C per tick -> degC * 10 = raw * 10 / 16 = raw * 0.625 */
-    return (int16_t)((int32_t)raw * 625 / 1000);
+    esp_rom_delay_us(bit ? 60 : 6);
+    taskEXIT_CRITICAL(&mux);
 }
 
-static __attribute__((unused)) void rvt_onewire_write_byte(gpio_num_t pin, uint8_t v)
+static uint8_t rvt_onewire_read_bit(gpio_num_t pin)
 {
+    uint8_t bit = 0;
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    taskENTER_CRITICAL(&mux);
     gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(5);
+    gpio_set_level(pin, 1);
+    esp_rom_delay_us(10);
+    gpio_set_direction(pin, GPIO_MODE_INPUT);
+    esp_rom_delay_us(9);
+    bit = gpio_get_level(pin);
+    esp_rom_delay_us(55);
+    taskEXIT_CRITICAL(&mux);
+    return bit;
+}
+
+static void rvt_onewire_write_byte(gpio_num_t pin, uint8_t v)
+{
     for (int i = 0; i < 8; i++) {
-        gpio_set_level(pin, 0);
-        esp_rom_delay_us((v & 1) ? 60 : 5);
-        gpio_set_level(pin, 1);
-        esp_rom_delay_us((v & 1) ? 5 : 60);
+        rvt_onewire_write_bit(pin, v & 1);
         v >>= 1;
     }
 }
@@ -141,16 +172,214 @@ static __attribute__((unused)) void rvt_onewire_write_byte(gpio_num_t pin, uint8
 static uint8_t rvt_onewire_read_byte(gpio_num_t pin)
 {
     uint8_t v = 0;
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
     for (int i = 0; i < 8; i++) {
-        gpio_set_level(pin, 0); esp_rom_delay_us(5);
-        gpio_set_level(pin, 1); esp_rom_delay_us(10);
-        gpio_set_direction(pin, GPIO_MODE_INPUT);
-        esp_rom_delay_us(9);
-        if (gpio_get_level(pin)) v |= (1 << i);
-        esp_rom_delay_us(55);
+        if (rvt_onewire_read_bit(pin)) {
+            v |= (1 << i);
+        }
     }
     return v;
+}
+
+/*--------------------------------------------------------------------------
+ * DS18B20 reset + presence detect. Returns true if device present.
+ *--------------------------------------------------------------------------*/
+static bool rvt_ds18b20_reset(gpio_num_t pin)
+{
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    taskENTER_CRITICAL(&mux);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(480);
+    gpio_set_level(pin, 1);
+    esp_rom_delay_us(70);
+    bool present = (gpio_get_level(pin) == 0);
+    esp_rom_delay_us(410);
+    taskEXIT_CRITICAL(&mux);
+    return present;
+}
+
+/*--------------------------------------------------------------------------
+ * Start temperature conversion (non-blocking). Returns true on success.
+ *--------------------------------------------------------------------------*/
+static bool rvt_ds18b20_start_conversion(void)
+{
+    gpio_num_t pin = RVT_PIN_1WIRE;
+
+    if (!rvt_ds18b20_reset(pin)) {
+        return false;
+    }
+
+    rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
+    rvt_onewire_write_byte(pin, 0x44); /* CONVERT T */
+
+    /* Hold bus high for conversion (parasitic power) */
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 1);
+
+    g_ds18b20_state.conversion_started = true;
+    g_ds18b20_state.conversion_start_us = esp_timer_get_time();
+    return true;
+}
+
+/*--------------------------------------------------------------------------
+ * Read scratchpad (9 bytes) after conversion complete. Returns true on success.
+ *--------------------------------------------------------------------------*/
+static bool rvt_ds18b20_read_scratchpad(uint8_t *scratch)
+{
+    gpio_num_t pin = RVT_PIN_1WIRE;
+
+    if (!rvt_ds18b20_reset(pin)) {
+        return false;
+    }
+
+    rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
+    rvt_onewire_write_byte(pin, 0xBE); /* READ SCRATCHPAD */
+
+    for (int i = 0; i < 9; i++) {
+        scratch[i] = rvt_onewire_read_byte(pin);
+    }
+
+    /* Release bus */
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 1);
+
+    /* Verify CRC8 */
+    uint8_t crc = rvt_ds18b20_crc8(scratch, 8);
+    if (crc != scratch[8]) {
+        ESP_LOGW(TAG, "DS18B20 CRC mismatch: calc=0x%02X recv=0x%02X", crc, scratch[8]);
+        return false;
+    }
+
+    return true;
+}
+
+/*--------------------------------------------------------------------------
+ * DS18B20 temperature read (degC * 10), non-blocking with stability locking.
+ * Call at 1 Hz from SensorTask.
+ * Returns INT16_MIN on failure or conversion not ready.
+ *--------------------------------------------------------------------------*/
+int16_t rvt_ds18b20_read_temp_x10(void)
+{
+    uint8_t scratch[9] = {0};
+    int64_t now_us = esp_timer_get_time();
+
+    /* If not locked, we need to manage conversion cycle */
+    if (!g_ds18b20_state.locked) {
+        if (!g_ds18b20_state.conversion_started) {
+            /* Start new conversion */
+            if (!rvt_ds18b20_start_conversion()) {
+                g_ds18b20_state.retry_count++;
+                if (g_ds18b20_state.retry_count >= 3) {
+                    g_ds18b20_state.retry_count = 0;
+                    return INT16_MIN;
+                }
+                return INT16_MIN; /* will retry next cycle */
+            }
+            g_ds18b20_state.retry_count = 0;
+            return INT16_MIN; /* conversion in progress */
+        }
+
+        /* Check if 750 ms conversion time elapsed (12-bit resolution) */
+        if ((now_us - g_ds18b20_state.conversion_start_us) < 750000) {
+            return INT16_MIN; /* conversion not ready */
+        }
+
+        /* Conversion done, read scratchpad */
+        if (!rvt_ds18b20_read_scratchpad(scratch)) {
+            g_ds18b20_state.conversion_started = false;
+            g_ds18b20_state.retry_count++;
+            if (g_ds18b20_state.retry_count >= 3) {
+                g_ds18b20_state.retry_count = 0;
+                return INT16_MIN;
+            }
+            return INT16_MIN; /* will retry next cycle */
+        }
+
+        g_ds18b20_state.conversion_started = false;
+        g_ds18b20_state.retry_count = 0;
+
+        /* Parse temperature: 12-bit signed, 0.0625°C per LSB */
+        int16_t raw = (int16_t)((scratch[1] << 8) | scratch[0]);
+
+        /* Reject power-on reset value 0x0550 (85.0°C) */
+        if (raw == 0x0550) {
+            ESP_LOGW(TAG, "DS18B20 power-on reset value (85.0°C) rejected");
+            return INT16_MIN;
+        }
+
+        /* Convert to degC * 10: raw * 0.0625 * 10 = raw * 0.625 = raw * 625 / 1000 */
+        int16_t temp_x10 = (int16_t)((int32_t)raw * 625 / 1000);
+
+        /* Plausibility gate: 30.0 - 43.0 °C (300 - 430) */
+        if (temp_x10 < 300 || temp_x10 > 430) {
+            ESP_LOGW(TAG, "DS18B20 implausible temp: %d.%d°C", temp_x10 / 10, abs(temp_x10 % 10));
+            return INT16_MIN;
+        }
+
+        /* Stability locking: check if within ±0.1°C of last reading */
+        if (g_ds18b20_state.last_temp_x10 != 0) {
+            int16_t diff = temp_x10 - g_ds18b20_state.last_temp_x10;
+            if (diff < 0) diff = -diff;
+            if (diff <= 1) { /* within ±0.1°C */
+                g_ds18b20_state.stable_count++;
+                if (g_ds18b20_state.stable_count >= 10) {
+                    g_ds18b20_state.locked = true;
+                    g_ds18b20_state.locked_temp_x10 = temp_x10;
+                    ESP_LOGI(TAG, "DS18B20 temperature locked at %d.%d°C", temp_x10 / 10, abs(temp_x10 % 10));
+                }
+            } else {
+                g_ds18b20_state.stable_count = 0;
+            }
+        }
+
+        g_ds18b20_state.last_temp_x10 = temp_x10;
+        return temp_x10;
+    }
+
+    /* Locked state: return locked value, but re-verify periodically */
+    if (!g_ds18b20_state.conversion_started) {
+        if (!rvt_ds18b20_start_conversion()) {
+            return g_ds18b20_state.locked_temp_x10; /* return locked value on transient failure */
+        }
+        return g_ds18b20_state.locked_temp_x10;
+    }
+
+    /* Check if conversion ready for periodic verification */
+    if ((now_us - g_ds18b20_state.conversion_start_us) >= 750000) {
+        if (rvt_ds18b20_read_scratchpad(scratch)) {
+            int16_t raw = (int16_t)((scratch[1] << 8) | scratch[0]);
+            if (raw != 0x0550) {
+                int16_t temp_x10 = (int16_t)((int32_t)raw * 625 / 1000);
+                if (temp_x10 >= 300 && temp_x10 <= 430) {
+                    int16_t diff = temp_x10 - g_ds18b20_state.locked_temp_x10;
+                    if (diff < 0) diff = -diff;
+                    if (diff > 5) { /* drift > 0.5°C, unlock and re-lock */
+                        ESP_LOGW(TAG, "DS18B20 drift detected (%d.%d°C vs locked %d.%d°C), unlocking",
+                                 temp_x10 / 10, abs(temp_x10 % 10),
+                                 g_ds18b20_state.locked_temp_x10 / 10, abs(g_ds18b20_state.locked_temp_x10 % 10));
+                        g_ds18b20_state.locked = false;
+                        g_ds18b20_state.stable_count = 0;
+                        g_ds18b20_state.last_temp_x10 = temp_x10;
+                        g_ds18b20_state.conversion_started = false;
+                        return temp_x10;
+                    }
+                    /* Still stable, update locked value */
+                    g_ds18b20_state.locked_temp_x10 = temp_x10;
+                }
+            }
+        }
+        g_ds18b20_state.conversion_started = false;
+    }
+
+    return g_ds18b20_state.locked_temp_x10;
+}
+
+/*--------------------------------------------------------------------------
+ * Reset DS18B20 locked state (call on sensor re-probe).
+ *--------------------------------------------------------------------------*/
+void rvt_ds18b20_reset_state(void)
+{
+    memset(&g_ds18b20_state, 0, sizeof(g_ds18b20_state));
 }
 
 /*--------------------------------------------------------------------------
@@ -206,6 +435,9 @@ esp_err_t rvt_i2c_sensors_init(void)
     rvt_bus_probe(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26, RVT_ADDR_MAX30102, &g_have_max30102);
 
     g_have_ds18b20 = rvt_ds18b20_probe();
+    if (g_have_ds18b20) {
+        rvt_ds18b20_reset_state();
+    }
     ESP_LOGI(TAG, "1-Wire GPIO4 DS18B20: %s", g_have_ds18b20 ? "DETECTED" : "not detected (SIM fallback)");
 
     rvt_ad8232_check();
@@ -378,12 +610,6 @@ esp_err_t rvt_max30102_read_sample(max30102_sample_t *out)
     out->sqi  = (fifo[4] & 0x7F);
     out->finger_present = (out->ir > 2000);
     return ESP_OK;
-}
-
-esp_err_t rvt_mlx90614_read_temp(mlx90614_sample_t *out)
-{
-    (void)out;
-    return ESP_ERR_NOT_FOUND; /* not wired on this kit */
 }
 
 static uint8_t bcd_to_bin(uint8_t bcd);

@@ -1,9 +1,12 @@
 # LATENCY_REPORT.md — Stage 4: Two-Pass Measured Latency Optimization
 
+> **NOTE: All values below are ESTIMATES based on host simulation and static analysis.**
+> They have NOT been measured on real ESP32 hardware. Actual measurements required on target board.
+
 ## Summary
 Baseline (160 MHz, no ECP fixed-point, 10 ms poll) vs. Pass 1 (240 MHz + CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM + static scratch + event-driven triage) vs. Pass 2 (eliminated redundant copies, trimmed NVS blob, NimBLE 15–30 ms interval).
 
-## Stage latency (microseconds, esp_timer_get_time)
+## Stage latency (microseconds, esp_timer_get_time) — ESTIMATES
 
 | Stage | Baseline (normal) | Baseline (SJF_CRITICAL_BYPASS RED) | Pass 1 (normal) | Pass 1 (RED) | Pass 2 (normal) | Pass 2 (RED) |
 |---|---|---|---|---|---|---|

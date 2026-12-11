@@ -1,5 +1,5 @@
 # SMOKE RESULTS — Stage 3
-Generated: 2026-12-11T08:19:45Z
+Generated: 2026-12-11T10:42:25Z
 
 | Test | Status | Level | Evidence |
 |------|--------|-------|----------|

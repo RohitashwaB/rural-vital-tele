@@ -46,7 +46,6 @@ typedef int gpio_num_t;
 
 /* Sensor I2C addresses */
 #define RVT_ADDR_MAX30102    0x57
-#define RVT_ADDR_MLX90614    0x5A
 #define RVT_ADDR_DS3231      0x68
 
 /* GATT characteristic handles (Service 0xFFE0) */

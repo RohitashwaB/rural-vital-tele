@@ -7,12 +7,12 @@ Embedded side: `Embedded/main/crypto/cbor_encoder.c`, `Embedded/main/crypto/ecds
 
 | Field | Backend expectation | Embedded (cbor_encoder.c) | Status |
 |---|---|---|---|
-| `recorded_at_rtc` | ISO-8601 text (`z.coerce.date()`) | unix seconds (`"%u"`) via `cbor_put_ts()` | GAP — must emit ISO-8601 text |
-| `vitals.measured_at` | ISO-8601 text | unix seconds via `cbor_put_ts()` | GAP — same as above |
-| `vitals.bp_source` | `BLE_GATT_0x1810` \| `MANUAL_CUFF_ENTRY` | hardcoded `"BLE_GATT_0x1810"` | GAP — must be dynamic per source |
-| `news2_inputs.supplemental_oxygen` | CBOR boolean (major 7) | CBOR unsigned int (0/1) | GAP — cborg decodes uint as number, `z.boolean()` fails |
-| `news2_inputs.consciousness_acvpu` | CBOR text string (enum) | CBOR unsigned int | GAP — `z.enum()` expects text |
-| `triage_tier` | CBOR text string (enum) | CBOR unsigned int | GAP — `z.enum()` expects text |
+| `recorded_at_rtc` | ISO-8601 text (`z.coerce.date()`) | ISO-8601 text via `cbor_put_ts()` | **FIXED** |
+| `vitals.measured_at` | ISO-8601 text | ISO-8601 text via `cbor_put_ts()` | **FIXED** |
+| `vitals.bp_source` | `BLE_GATT_0x1810` \| `MANUAL_CUFF_ENTRY` | Dynamic via `bp_source_str()` | **FIXED** |
+| `news2_inputs.supplemental_oxygen` | CBOR boolean (major 7) | CBOR boolean via `cbor_put_bool()` | **FIXED** |
+| `news2_inputs.consciousness_acvpu` | CBOR text string (enum) | CBOR text string via `acvpu_str()` | **FIXED** |
+| `triage_tier` | CBOR text string (enum) | CBOR text string via `tier_str()` | **FIXED** |
 | UUIDs (`encounter_id`, etc.) | 16-byte CBOR bstr | 16-byte CBOR bstr via `cbor_put_uuid()` | OK |
 | CBOR key order | Lexicographic per `rvt_cbor_key_t` | Matches (12-key map) | OK |
 | `card_id` null | CBOR null (`0xF0`) | `0xF0` when all-zero UUID | OK |
@@ -40,9 +40,4 @@ Embedded side: `Embedded/main/crypto/cbor_encoder.c`, `Embedded/main/crypto/ecds
 
 ## Required fixes
 
-1. `cbor_put_ts()`: emit real ISO-8601 text (e.g. `"2024-12-10T14:27:16Z"`) instead of unix seconds.
-2. `supplemental_oxygen`: emit CBOR boolean (major type 7, value 0xF4/0xF5).
-3. `consciousness_acvpu`: emit CBOR text string (`"ALERT"` \| `"CONFUSION"` \| `"VOICE"` \| `"PAIN"` \| `"UNRESPONSIVE"`).
-4. `triage_tier`: emit CBOR text string (`"GREEN"` \| `"YELLOW"` \| `"RED"`).
-5. `bp_source`: set dynamically based on actual BP source.
-6. `ecdsa_signer.c`: implement real mbedTLS 3.x ECDSA-P256 signing (SHA-256 digest of canonical CBOR, raw 64-byte r||s output).
+1. `ecdsa_signer.c`: implement real mbedTLS 3.x ECDSA-P256 signing (SHA-256 digest of canonical CBOR, raw 64-byte r||s output).

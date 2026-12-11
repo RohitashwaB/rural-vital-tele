@@ -119,6 +119,36 @@ static int16_t       g_last_glucose_mg_dl = -1;
 static bool g_cli_fault_active = false;
 
 /*--------------------------------------------------------------------------
+ * TriageTask handle for xTaskNotifyWait.
+ *--------------------------------------------------------------------------*/
+static TaskHandle_t g_triage_task_handle = NULL;
+
+/*--------------------------------------------------------------------------
+ * Per-stage timing stats (for CLI status).
+ *--------------------------------------------------------------------------*/
+typedef struct {
+    uint64_t total_wait_us;
+    uint64_t total_exec_us;
+    uint32_t count;
+} triage_timing_t;
+
+static triage_timing_t g_triage_timing[RVT_JOB_TYPE_COUNT] = {0};
+
+/*--------------------------------------------------------------------------
+ * Helper: push SJF job and notify TriageTask if waiting.
+ *--------------------------------------------------------------------------*/
+static inline bool rvt_sjf_push_and_notify(uint64_t id, rvt_sjf_job_type_t type,
+                                           uint64_t arrival_us, bool critical,
+                                           void *payload_ref)
+{
+    bool ok = rvt_sjf_push(id, type, arrival_us, critical, payload_ref);
+    if (ok && g_triage_task_handle != NULL) {
+        xTaskNotifyGive(g_triage_task_handle);
+    }
+    return ok;
+}
+
+/*--------------------------------------------------------------------------
  * Forward declarations.
  *--------------------------------------------------------------------------*/
 void rvt_sensor_task(void *pv);
@@ -248,10 +278,10 @@ static void rvt_publish_manual_encounter(const VitalsFrame_t *vitals)
     g_enc_ready[slot] = true;
 
     uint64_t now = esp_timer_get_time();
-    rvt_sjf_push(0x1000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
-    rvt_sjf_push(0x1000 | slot, RVT_JOB_ECDSA_SIGN, now, true, enc);   /* critical */
-    rvt_sjf_push(0x1000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
-    rvt_sjf_push(0x1000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
+        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
+        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_ECDSA_SIGN, now, true, enc);   /* critical */
+        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
+        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
 
     ESP_LOGI(TAG, "Manual override published: slot=%d bp_source=MANUAL NEWS2=%d tier=%d",
              slot, enc->vitals.news2_total, enc->vitals.triage_tier);
@@ -539,10 +569,10 @@ void rvt_sensor_task(void *pv)
         g_enc_ready[slot] = true;
 
         uint64_t now = esp_timer_get_time();
-        rvt_sjf_push(0x2000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
-        rvt_sjf_push(0x2000 | slot, RVT_JOB_ECDSA_SIGN, now, false, enc);
-        rvt_sjf_push(0x2000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
-        rvt_sjf_push(0x2000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
+        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
+        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_ECDSA_SIGN, now, false, enc);
+        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
+        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
         g_enc_wr = (uint8_t)((slot + 1) % RVT_ENC_SLOTS);
         xSemaphoreGive(mtx_enc);
 
@@ -573,15 +603,19 @@ void rvt_sensor_task(void *pv)
  * UPLINK_BATCH delivers over BLE and releases the double-buffer slot only
  * when the peer ACKs (mark_synced). SensorTask can never overwrite an
  * unacked slot.
+ * Uses xTaskNotifyWait for efficient waiting instead of polling.
  *--------------------------------------------------------------------------*/
 void rvt_triage_task(void *pv)
 {
     (void)pv;
+    g_triage_task_handle = xTaskGetCurrentTaskHandle();
+
     for (;;) {
         rvt_sjf_job_t job;
         uint64_t now = esp_timer_get_time();
         if (rvt_sjf_pop(now, &job)) {
             uint64_t start = esp_timer_get_time();
+            uint64_t wait_us = start - job.arrival_us;
             switch (job.type) {
             case RVT_JOB_CBOR_ENCODE: {
                 ActiveEncounter_t *enc = (ActiveEncounter_t *)job.payload_ref;
@@ -620,10 +654,20 @@ void rvt_triage_task(void *pv)
                 break;
             }
             uint64_t end = esp_timer_get_time();
-            rvt_sjf_job_done(job.type, start - job.arrival_us,
-                             (uint32_t)(end - start));
+            uint32_t exec_us = (uint32_t)(end - start);
+
+            /* Accumulate per-stage timing for CLI status */
+            if (job.type < RVT_JOB_TYPE_COUNT) {
+                g_triage_timing[job.type].total_wait_us += wait_us;
+                g_triage_timing[job.type].total_exec_us += exec_us;
+                g_triage_timing[job.type].count++;
+            }
+
+            rvt_sjf_job_done(job.type, wait_us, exec_us);
         } else {
-            vTaskDelay(pdMS_TO_TICKS(10));
+            /* Efficient wait: block until notified by rvt_sjf_push or timeout */
+            uint32_t ulNotifiedValue;
+            xTaskNotifyWait(0, 0, &ulNotifiedValue, pdMS_TO_TICKS(100));
         }
     }
 }
@@ -724,6 +768,25 @@ static void rvt_cli_status(void)
     cli_println(line);
     rvt_sjf_stats(line, sizeof(line));
     cli_println(line);
+
+    /* Per-stage timing (estimates until measured on real board) */
+    cli_write("triage timing (us):\r\n");
+    const char *job_names[] = {
+        "SENSOR_SAMPLE", "MANUAL_INPUT", "GLUCOSE_INPUT", "BP_INPUT",
+        "TRIAGE_COMPUTE", "ECG_BATCH", "CBOR_ENCODE", "JOURNAL_COMMIT",
+        "ECDSA_SIGN", "UPLINK_BATCH"
+    };
+    for (int i = 0; i < RVT_JOB_TYPE_COUNT; i++) {
+        if (g_triage_timing[i].count > 0) {
+            uint64_t avg_wait = g_triage_timing[i].total_wait_us / g_triage_timing[i].count;
+            uint64_t avg_exec = g_triage_timing[i].total_exec_us / g_triage_timing[i].count;
+            snprintf(line, sizeof(line), "  %s: wait_avg=%llu exec_avg=%llu count=%lu",
+                     job_names[i], (unsigned long long)avg_wait,
+                     (unsigned long long)avg_exec, (unsigned long)g_triage_timing[i].count);
+            cli_println(line);
+        }
+    }
+
     ActiveEncounter_t pend[8];
     size_t np = rvt_nvs_ring_read_pending(pend, 8);
     snprintf(line, sizeof(line), "outbox: pending=%u", (unsigned)np);

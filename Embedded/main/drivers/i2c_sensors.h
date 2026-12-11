@@ -12,7 +12,8 @@ extern "C" {
 #endif
 
 /*--------------------------------------------------------------------------
- * 400 kHz I2C master driver for MAX30102 (0x57), MLX90614 (0x5A), DS3231 (0x68).
+ * 400 kHz I2C master driver for MAX30102 (0x57), DS3231 (0x68).
+ * DS18B20 on 1-Wire GPIO4. AD8232 on ADC1_CH6 (GPIO34).
  * GPIO ISR (MAX30102 INT) uses vTaskNotifyGiveFromISR to wake SensorTask.
  *--------------------------------------------------------------------------*/
 
@@ -22,10 +23,6 @@ typedef struct {
     uint8_t  sqi;                 /* signal quality index 0..100 */
     bool     finger_present;
 } max30102_sample_t;
-
-typedef struct {
-    int16_t  body_temp_c_x10;     /* MLX90614 object temp * 10 */
-} mlx90614_sample_t;
 
 typedef struct {
     uint32_t unix_seconds;        /* BCD -> Unix */
@@ -46,6 +43,9 @@ void rvt_sensor_set_sqi(int8_t sqi);
 /* DS18B20 temperature read (1-Wire GPIO4), degC * 10, or INT16_MIN on failure. */
 int16_t rvt_ds18b20_read_temp_x10(void);
 
+/* Reset DS18B20 driver state (call on re-probe). */
+void rvt_ds18b20_reset_state(void);
+
 /* SIM scenario override (-1 = auto cycle). SIM_SENSORS=1 only. */
 #if defined(SIM_SENSORS) && SIM_SENSORS == 1
 void rvt_sim_force_scenario(int scenario);
@@ -58,9 +58,6 @@ esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals);
 
 /* Read one MAX30102 FIFO sample (blocking, < 2 ms at 400 kHz). */
 esp_err_t rvt_max30102_read_sample(max30102_sample_t *out);
-
-/* Read MLX90614 object temperature. */
-esp_err_t rvt_mlx90614_read_temp(mlx90614_sample_t *out);
 
 /* Read DS3231 RTC and convert to Unix seconds. */
 esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out);

@@ -25,23 +25,27 @@ CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 # 400 kHz I2C master
 CONFIG_I2C_MASTER=y
 
-# Hardware-accelerated mbedTLS SHA/ECC
+# Hardware-accelerated mbedTLS SHA (ECC/MPI not in classic ESP32 hw)
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240
 CONFIG_MBEDTLS_HARDWARE_SHA=y
-CONFIG_MBEDTLS_HARDWARE_ECDSA_SIGN=y
-CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY=y
-
-# NVS encryption at rest
-CONFIG_NVS_ENCRYPTION=y
-CONFIG_NVS_SECURITY_KEY=y
-
-# Partition table (custom)
+# CONFIG_MBEDTLS_HARDWARE_ECDSA_SIGN is not set (not on classic ESP32)
+# CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY is not set (not on classic ESP32)
 CONFIG_MBEDTLS_HARDWARE_MPI=y
 CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
 
-# Power management / deep sleep
-CONFIG_PM_ENABLE=y
+# Partition table (custom CSV with OTA + nvs_keys)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# CONFIG_PARTITION_TABLE_SINGLE_APP is not set
+
+# NVS encryption at rest — DISABLED for dev (no nvs_keys partition in factory builds)
+# Enable only when a dedicated nvs_keys partition is provisioned and keys are injected.
+# CONFIG_NVS_ENCRYPTION is not set
+# CONFIG_NVS_SECURITY_KEY is not set
+
+# Power management — DISABLED for classic ESP32 (use deep sleep only)
+# CONFIG_PM_ENABLE is not set
 
 # Logging level (production = Warn)
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
