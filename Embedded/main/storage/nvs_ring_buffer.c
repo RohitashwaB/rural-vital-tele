@@ -84,9 +84,29 @@ esp_err_t rvt_nvs_ring_append_encounter(const ActiveEncounter_t *enc)
 
 esp_err_t rvt_nvs_ring_mark_synced(const rvt_uuid_t *encounter_id)
 {
-    (void)encounter_id;
-    /* Stub: scan ring, set synced=1, rewrite blob. */
-    return ESP_OK;
+    if (!g_nvs_open) rvt_nvs_ring_init();
+    if (!encounter_id) return ESP_ERR_INVALID_ARG;
+
+    ActiveEncounter_t ring[RVT_RING_RECORDS];
+    uint32_t idx = 0;
+    size_t sz = sizeof(ring);
+    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_RING, ring, &sz);
+    if (err != ESP_OK) return err;
+    sz = sizeof(idx);
+    nvs_get_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &idx, &sz);
+
+    bool found = false;
+    for (int i = 0; i < RVT_RING_RECORDS; i++) {
+        if (memcmp(ring[i].encounter_id.bytes, encounter_id->bytes, RVT_UUID_LEN) == 0) {
+            ring[i].synced = 1;
+            found = true;
+        }
+    }
+    if (!found) return ESP_ERR_NOT_FOUND;
+
+    err = nvs_set_blob(g_nvs, RVT_NVS_KEY_RING, ring, sizeof(ring));
+    if (err != ESP_OK) return err;
+    return nvs_commit(g_nvs);
 }
 
 size_t rvt_nvs_ring_read_pending(ActiveEncounter_t *out, size_t max_count)
@@ -101,6 +121,63 @@ size_t rvt_nvs_ring_read_pending(ActiveEncounter_t *out, size_t max_count)
     for (int i = 0; i < RVT_RING_RECORDS && n < max_count; i++) {
         if (ring[i].encounter_id.bytes[0] != 0 && !ring[i].synced) {
             out[n++] = ring[i];
+        }
+    }
+    return n;
+}
+
+/*--------------------------------------------------------------------------
+ * Persistent NVS error log: fixed-size entry ring, stored as one blob plus
+ * a write index. Oldest entries are evicted when full.
+ *--------------------------------------------------------------------------*/
+esp_err_t rvt_nvs_error_log_append(uint8_t subsystem, uint8_t error_code, uint32_t cursor)
+{
+    if (!g_nvs_open) rvt_nvs_ring_init();
+
+    rvt_error_log_entry_t ring[RVT_ERRLOG_RECORDS];
+    uint32_t idx = 0;
+    size_t sz = sizeof(ring);
+    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_ERRLOG, ring, &sz);
+    if (err != ESP_OK) {
+        memset(ring, 0, sizeof(ring));
+        idx = 0;
+    } else {
+        sz = sizeof(idx);
+        nvs_get_blob(g_nvs, RVT_NVS_KEY_ERRIDX, &idx, &sz);
+        if (idx >= RVT_ERRLOG_RECORDS) idx = 0;
+    }
+
+    rvt_error_log_entry_t *e = &ring[idx];
+    e->ts_utc = 0; /* filled by caller via RTC base before append? keep 0 default */
+    e->subsystem = subsystem;
+    e->error_code = error_code;
+    e->pad[0] = e->pad[1] = 0;
+    e->cursor = cursor;
+    idx = (idx + 1) % RVT_ERRLOG_RECORDS;
+
+    err = nvs_set_blob(g_nvs, RVT_NVS_KEY_ERRLOG, ring, sizeof(ring));
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(g_nvs, RVT_NVS_KEY_ERRIDX, &idx, sizeof(idx));
+    if (err != ESP_OK) return err;
+    return nvs_commit(g_nvs);
+}
+
+size_t rvt_nvs_error_log_read(rvt_error_log_entry_t *out, size_t max_count)
+{
+    if (!g_nvs_open) rvt_nvs_ring_init();
+    if (!out || max_count == 0) return 0;
+    rvt_error_log_entry_t ring[RVT_ERRLOG_RECORDS];
+    uint32_t idx = 0;
+    size_t sz = sizeof(ring);
+    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_ERRLOG, ring, &sz);
+    if (err != ESP_OK) return 0;
+    sz = sizeof(idx);
+    nvs_get_blob(g_nvs, RVT_NVS_KEY_ERRIDX, &idx, &sz);
+    size_t n = 0;
+    for (uint32_t i = 0; i < RVT_ERRLOG_RECORDS && n < max_count; i++) {
+        uint32_t pos = (idx + i) % RVT_ERRLOG_RECORDS; /* oldest first */
+        if (ring[pos].subsystem != 0 || ring[pos].error_code != 0) {
+            out[n++] = ring[pos];
         }
     }
     return n;

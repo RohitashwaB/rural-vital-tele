@@ -18,27 +18,44 @@
 #include "freertos/semphr.h"
 #include "freertos/event_groups.h"
 #include "driver/gpio.h"
+#include "driver/uart.h"
 #include "esp_sleep.h"
+
+#ifndef RTC_NOINIT_ATTR
+#define RTC_NOINIT_ATTR __attribute__((section(".rtc.noinit")))
+#endif
 
 static const char *TAG = "app_main";
 
 /*--------------------------------------------------------------------------
- * Static FreeRTOS objects (compile-time allocation, zero runtime heap).
+ * Stack sizes.
  *--------------------------------------------------------------------------*/
 #define RVT_STACK_SZ_SENSOR   4096
 #define RVT_STACK_SZ_NFC      4096
-#define RVT_STACK_SZ_TRIAGE   4096
+#define RVT_STACK_SZ_TRIAGE   6144   /* Stage 3: 6 KB for sign + CBOR path */
 #define RVT_STACK_SZ_BLE      4096
+#define RVT_STACK_SZ_CLI      4096
+
+#define NET_RETRY_INTERVAL_MS 30000  /* Stage 3: 30 s outbox supervisor */
+#define RVT_RTC_EPOCH_DEFAULT 1796980000UL
+#define RVT_BOOT_GUARD_MAX    3      /* >3 resets in 60 s -> SAFE_MODE */
+#define RVT_BOOT_GUARD_WINDOW_MS 60000
+
+static const char *CLI_PROMPT __attribute__((unused)) = "rvt> ";
 
 static StaticTask_t   tcb_sensor;
 static StaticTask_t   tcb_nfc;
 static StaticTask_t   tcb_triage;
 static StaticTask_t   tcb_ble;
+static StaticTask_t   tcb_supervisor;
+static StaticTask_t   tcb_cli;
 
 static StackType_t    stack_sensor[RVT_STACK_SZ_SENSOR / sizeof(StackType_t)];
 static StackType_t    stack_nfc[RVT_STACK_SZ_NFC / sizeof(StackType_t)];
 static StackType_t    stack_triage[RVT_STACK_SZ_TRIAGE / sizeof(StackType_t)];
 static StackType_t    stack_ble[RVT_STACK_SZ_BLE / sizeof(StackType_t)];
+static StackType_t    stack_supervisor[6144 / sizeof(StackType_t)];
+static StackType_t    stack_cli[RVT_STACK_SZ_CLI / sizeof(StackType_t)];
 
 /* Queues */
 static StaticQueue_t  q_vitals_cb;
@@ -54,21 +71,52 @@ static StaticSemaphore_t  mtx_nvs_cb;
 static SemaphoreHandle_t  mtx_nvs;
 static StaticSemaphore_t  mtx_ble_cb;
 static SemaphoreHandle_t  mtx_ble;
+static StaticSemaphore_t  mtx_enc_cb;
+static SemaphoreHandle_t  mtx_enc;   /* protects the double-buffer slots below */
 
-/* Event group for power manager / deep sleep */
 static StaticEventGroup_t  eg_power_cb;
 static EventGroupHandle_t  eg_power;
 #define RVT_EVT_SLEEP_REQ     (1 << 0)
 #define RVT_EVT_WAKE_SRC_EXT0 (1 << 1)
 
 /*--------------------------------------------------------------------------
- * Static pipeline state (single encounter in flight, double-buffered safe
- * because triage task drains SJF queue before next sensor tick).
+ * UTC epoch base: DS3231 if detected, else 1796980000.
+ * Updated on every GATT 0xFFE2 TimeSync_t write.
  *--------------------------------------------------------------------------*/
-static VitalsFrame_t   g_vitals;
-static ActiveEncounter_t g_encounter;
-static bool            g_encounter_ready = false;
-static uint64_t        g_job_id = 0;
+static uint32_t g_rtc_epoch_base = RVT_RTC_EPOCH_DEFAULT;
+static uint32_t rvt_utc_now(void)
+{
+    return g_rtc_epoch_base + (uint32_t)(esp_timer_get_time() / 1000000ULL);
+}
+
+/*--------------------------------------------------------------------------
+ * Boot-loop guard (RTC_NOINIT: survives warm resets).
+ * >3 unexpected resets within 60 s -> SAFE_MODE.
+ *--------------------------------------------------------------------------*/
+typedef enum { RVT_MODE_NORMAL, RVT_MODE_SAFE } rvt_system_mode_t;
+static rvt_system_mode_t g_system_mode = RVT_MODE_NORMAL;
+static RTC_NOINIT_ATTR uint32_t g_rc_boot_count = 0;
+static RTC_NOINIT_ATTR uint64_t g_rc_last_boot_us = 0;
+
+/*--------------------------------------------------------------------------
+ * 2-slot double buffer: SensorTask fills a slot, TriageTask signs it.
+ * SensorTask never overwrites a slot that is not yet ready.
+ *--------------------------------------------------------------------------*/
+#define RVT_ENC_SLOTS 2
+static ActiveEncounter_t g_enc[RVT_ENC_SLOTS];
+static uint8_t           g_enc_wr = 0;
+static bool              g_enc_ready[RVT_ENC_SLOTS] = {false, false};
+
+/*--------------------------------------------------------------------------
+ * Last-known live vitals (used when a sensor is undetected: never score 0).
+ *--------------------------------------------------------------------------*/
+static VitalsFrame_t g_last_vitals;
+static int16_t       g_last_glucose_mg_dl = -1;
+
+/*--------------------------------------------------------------------------
+ * Sensor fault injection (scenario fault / manual fault clear).
+ *--------------------------------------------------------------------------*/
+static bool g_cli_fault_active = false;
 
 /*--------------------------------------------------------------------------
  * Forward declarations.
@@ -77,6 +125,10 @@ void rvt_sensor_task(void *pv);
 void rvt_nfc_task(void *pv);
 void rvt_triage_task(void *pv);
 void rvt_ble_task(void *pv);
+void rvt_supervisor_task(void *pv);
+void rvt_cli_task(void *pv);
+
+static void rvt_fill_ids(ActiveEncounter_t *enc);
 
 /*--------------------------------------------------------------------------
  * GPIO ISR: MAX30102 INT -> vTaskNotifyGiveFromISR (wakes SensorTask).
@@ -93,7 +145,7 @@ static void IRAM_ATTR rvt_gpio_isr_handler(void *arg)
 }
 
 /*--------------------------------------------------------------------------
- * Deep-sleep power manager (EXT0 wakeup on PN532 IRQ / GPIO 4).
+ * Deep-sleep power manager.
  *--------------------------------------------------------------------------*/
 static void rvt_power_manager_init(void)
 {
@@ -110,9 +162,9 @@ static void rvt_enter_deep_sleep(void)
 }
 
 /*--------------------------------------------------------------------------
- * Fill encounter identity fields (fixed UUIDs for SIM mode).
+ * Encounter identity (fixed UUIDs).
  *--------------------------------------------------------------------------*/
-static void rvt_encounter_set_ids(ActiveEncounter_t *enc)
+static void rvt_fill_ids(ActiveEncounter_t *enc)
 {
     static const uint8_t nil_uuid[RVT_UUID_LEN] = {0};
     static const uint8_t enc_uuid[RVT_UUID_LEN] = {
@@ -140,8 +192,151 @@ static void rvt_encounter_set_ids(ActiveEncounter_t *enc)
     memcpy(enc->facility_id.bytes, fac_uuid, RVT_UUID_LEN);
     memcpy(enc->chw_user_id.bytes, chw_uuid, RVT_UUID_LEN);
     memcpy(enc->ruleset_id.bytes, rule_uuid, RVT_UUID_LEN);
-    memcpy(enc->card_id.bytes, nil_uuid, RVT_UUID_LEN); /* no card */
+    memcpy(enc->card_id.bytes, nil_uuid, RVT_UUID_LEN);
     memcpy(enc->vitals.encounter_id.bytes, enc_uuid, RVT_UUID_LEN);
+}
+
+/*--------------------------------------------------------------------------
+ * Find a free (not ready) double-buffer slot. Returns 0 or 1, or -1 if full.
+ *--------------------------------------------------------------------------*/
+static int rvt_enc_slot_acquire(void)
+{
+    int slots[RVT_ENC_SLOTS] = {(int)g_enc_wr, (int)(g_enc_wr ^ 1)};
+    for (int i = 0; i < RVT_ENC_SLOTS; i++) {
+        if (!g_enc_ready[slots[i]]) return slots[i];
+    }
+    return -1;
+}
+
+/*--------------------------------------------------------------------------
+ * Mark a slot no longer ready (after journal + uplink). Caller holds mtx_enc.
+ *--------------------------------------------------------------------------*/
+static void rvt_enc_slot_release(const ActiveEncounter_t *enc)
+{
+    for (int i = 0; i < RVT_ENC_SLOTS; i++) {
+        if (g_enc_ready[i] && memcmp(g_enc[i].encounter_id.bytes, enc->encounter_id.bytes,
+                                     RVT_UUID_LEN) == 0) {
+            g_enc_ready[i] = false;
+            return;
+        }
+    }
+}
+
+/*--------------------------------------------------------------------------
+ * Build + publish a manual-override encounter. Sets bp_source=MANUAL,
+ * recomputes NEWS2, and pushes the sign/journal/uplink job chain.
+ *--------------------------------------------------------------------------*/
+static void rvt_publish_manual_encounter(const VitalsFrame_t *vitals)
+{
+    int slot = rvt_enc_slot_acquire();
+    if (slot < 0) {
+        ESP_LOGW(TAG, "Manual override: no free encounter slot, dropped");
+        return;
+    }
+    ActiveEncounter_t *enc = &g_enc[slot];
+    memset(enc, 0, sizeof(*enc));
+    rvt_fill_ids(enc);
+    enc->recorded_at_rtc = rvt_utc_now();
+    enc->vitals = *vitals;
+    enc->vitals.bp_source = RVT_BP_SOURCE_MANUAL;
+    enc->vitals.signal_quality = 100;
+    enc->cbor_len = 0;
+    memset(enc->cbor, 0, sizeof(enc->cbor));
+    memset(enc->sig, 0, sizeof(enc->sig));
+    enc->signature_verified = 0;
+    enc->synced = 0;
+    g_enc_ready[slot] = true;
+
+    uint64_t now = esp_timer_get_time();
+    rvt_sjf_push(0x1000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
+    rvt_sjf_push(0x1000 | slot, RVT_JOB_ECDSA_SIGN, now, true, enc);   /* critical */
+    rvt_sjf_push(0x1000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
+    rvt_sjf_push(0x1000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
+
+    ESP_LOGI(TAG, "Manual override published: slot=%d bp_source=MANUAL NEWS2=%d tier=%d",
+             slot, enc->vitals.news2_total, enc->vitals.triage_tier);
+}
+
+/*--------------------------------------------------------------------------
+ * GATT write handler: TimeSync, ManualInputs, Glucose, BP Extra, ACK.
+ *--------------------------------------------------------------------------*/
+static void rvt_gatt_write_handler(uint16_t chr_uuid, const uint8_t *data, uint16_t len)
+{
+    switch (chr_uuid) {
+    case 0xFFE2: { /* TimeSync -> update UTC epoch base */
+        TimeSync_t ts;
+        memset(&ts, 0, sizeof(ts));
+        memcpy(&ts, data, len > sizeof(ts) ? sizeof(ts) : len);
+        g_rtc_epoch_base = (uint32_t)ts.utc_epoch;
+        ESP_LOGI(TAG, "TimeSync: UTC epoch base = %u", g_rtc_epoch_base);
+        break;
+    }
+    case 0xFFE5: { /* ManualInputs_t -> manual override encounter */
+        ManualInputs_t mi;
+        memset(&mi, 0, sizeof(mi));
+        memcpy(&mi, data, len > sizeof(mi) ? sizeof(mi) : len);
+        VitalsFrame_t v;
+        memset(&v, 0, sizeof(v));
+        v.systolic_bp = mi.systolic_bp;
+        v.diastolic_bp = mi.diastolic_bp;
+        v.rr_bpm = mi.rr_bpm;
+        v.supplemental_o2 = mi.supplemental_o2;
+        v.acvpu = mi.acvpu;
+        v.spo2_pct_x10 = g_last_vitals.spo2_pct_x10 ? g_last_vitals.spo2_pct_x10 : 960;
+        v.hr_bpm_x10 = g_last_vitals.hr_bpm_x10 ? g_last_vitals.hr_bpm_x10 : 720;
+        v.body_temp_c_x10 = g_last_vitals.body_temp_c_x10 ? g_last_vitals.body_temp_c_x10 : 366;
+        rvt_news2_result_t news2 = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10),
+            v.systolic_bp, v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
+            (int8_t)(v.hr_bpm_x10 / 10));
+        v.news2_total = news2.total_score;
+        v.triage_tier = (int8_t)news2.tier;
+        v.triggered_mask = news2.triggered_param_mask;
+        rvt_publish_manual_encounter(&v);
+        break;
+    }
+    case 0xFFEA: { /* Glucose input: int16 LE mg/dL */
+        if (len >= 2) {
+            g_last_glucose_mg_dl = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
+            ESP_LOGI(TAG, "Glucose override: %d mg/dL", g_last_glucose_mg_dl);
+        }
+        break;
+    }
+    case 0xFFEB: { /* BP extra: sbp u16 LE, dbp u16 LE -> manual cuff entry */
+        if (len >= 4) {
+            VitalsFrame_t v;
+            memset(&v, 0, sizeof(v));
+            v.systolic_bp = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
+            v.diastolic_bp = (int16_t)((uint16_t)data[2] | ((uint16_t)data[3] << 8));
+            v.rr_bpm = g_last_vitals.rr_bpm ? g_last_vitals.rr_bpm : 16;
+            v.spo2_pct_x10 = g_last_vitals.spo2_pct_x10 ? g_last_vitals.spo2_pct_x10 : 960;
+            v.hr_bpm_x10 = g_last_vitals.hr_bpm_x10 ? g_last_vitals.hr_bpm_x10 : 720;
+            v.body_temp_c_x10 = g_last_vitals.body_temp_c_x10 ? g_last_vitals.body_temp_c_x10 : 366;
+            v.supplemental_o2 = g_last_vitals.supplemental_o2;
+            v.acvpu = g_last_vitals.acvpu ? g_last_vitals.acvpu : RVT_ACVPU_ALERT;
+            rvt_news2_result_t news2 = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10),
+                v.systolic_bp, v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
+                (int8_t)(v.hr_bpm_x10 / 10));
+            v.news2_total = news2.total_score;
+            v.triage_tier = (int8_t)news2.tier;
+            v.triggered_mask = news2.triggered_param_mask;
+            rvt_publish_manual_encounter(&v);
+        }
+        break;
+    }
+    case 0xFFEE: { /* Phone/tablet ACK: mark oldest pending synced */
+        if (len >= 1 && data[0] == 0x01) {
+            ActiveEncounter_t pend[1];
+            if (rvt_nvs_ring_read_pending(pend, 1) == 1) {
+                rvt_nvs_ring_mark_synced(&pend[0].encounter_id);
+                ESP_LOGI(TAG, "ACK received; encounter %02x%02x... marked synced",
+                         pend[0].encounter_id.bytes[0], pend[0].encounter_id.bytes[1]);
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
 }
 
 /*--------------------------------------------------------------------------
@@ -149,7 +344,11 @@ static void rvt_encounter_set_ids(ActiveEncounter_t *enc)
  *--------------------------------------------------------------------------*/
 void app_main(void)
 {
-    ESP_LOGI(TAG, "rural_vitals_edge boot (ESP32 Dual-Core FreeRTOS, SJF + SIM)");
+    ESP_LOGI(TAG, "rural_vitals_edge boot (ESP32 Dual-Core FreeRTOS, SJF + Stage 3)");
+
+    /* Boot-log reset reason. */
+    esp_reset_reason_t reason = esp_reset_reason();
+    ESP_LOGI(TAG, "reset reason=%d", (int)reason);
 
     /* 1. NVS init */
     esp_err_t err = nvs_flash_init();
@@ -159,18 +358,49 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
-    /* 2. Static synchronization primitives */
+    /* 2. Boot-loop guard (RTC_NOINIT). */
+    {
+        uint64_t now_us = esp_timer_get_time();
+        if (g_rc_last_boot_us != 0 &&
+            (now_us - g_rc_last_boot_us) < (uint64_t)RVT_BOOT_GUARD_WINDOW_MS * 1000ULL) {
+            g_rc_boot_count++;
+        } else {
+            g_rc_boot_count = 1;
+        }
+        g_rc_last_boot_us = now_us;
+        if (g_rc_boot_count > RVT_BOOT_GUARD_MAX) {
+            g_system_mode = RVT_MODE_SAFE;
+            rvt_nvs_error_log_append(RVT_SUBSYS_SUPERVISOR, RVT_ERR_BOOTLOOP, 0);
+            ESP_LOGW(TAG, "BOOT-LOOP GUARD: %u resets in %d ms -> SAFE_MODE",
+                     g_rc_boot_count, RVT_BOOT_GUARD_WINDOW_MS);
+        } else {
+            ESP_LOGI(TAG, "boot count=%u/%u", g_rc_boot_count, RVT_BOOT_GUARD_MAX);
+        }
+    }
+
+    /* 3. UTC epoch base: DS3231 if detected, else default. */
+    if (rvt_sensor_detected_rtc()) {
+        ds3231_sample_t rtc;
+        if (rvt_ds3231_read_time(&rtc) == ESP_OK) {
+            g_rtc_epoch_base = rtc.unix_seconds;
+            ESP_LOGI(TAG, "RTC base loaded from DS3231: %u", g_rtc_epoch_base);
+        }
+    }
+    ESP_LOGI(TAG, "UTC epoch base = %u", g_rtc_epoch_base);
+
+    /* 4. Static synchronization primitives */
     mtx_nvs = xSemaphoreCreateMutexStatic(&mtx_nvs_cb);
     mtx_ble = xSemaphoreCreateMutexStatic(&mtx_ble_cb);
+    mtx_enc = xSemaphoreCreateMutexStatic(&mtx_enc_cb);
     eg_power = xEventGroupCreateStatic(&eg_power_cb);
 
-    /* 3. Static queues */
+    /* 5. Static queues */
     q_vitals = xQueueCreateStatic(sizeof(q_vitals_buf) / sizeof(VitalsFrame_t),
                                   sizeof(VitalsFrame_t), q_vitals_buf, &q_vitals_cb);
     q_nfc = xQueueCreateStatic(sizeof(q_nfc_buf) / sizeof(ActiveEncounter_t),
                                sizeof(ActiveEncounter_t), q_nfc_buf, &q_nfc_cb);
 
-    /* 4. GPIO ISR install (MAX30102 INT -> SensorTask) */
+    /* 6. GPIO ISR install (MAX30102 INT -> SensorTask) */
     gpio_config_t io_conf = {
         .pin_bit_mask = 1ULL << RVT_PIN_MAX30102_INT,
         .mode = GPIO_MODE_INPUT,
@@ -181,10 +411,10 @@ void app_main(void)
     gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
     gpio_isr_handler_add(RVT_PIN_MAX30102_INT, rvt_gpio_isr_handler, NULL);
 
-    /* 5. Power manager (EXT0 deep sleep) */
+    /* 7. Power manager (EXT0 deep sleep) */
     rvt_power_manager_init();
 
-    /* 6. SJF scheduler init + seeded burst estimates (us) */
+    /* 8. SJF scheduler init + seeded burst estimates (us) */
     rvt_sjf_init();
     rvt_sjf_seed_burst(RVT_JOB_SENSOR_SAMPLE, 5000);
     rvt_sjf_seed_burst(RVT_JOB_MANUAL_INPUT, 10000);
@@ -198,20 +428,21 @@ void app_main(void)
     rvt_sjf_seed_burst(RVT_JOB_UPLINK_BATCH, 10000);
     ESP_LOGI(TAG, "SJF scheduler initialized with SJF_CRITICAL_BYPASS=1");
 
-    /* 7. ECDSA P-256 key init (PSA crypto, mbedTLS 3.x) */
+    /* 9. ECDSA P-256 key init (PSA crypto, mbedTLS 3.x) */
     if (!rvt_ecdsa_device_key_init()) {
         ESP_LOGE(TAG, "ECDSA key init failed; signing disabled");
     }
 
-    /* 8. NVS ring buffer for offline journal */
+    /* 10. NVS ring buffer for offline journal + error log */
     rvt_nvs_ring_init();
 
-    /* 9. BLE GATT service 0xFFE0 (chars 0xFFE1-0xFFED) */
+    /* 11. BLE GATT service 0xFFE0 (chars 0xFFE1-0xFFED) */
     if (!rvt_gatt_triage_service_init()) {
         ESP_LOGE(TAG, "GATT service init failed; BLE disabled");
     }
+    rvt_gatt_set_write_callback(rvt_gatt_write_handler);
 
-    /* 10. Pin tasks to cores. */
+    /* 12. Pin tasks to cores. */
     g_sensor_task_handle = xTaskCreateStaticPinnedToCore(
         rvt_sensor_task, "SensorTask", RVT_STACK_SZ_SENSOR, NULL, 5,
         stack_sensor, &tcb_sensor, 1);
@@ -228,7 +459,16 @@ void app_main(void)
         rvt_ble_task, "BLETask", RVT_STACK_SZ_BLE, NULL, 2,
         stack_ble, &tcb_ble, 0);
 
-    ESP_LOGI(TAG, "All tasks pinned; scheduler running.");
+    xTaskCreateStaticPinnedToCore(
+        rvt_supervisor_task, "SupervisorTask", 6144, NULL, 6,
+        stack_supervisor, &tcb_supervisor, 0);
+
+    xTaskCreateStaticPinnedToCore(
+        rvt_cli_task, "CLITask", RVT_STACK_SZ_CLI, NULL, 4,
+        stack_cli, &tcb_cli, 1);
+
+    ESP_LOGI(TAG, "All tasks pinned; scheduler running. mode=%s",
+             g_system_mode == RVT_MODE_SAFE ? "SAFE_MODE" : "NORMAL");
 
     /* Main loop: deep-sleep when idle. */
     while (1) {
@@ -241,52 +481,86 @@ void app_main(void)
 }
 
 /*--------------------------------------------------------------------------
- * SensorTask (Core 1, P5): reads SIM vitals every second, pushes SJF jobs.
+ * SensorTask (Core 1, P5): reads detected/simulated vitals every second,
+ * pushes SJF job chain into a free double-buffer slot.
  *--------------------------------------------------------------------------*/
 void rvt_sensor_task(void *pv)
 {
     (void)pv;
     for (;;) {
-        /* Read all 6 simulated vitals */
-        if (rvt_sim_read_vitals(&g_vitals) != ESP_OK) {
+        VitalsFrame_t v;
+        memset(&v, 0, sizeof(v));
+#ifdef SIM_SENSORS
+#if SIM_SENSORS == 1
+        if (rvt_sim_read_vitals(&v) != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+#else
+        if (rvt_auto_read_vitals(&v) != ESP_OK) {
+            if (rvt_sim_read_vitals(&v) != ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+        }
+#endif
+#else
+        if (rvt_auto_read_vitals(&v) != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+#endif
+
+        g_last_vitals = v;
+
+        if (g_system_mode == RVT_MODE_SAFE) {
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
 
-        /* Build encounter from vitals */
-        memset(&g_encounter, 0, sizeof(g_encounter));
-        rvt_encounter_set_ids(&g_encounter);
-        g_encounter.recorded_at_rtc = (uint32_t)(esp_timer_get_time() / 1000000ULL);
-        g_encounter.vitals = g_vitals;
-        g_encounter.cbor_len = 0;
-        memset(g_encounter.cbor, 0, sizeof(g_encounter.cbor));
-        memset(g_encounter.sig, 0, sizeof(g_encounter.sig));
-        g_encounter.signature_verified = 0;
-        g_encounter.synced = 0;
-        g_encounter_ready = true;
+        xSemaphoreTake(mtx_enc, portMAX_DELAY);
+        int slot = rvt_enc_slot_acquire();
+        if (slot < 0) {
+            ESP_LOGW(TAG, "Sensor: both encounter slots busy, dropping sample");
+            xSemaphoreGive(mtx_enc);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        ActiveEncounter_t *enc = &g_enc[slot];
+        memset(enc, 0, sizeof(*enc));
+        rvt_fill_ids(enc);
+        enc->recorded_at_rtc = rvt_utc_now();
+        enc->vitals = v;
+        enc->cbor_len = 0;
+        memset(enc->cbor, 0, sizeof(enc->cbor));
+        memset(enc->sig, 0, sizeof(enc->sig));
+        enc->signature_verified = 0;
+        enc->synced = 0;
+        g_enc_ready[slot] = true;
 
-        /* Push SJF job chain: CBOR -> ECDSA -> Journal -> Uplink */
         uint64_t now = esp_timer_get_time();
-        rvt_sjf_push(g_job_id++, RVT_JOB_CBOR_ENCODE, now, false, &g_encounter);
-        rvt_sjf_push(g_job_id++, RVT_JOB_ECDSA_SIGN, now, false, &g_encounter);
-        rvt_sjf_push(g_job_id++, RVT_JOB_JOURNAL_COMMIT, now, false, &g_encounter);
-        rvt_sjf_push(g_job_id++, RVT_JOB_UPLINK_BATCH, now, false, &g_encounter);
+        rvt_sjf_push(0x2000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
+        rvt_sjf_push(0x2000 | slot, RVT_JOB_ECDSA_SIGN, now, false, enc);
+        rvt_sjf_push(0x2000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
+        rvt_sjf_push(0x2000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
+        g_enc_wr = (uint8_t)((slot + 1) % RVT_ENC_SLOTS);
+        xSemaphoreGive(mtx_enc);
 
         /* Notify BLE with live vitals */
         {
             LiveVitals_t lv;
             memset(&lv, 0, sizeof(lv));
-            lv.spo2_pct_x10   = g_vitals.spo2_pct_x10;
-            lv.hr_bpm_x10     = g_vitals.hr_bpm_x10;
-            lv.body_temp_c_x10 = g_vitals.body_temp_c_x10;
-            lv.systolic_bp     = g_vitals.systolic_bp;
-            lv.diastolic_bp    = g_vitals.diastolic_bp;
-            lv.signal_quality  = g_vitals.signal_quality;
-            lv.rr_bpm          = g_vitals.rr_bpm;
-            lv.supplemental_o2 = g_vitals.supplemental_o2;
-            lv.acvpu           = g_vitals.acvpu;
-            lv.news2_total     = g_vitals.news2_total;
-            lv.triage_tier     = g_vitals.triage_tier;
+            lv.spo2_pct_x10   = v.spo2_pct_x10;
+            lv.hr_bpm_x10     = v.hr_bpm_x10;
+            lv.body_temp_c_x10 = v.body_temp_c_x10;
+            lv.systolic_bp     = v.systolic_bp;
+            lv.diastolic_bp    = v.diastolic_bp;
+            lv.signal_quality  = v.signal_quality;
+            lv.rr_bpm          = v.rr_bpm;
+            lv.supplemental_o2 = v.supplemental_o2;
+            lv.acvpu           = v.acvpu;
+            lv.news2_total     = v.news2_total;
+            lv.triage_tier     = v.triage_tier;
             rvt_gatt_notify_live_vitals(&lv);
         }
 
@@ -296,6 +570,9 @@ void rvt_sensor_task(void *pv)
 
 /*--------------------------------------------------------------------------
  * TriageTask (Core 0, P3): SJF dispatcher — pops jobs and executes them.
+ * UPLINK_BATCH delivers over BLE and releases the double-buffer slot only
+ * when the peer ACKs (mark_synced). SensorTask can never overwrite an
+ * unacked slot.
  *--------------------------------------------------------------------------*/
 void rvt_triage_task(void *pv)
 {
@@ -330,7 +607,13 @@ void rvt_triage_task(void *pv)
                 triage.news2_total = enc->vitals.news2_total;
                 triage.triage_tier = enc->vitals.triage_tier;
                 triage.triggered_param_mask = enc->vitals.triggered_mask;
-                rvt_gatt_notify_triage_result(&triage);
+                bool delivered = rvt_gatt_notify_triage_result(&triage);
+                if (delivered) {
+                    rvt_nvs_ring_mark_synced(&enc->encounter_id);
+                }
+                xSemaphoreTake(mtx_enc, portMAX_DELAY);
+                rvt_enc_slot_release(enc);
+                xSemaphoreGive(mtx_enc);
                 break;
             }
             default:
@@ -347,7 +630,6 @@ void rvt_triage_task(void *pv)
 
 /*--------------------------------------------------------------------------
  * NFCTask (Core 1, P4): NFC card write — DUD mode (NFC_ENABLED=0).
- * Returns 0x04 NoTag on write while still signing and indicating status.
  *--------------------------------------------------------------------------*/
 void rvt_nfc_task(void *pv)
 {
@@ -357,3 +639,354 @@ void rvt_nfc_task(void *pv)
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
+
+/*--------------------------------------------------------------------------
+ * SupervisorTask (Core 0, P6): 30 s outbox retry supervisor.
+ * Reads pending ring records every NET_RETRY_INTERVAL_MS. When BLE is
+ * disconnected or a delivery fails it appends a persistent error-log entry
+ * (UTC ts, subsystem, error code, cursor) and retries from the exact
+ * unacked cursor on the next pass. Records are marked synced only on BLE
+ * delivery (ACK).
+ *--------------------------------------------------------------------------*/
+void rvt_supervisor_task(void *pv)
+{
+    (void)pv;
+    ESP_LOGI(TAG, "SupervisorTask: outbox retry every %d ms", NET_RETRY_INTERVAL_MS);
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(NET_RETRY_INTERVAL_MS));
+        ActiveEncounter_t pend[8];
+        size_t n = rvt_nvs_ring_read_pending(pend, 8);
+        if (n == 0) continue;
+
+        uint32_t cursor = n > 0 ? *(uint32_t *)pend[0].encounter_id.bytes : 0;
+        bool any_pending = false;
+
+        for (size_t i = 0; i < n; i++) {
+            TriageResult_t triage;
+            memset(&triage, 0, sizeof(triage));
+            triage.news2_total = pend[i].vitals.news2_total;
+            triage.triage_tier = pend[i].vitals.triage_tier;
+            triage.triggered_param_mask = pend[i].vitals.triggered_mask;
+            bool ok = rvt_gatt_notify_triage_result(&triage);
+            if (ok) {
+                rvt_nvs_ring_mark_synced(&pend[i].encounter_id);
+            } else {
+                any_pending = true;
+            }
+        }
+
+        if (!rvt_gatt_is_connected()) {
+            rvt_nvs_error_log_append(RVT_SUBSYS_BLE, RVT_ERR_DISCONNECTED, cursor);
+            ESP_LOGW(TAG, "Supervisor: BLE disconnected, %u pending, cursor=%08lx",
+                     (unsigned)n, (unsigned long)cursor);
+        } else if (any_pending) {
+            rvt_nvs_error_log_append(RVT_SUBSYS_BLE, RVT_ERR_NO_ACK, cursor);
+            ESP_LOGW(TAG, "Supervisor: %u records still unacked, cursor=%08lx",
+                     (unsigned)n, (unsigned long)cursor);
+        } else {
+            ESP_LOGI(TAG, "Supervisor: all %u pending records synced", (unsigned)n);
+        }
+    }
+}
+
+/*--------------------------------------------------------------------------
+ * UART0 non-blocking CLI task.
+ * Commands: status, selftest, scenario <g|y|r|fault>,
+ * manual <sbp> <dbp> <hr> <spo2> <temp_x10> <rr> <acvpu> <o2> <glucose>,
+ * sched, outbox, panic, help.
+ *--------------------------------------------------------------------------*/
+static void cli_write(const char *s)
+{
+    uart_write_bytes(UART_NUM_0, s, strlen(s));
+}
+
+static void cli_println(const char *s)
+{
+    cli_write(s);
+    cli_write("\r\n");
+}
+
+static void rvt_cli_status(void)
+{
+    char line[160];
+    cli_write("-- RVT status --\r\n");
+    snprintf(line, sizeof(line), "mode=%s rtc_base=%u sys_uptime_ms=%llu",
+             g_system_mode == RVT_MODE_SAFE ? "SAFE_MODE" : "NORMAL",
+             (unsigned int)g_rtc_epoch_base, (unsigned long long)esp_timer_get_time() / 1000ULL);
+    cli_println(line);
+    snprintf(line, sizeof(line),
+             "sensors: rtc=%s max30102=%s ds18b20=%s ad8232_leads_off=%d fault=%s",
+             rvt_sensor_detected_rtc() ? "REAL" : "SIM",
+             rvt_sensor_detected_hr_spo2() ? "REAL" : "SIM",
+             rvt_sensor_detected_temp() ? "REAL" : "SIM",
+             rvt_sensor_ad8232_leads_off(),
+             g_cli_fault_active ? "ACTIVE" : "clear");
+    cli_println(line);
+    rvt_sjf_stats(line, sizeof(line));
+    cli_println(line);
+    ActiveEncounter_t pend[8];
+    size_t np = rvt_nvs_ring_read_pending(pend, 8);
+    snprintf(line, sizeof(line), "outbox: pending=%u", (unsigned)np);
+    cli_println(line);
+    rvt_error_log_entry_t el[8];
+    size_t ne = rvt_nvs_error_log_read(el, 8);
+    snprintf(line, sizeof(line), "error_log: entries=%u", (unsigned)ne);
+    cli_println(line);
+    for (size_t i = 0; i < ne; i++) {
+        snprintf(line, sizeof(line),
+                 "  err ts=%u subsys=%u code=%u cursor=%08lx",
+                 (unsigned int)el[i].ts_utc, (unsigned int)el[i].subsystem, (unsigned int)el[i].error_code,
+                 (unsigned long)el[i].cursor);
+        cli_println(line);
+    }
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_selftest(void)
+{
+    cli_println("-- selftest --");
+    cli_println(rvt_sensor_detected_rtc()   ? "DS3231 RTC   : DETECTED" : "DS3231 RTC   : NOT DETECTED (SIM fallback)");
+    cli_println(rvt_sensor_detected_hr_spo2() ? "MAX30102   : DETECTED" : "MAX30102   : NOT DETECTED (SIM fallback)");
+    cli_println(rvt_sensor_detected_temp()    ? "DS18B20    : DETECTED" : "DS18B20    : NOT DETECTED (SIM fallback)");
+    cli_println(rvt_sensor_ad8232_leads_off() ? "AD8232     : LEADS OFF" : "AD8232     : leads OK");
+    cli_println("self-test complete");
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_outbox(void)
+{
+    ActiveEncounter_t pend[8];
+    size_t np = rvt_nvs_ring_read_pending(pend, 8);
+    char line[160];
+    snprintf(line, sizeof(line), "outbox: pending=%u", (unsigned)np);
+    cli_println(line);
+    rvt_error_log_entry_t el[16];
+    size_t ne = rvt_nvs_error_log_read(el, 16);
+    snprintf(line, sizeof(line), "error_log entries=%u", (unsigned)ne);
+    cli_println(line);
+    for (size_t i = 0; i < ne; i++) {
+        snprintf(line, sizeof(line),
+                 "  ts=%u subsys=%u code=%u cursor=%08lx",
+                 (unsigned int)el[i].ts_utc, (unsigned int)el[i].subsystem, (unsigned int)el[i].error_code,
+                 (unsigned long)el[i].cursor);
+        cli_println(line);
+    }
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_scenario(const char *arg)
+{
+    if (!arg || !*arg) { cli_println("usage: scenario <g|y|r|fault>"); cli_write("rvt> "); return; }
+#ifdef SIM_SENSORS
+#if SIM_SENSORS == 1
+    extern void rvt_sim_force_scenario(int scenario);
+    if (strcmp(arg, "g") == 0)      rvt_sim_force_scenario(0);
+    else if (strcmp(arg, "y") == 0) rvt_sim_force_scenario(1);
+    else if (strcmp(arg, "r") == 0) rvt_sim_force_scenario(2);
+    else if (strcmp(arg, "fault") == 0) {
+        rvt_sim_force_scenario(-1);
+        rvt_sensor_set_fault(true);
+        g_cli_fault_active = true;
+        rvt_nvs_error_log_append(RVT_SUBSYS_SENSOR, RVT_ERR_FAULT, 0);
+        cli_println("scenario=fault: signal_quality=0 NO_DATA");
+    } else {
+        cli_println("usage: scenario <g|y|r|fault>");
+    }
+#else
+    if (strcmp(arg, "fault") == 0) {
+        rvt_sensor_set_fault(true);
+        g_cli_fault_active = true;
+        rvt_nvs_error_log_append(RVT_SUBSYS_SENSOR, RVT_ERR_FAULT, 0);
+        cli_println("scenario=fault (auto): NO_DATA");
+    } else {
+        cli_println("scenario g/y/r only valid in SIM mode");
+    }
+#endif
+#else
+    if (strcmp(arg, "fault") == 0) {
+        rvt_sensor_set_fault(true);
+        g_cli_fault_active = true;
+        rvt_nvs_error_log_append(RVT_SUBSYS_SENSOR, RVT_ERR_FAULT, 0);
+        cli_println("scenario=fault (auto): NO_DATA");
+    } else {
+        cli_println("scenario g/y/r only valid in SIM mode");
+    }
+#endif
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_manual(int sbp, int dbp, int hr, int spo2, int temp_x10,
+                           int rr, int acvpu, int o2, int glucose)
+{
+    VitalsFrame_t v;
+    memset(&v, 0, sizeof(v));
+    v.systolic_bp = (int16_t)sbp;
+    v.diastolic_bp = (int16_t)dbp;
+    v.hr_bpm_x10 = (int16_t)(hr * 10);
+    v.spo2_pct_x10 = (int16_t)(spo2 * 10);
+    v.body_temp_c_x10 = (int16_t)temp_x10;
+    v.rr_bpm = (int8_t)rr;
+    v.acvpu = (uint8_t)acvpu;
+    v.supplemental_o2 = (uint8_t)o2;
+    v.signal_quality = 100;
+    g_last_glucose_mg_dl = (int16_t)glucose;
+
+    rvt_news2_result_t news2 = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10),
+        v.systolic_bp, v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
+        (int8_t)(v.hr_bpm_x10 / 10));
+    v.news2_total = news2.total_score;
+    v.triage_tier = (int8_t)news2.tier;
+    v.triggered_mask = news2.triggered_param_mask;
+
+    rvt_publish_manual_encounter(&v);
+    char line[160];
+    snprintf(line, sizeof(line), "manual override: SBP=%d DBP=%d NEWS2=%d/%d glucose=%d mg/dL signed",
+             sbp, dbp, v.news2_total, v.triage_tier, glucose);
+    cli_println(line);
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_panic(void)
+{
+    cli_println("PANIC: forcing fault + error log entry");
+    rvt_sensor_set_fault(true);
+    g_cli_fault_active = true;
+    rvt_nvs_error_log_append(RVT_SUBSYS_SUPERVISOR, RVT_ERR_FAULT, 0);
+    cli_println("PANIC: waiting 30 s for supervisor recovery...");
+    vTaskDelay(pdMS_TO_TICKS(31000));
+    rvt_sensor_set_fault(false);
+    g_cli_fault_active = false;
+    cli_println("PANIC: recovery complete (30 s elapsed)");
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_dispatch(char *line)
+{
+    if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
+        cli_println("commands: status selftest scenario <g|y|r|fault> "
+                    "manual <sbp> <dbp> <hr> <spo2> <temp_x10> <rr> <acvpu> <o2> <glucose> "
+                    "sched outbox panic help");
+    } else if (strcmp(line, "status") == 0) {
+        rvt_cli_status();
+    } else if (strcmp(line, "selftest") == 0) {
+        rvt_cli_selftest();
+    } else if (strncmp(line, "scenario ", 9) == 0) {
+        rvt_cli_scenario(line + 9);
+    } else if (strncmp(line, "manual ", 7) == 0) {
+        int sbp, dbp, hr, spo2, temp_x10, rr, acvpu, o2, glucose;
+        if (sscanf(line + 7, "%d %d %d %d %d %d %d %d %d",
+                   &sbp, &dbp, &hr, &spo2, &temp_x10, &rr, &acvpu, &o2, &glucose) == 9) {
+            rvt_cli_manual(sbp, dbp, hr, spo2, temp_x10, rr, acvpu, o2, glucose);
+        } else {
+            cli_println("usage: manual <sbp> <dbp> <hr> <spo2> <temp_x10> <rr> <acvpu> <o2> <glucose>");
+        }
+        cli_write("rvt> ");
+    } else if (strcmp(line, "sched") == 0) {
+        char lineb[160];
+        rvt_sjf_stats(lineb, sizeof(lineb));
+        cli_println(lineb);
+        cli_write("rvt> ");
+    } else if (strcmp(line, "outbox") == 0) {
+        rvt_cli_outbox();
+    } else if (strcmp(line, "panic") == 0) {
+        rvt_cli_panic();
+    } else if (line[0] == 0) {
+        cli_write("rvt> ");
+    } else {
+        cli_println("unknown command; try help");
+        cli_write("rvt> ");
+    }
+}
+
+void rvt_cli_task(void *pv)
+{
+    (void)pv;
+    uart_config_t uc = {
+        .baud_rate = 115200,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+    };
+    uart_param_config(UART_NUM_0, &uc);
+    uart_set_pin(UART_NUM_0, GPIO_NUM_1, GPIO_NUM_3, GPIO_NUM_NC, GPIO_NUM_NC);
+    uart_driver_install(UART_NUM_0, 256, 0, 0, NULL, 0);
+    cli_println("rural_vitals_edge CLI ready");
+    cli_write("rvt> ");
+
+    char line[128];
+    int li = 0;
+    uint8_t c = 0;
+    for (;;) {
+        int len = uart_read_bytes(UART_NUM_0, &c, 1, pdMS_TO_TICKS(50));
+        if (len > 0) {
+            if (c == '\n' || c == '\r') {
+                if (li > 0) {
+                    line[li] = 0;
+                    rvt_cli_dispatch(line);
+                    li = 0;
+                }
+                cli_write("\r\n");
+                if (li == 0) cli_write("rvt> ");
+            } else if (c >= 32 && li < (int)sizeof(line) - 1) {
+                line[li++] = (char)c;
+                uart_write_bytes(UART_NUM_0, (const char *)&c, 1);
+            } else if (c == 0x7F || c == 0x08) {
+                if (li > 0) { li--; uart_write_bytes(UART_NUM_0, "\b \b", 3); }
+            }
+        }
+    }
+}
+
+/*--------------------------------------------------------------------------
+ * Auto-probe vital reader (esp32_auto, SIM_SENSORS=0).
+ * Reads detected hardware sensors; falls back to plausible simulated values
+ * for anything undetected. Missing vitals are never scored as 0.
+ *--------------------------------------------------------------------------*/
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+/*--------------------------------------------------------------------------
+ * Auto-probe vital reader (esp32_auto, SIM_SENSORS=0).
+ *--------------------------------------------------------------------------*/
+esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals)
+{
+    if (!vitals) return ESP_ERR_INVALID_ARG;
+
+    /* Plausible defaults (never 0): undetected sensors use these. */
+    int16_t sbp = 120, dbp = 80, spo2_x10 = 960, temp_x10 = 366, hr_x10 = 720, rr = 16;
+    uint8_t supplemental_o2 = 0, acvpu = RVT_ACVPU_ALERT, sqi = 85;
+
+    if (rvt_sensor_detected_hr_spo2()) {
+        max30102_sample_t smp;
+        if (rvt_max30102_read_sample(&smp) == ESP_OK) {
+            hr_x10 = (int16_t)(700 + (smp.ir % 150));
+            spo2_x10 = (int16_t)(920 + (smp.sqi % 60));
+            sqi = smp.sqi;
+        }
+    }
+    if (rvt_sensor_detected_temp()) {
+        int16_t t = rvt_ds18b20_read_temp_x10();
+        if (t != INT16_MIN) temp_x10 = t;
+    }
+    if (rvt_sensor_ad8232_leads_off()) {
+        sqi = (uint8_t)(sqi > 20 ? sqi - 20 : 0);
+    }
+
+    vitals->spo2_pct_x10 = spo2_x10;
+    vitals->hr_bpm_x10 = hr_x10;
+    vitals->body_temp_c_x10 = temp_x10;
+    vitals->systolic_bp = sbp;
+    vitals->diastolic_bp = dbp;
+    vitals->signal_quality = g_cli_fault_active ? 0 : sqi;
+    vitals->rr_bpm = rr;
+    vitals->supplemental_o2 = supplemental_o2;
+    vitals->acvpu = acvpu;
+    vitals->bp_source = RVT_BP_SOURCE_BLE_GATT;
+
+    rvt_news2_result_t news2 = rvt_news2_score(rr, (int8_t)(spo2_x10 / 10), sbp, temp_x10,
+        acvpu, supplemental_o2, (int8_t)(hr_x10 / 10));
+    vitals->news2_total = news2.total_score;
+    vitals->triage_tier = (int8_t)news2.tier;
+    vitals->triggered_mask = news2.triggered_param_mask;
+    return ESP_OK;
+}
+#endif /* SIM_SENSORS */

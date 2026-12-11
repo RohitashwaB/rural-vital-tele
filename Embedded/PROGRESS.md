@@ -52,3 +52,14 @@ esp32_sim      SUCCESS   00:00:12.495
 - **gatt_triage_service.c**: Real NimBLE GATT service 0xFFE0 with chars 0xFFE1–0xFFED using IDF 6.1.1 API (ble_gatts_add_svcs, ble_gap_adv_set_fields, ble_gatts_notify_custom).
 - **i2c_sensors.c**: SIM_SENSORS=1 simulation of all 6 vitals (BP, SpO2, temp, glucose, ECG with R-peak/leads-off/irregular/SHA-256, pulse priority), green/yellow/red scenarios.
 - **app_main.c**: SJF scheduler wired into FreeRTOS pipeline; sensor/triage/ble/nfc tasks; CBOR→ECDSA→journal→uplink job chain.
+# SMOKE RESULTS — Stage 3
+Generated: 2026-12-11T06:23:28Z
+
+| Test | Status | Level | Evidence |
+|------|--------|-------|----------|
+| L0 pio test -e native                    | PASS  | 0     | logs/native_test.log
+| L1 tools/contract_test.py                | PASS  | 1     | logs/contract_test.log
+| L2/L3 BLE/serial selftest + fake_phone.py | SKIP  | 2/3   | no ESP32 serial/BLE device attached
+
+TOTAL: PASS=2 FAIL=0 SKIP=1
+SYSTEM IN CHECK

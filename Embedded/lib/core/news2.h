@@ -5,6 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*--------------------------------------------------------------------------
  * NEWS2 engine — host-testable, integer-only. Replicates the backend oracle
  * in Backend/src/app/utils/news2Engine.ts exactly. Any deviation must be
@@ -70,5 +74,9 @@ uint16_t rvt_news2_trigger_mask(const rvt_news2_subscores_t *sub);
 /* Plausibility gates (Section 6.5) — reject out-of-range before scoring. */
 bool rvt_vitals_plausible(int8_t spo2, int8_t hr, int16_t temp_x10,
                           int16_t sbp, int16_t dbp, int8_t rr, int16_t glucose);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* RVT_NEWS2_H */

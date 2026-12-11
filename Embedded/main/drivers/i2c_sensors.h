@@ -34,6 +34,28 @@ typedef struct {
 /* Initialize I2C master at 400 kHz (SIM_SENSORS=1 skips real I2C). */
 esp_err_t rvt_i2c_sensors_init(void);
 
+/* Per-sensor detection results (esp32_auto plug-and-play probing). */
+bool rvt_sensor_detected_rtc(void);       /* DS3231 on I2C_NUM_0 0x68 */
+bool rvt_sensor_detected_hr_spo2(void);   /* MAX30102 on I2C_NUM_1 0x57 */
+bool rvt_sensor_detected_temp(void);      /* DS18B20 on 1-Wire GPIO4 */
+bool rvt_sensor_ad8232_leads_off(void);   /* AD8232 LO+/LO- on GPIO32/33 */
+bool rvt_sensor_no_data(void);            /* scenario fault: NO_DATA */
+void rvt_sensor_set_fault(bool fault);
+void rvt_sensor_set_sqi(int8_t sqi);
+
+/* DS18B20 temperature read (1-Wire GPIO4), degC * 10, or INT16_MIN on failure. */
+int16_t rvt_ds18b20_read_temp_x10(void);
+
+/* SIM scenario override (-1 = auto cycle). SIM_SENSORS=1 only. */
+#if defined(SIM_SENSORS) && SIM_SENSORS == 1
+void rvt_sim_force_scenario(int scenario);
+#endif
+
+/* Auto-probe vital reader. !SIM_SENSORS only. */
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals);
+#endif
+
 /* Read one MAX30102 FIFO sample (blocking, < 2 ms at 400 kHz). */
 esp_err_t rvt_max30102_read_sample(max30102_sample_t *out);
 

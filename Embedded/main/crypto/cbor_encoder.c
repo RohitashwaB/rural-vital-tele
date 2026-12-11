@@ -1,11 +1,25 @@
 #include "crypto/cbor_encoder.h"
+
+#ifdef RVT_NATIVE_HOST
+#include <stdio.h>
+#define ESP_LOGI(tag, fmt, ...) ((void)0)
+#define ESP_LOGW(tag, fmt, ...) ((void)0)
+#define ESP_LOGE(tag, fmt, ...) ((void)0)
+#define ESP_LOGD(tag, fmt, ...) ((void)0)
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_ERR_INVALID_ARG (-1)
+#define ESP_ERR_INVALID_STATE (-2)
+#else
 #include "esp_log.h"
+#include "esp_err.h"
+#endif
+
 #include <string.h>
 #include <time.h>
 
-#include "lib/core/news2.h"
-
-static const char *TAG = "cbor_encoder";
+#include "news2.h"
+static const char *TAG __attribute__((unused)) = "cbor_encoder";
 
 /*--------------------------------------------------------------------------
  * Canonical CBOR minor types / encoding helpers.
@@ -20,25 +34,29 @@ static const char *TAG = "cbor_encoder";
 static int cbor_emit_header(uint8_t *buf, size_t *pos, size_t len,
                             uint8_t major, uint8_t extra, uint64_t val)
 {
+    (void)extra;
     if (*pos + 1 > len) return -1;
-    buf[(*pos)++] = (uint8_t)((major << 5) | extra);
+    uint8_t ai;
+    if (val < 24) ai = (uint8_t)val;
+    else if (val <= 0xFF) ai = 24;
+    else if (val <= 0xFFFF) ai = 25;
+    else if (val <= 0xFFFFFFFFULL) ai = 26;
+    else ai = 27;
+    buf[(*pos)++] = (uint8_t)((major << 5) | ai);
     if (val < 24) return 0;
     if (val <= 0xFF) {
         if (*pos + 2 > len) return -1;
-        buf[(*pos)++] = 24;
         buf[(*pos)++] = (uint8_t)val;
         return 0;
     }
     if (val <= 0xFFFF) {
         if (*pos + 3 > len) return -1;
-        buf[(*pos)++] = 25;
         buf[(*pos)++] = (uint8_t)(val >> 8);
         buf[(*pos)++] = (uint8_t)val;
         return 0;
     }
     if (val <= 0xFFFFFFFFULL) {
         if (*pos + 5 > len) return -1;
-        buf[(*pos)++] = 26;
         buf[(*pos)++] = (uint8_t)(val >> 24);
         buf[(*pos)++] = (uint8_t)(val >> 16);
         buf[(*pos)++] = (uint8_t)(val >> 8);
@@ -46,7 +64,6 @@ static int cbor_emit_header(uint8_t *buf, size_t *pos, size_t len,
         return 0;
     }
     if (*pos + 9 > len) return -1;
-    buf[(*pos)++] = 27;
     for (int i = 7; i >= 0; i--) buf[(*pos)++] = (uint8_t)(val >> (i * 8));
     return 0;
 }

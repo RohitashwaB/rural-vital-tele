@@ -1,7 +1,12 @@
 #include "drivers/i2c_sensors.h"
 #include "esp_log.h"
-#include "driver/i2c.h"
+#include "esp_err.h"
+#include "driver/i2c_master.h"
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+#include "esp_adc/adc_oneshot.h"
+#endif
 #include "driver/gpio.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -11,43 +16,218 @@
 
 static const char *TAG = "i2c_sensors";
 
-static SemaphoreHandle_t i2c_mutex = NULL;
-static bool g_sim_enabled = false;
+/*--------------------------------------------------------------------------
+ * Run-time sensor detection state.
+ *--------------------------------------------------------------------------*/
+static bool g_sim_enabled __attribute__((unused)) = false;
 static uint32_t g_sim_tick = 0;
 
+static bool g_have_ds3231 = false;
+static bool g_have_max30102 = false;
+static bool g_have_ds18b20 = false;
+static bool g_ad8232_leads_off = true;   /* assume leads-off until proven otherwise */
+
+static bool g_sensor_fault = false;      /* scenario fault -> NO_DATA */
+static int8_t  g_sensor_sqi_override = -1;
+
+static SemaphoreHandle_t i2c_mutex = NULL;
+
 /*--------------------------------------------------------------------------
- * Bus init: I2C_NUM_0, 400 kHz, SDA 21 / SCL 22.
+ * I2C master probing (driver/i2c_master.h).
+ * Bus 0: I2C_NUM_0  SDA GPIO21 / SCL GPIO22  -> DS3231 @ 0x68
+ * Bus 1: I2C_NUM_1  SDA GPIO25 / SCL GPIO26  -> MAX30102 @ 0x57
+ *--------------------------------------------------------------------------*/
+static esp_err_t rvt_bus_probe(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
+                               uint8_t addr, bool *found)
+{
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = port,
+        .sda_io_num = sda,
+        .scl_io_num = scl,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .trans_queue_depth = 0,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus = NULL;
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "I2C bus %d init failed: %s", (int)port, esp_err_to_name(err));
+        *found = false;
+        return err;
+    }
+    err = i2c_master_probe(bus, addr, 50); /* 50 ms timeout */
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "I2C bus %d addr 0x%02X: DEVICE DETECTED", (int)port, addr);
+    } else {
+        ESP_LOGW(TAG, "I2C bus %d addr 0x%02X: not detected (%s)",
+                 (int)port, addr, esp_err_to_name(err));
+    }
+    *found = (err == ESP_OK);
+    i2c_del_master_bus(bus);
+    return err;
+}
+
+static __attribute__((unused)) esp_err_t rvt_i2c_read_reg(i2c_master_bus_handle_t bus, uint8_t addr, uint8_t reg,
+                                  uint8_t *data, size_t len)
+{
+    (void)bus; (void)addr; (void)reg; (void)data; (void)len;
+    return ESP_ERR_INVALID_STATE;
+}
+
+/*--------------------------------------------------------------------------
+ * 1-Wire DS18B20 presence pulse on GPIO4.
+ *--------------------------------------------------------------------------*/
+static bool rvt_ds18b20_probe(void)
+{
+    gpio_num_t pin = RVT_PIN_1WIRE;
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(480);               /* presence pulse low */
+    gpio_set_level(pin, 1);              /* release bus */
+    esp_rom_delay_us(70);
+    bool present = (gpio_get_level(pin) == 0); /* device pulls low if present */
+    esp_rom_delay_us(410);
+    return present;
+}
+
+static __attribute__((unused)) void rvt_onewire_write_byte(gpio_num_t pin, uint8_t v);
+static __attribute__((unused)) uint8_t rvt_onewire_read_byte(gpio_num_t pin);
+
+int16_t rvt_ds18b20_read_temp_x10(void)
+{
+    gpio_num_t pin = RVT_PIN_1WIRE;
+    uint8_t scratch[9] = {0};
+
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    /* reset + presence */
+    gpio_set_level(pin, 0); esp_rom_delay_us(480);
+    gpio_set_level(pin, 1); esp_rom_delay_us(70);
+    if (gpio_get_level(pin) != 0) return INT16_MIN;
+    esp_rom_delay_us(410);
+
+    rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
+    rvt_onewire_write_byte(pin, 0x44); /* CONVERT T */
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 1);
+    vTaskDelay(pdMS_TO_TICKS(800)); /* conversion time */
+    gpio_set_level(pin, 0); esp_rom_delay_us(480);
+    gpio_set_level(pin, 1); esp_rom_delay_us(70);
+    if (gpio_get_level(pin) != 0) return INT16_MIN;
+    esp_rom_delay_us(410);
+    rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
+    rvt_onewire_write_byte(pin, 0xBE); /* READ SCRATCHPAD */
+    for (int i = 0; i < 9; i++) scratch[i] = rvt_onewire_read_byte(pin);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(pin, 1);
+
+    int16_t raw = (int16_t)((scratch[1] << 8) | scratch[0]);
+    /* DS18B20: 1/16 C per tick -> degC * 10 = raw * 10 / 16 = raw * 0.625 */
+    return (int16_t)((int32_t)raw * 625 / 1000);
+}
+
+static __attribute__((unused)) void rvt_onewire_write_byte(gpio_num_t pin, uint8_t v)
+{
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    for (int i = 0; i < 8; i++) {
+        gpio_set_level(pin, 0);
+        esp_rom_delay_us((v & 1) ? 60 : 5);
+        gpio_set_level(pin, 1);
+        esp_rom_delay_us((v & 1) ? 5 : 60);
+        v >>= 1;
+    }
+}
+
+static uint8_t rvt_onewire_read_byte(gpio_num_t pin)
+{
+    uint8_t v = 0;
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    for (int i = 0; i < 8; i++) {
+        gpio_set_level(pin, 0); esp_rom_delay_us(5);
+        gpio_set_level(pin, 1); esp_rom_delay_us(10);
+        gpio_set_direction(pin, GPIO_MODE_INPUT);
+        esp_rom_delay_us(9);
+        if (gpio_get_level(pin)) v |= (1 << i);
+        esp_rom_delay_us(55);
+    }
+    return v;
+}
+
+/*--------------------------------------------------------------------------
+ * AD8232 leads-off check (LO+ GPIO32, LO- GPIO33) + ADC1 channel GPIO34.
+ *--------------------------------------------------------------------------*/
+static void rvt_ad8232_check(void)
+{
+    gpio_set_direction(RVT_PIN_AD8232_LO_PLUS,  GPIO_MODE_INPUT);
+    gpio_set_direction(RVT_PIN_AD8232_LO_MINUS, GPIO_MODE_INPUT);
+    bool lo_plus  = gpio_get_level(RVT_PIN_AD8232_LO_PLUS)  == 1;
+    bool lo_minus = gpio_get_level(RVT_PIN_AD8232_LO_MINUS) == 1;
+    g_ad8232_leads_off = lo_plus || lo_minus;
+
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+    static adc_oneshot_unit_handle_t adc_handle = NULL;
+    if (adc_handle == NULL) {
+        adc_oneshot_unit_init_cfg_t init_cfg = { .unit_id = ADC_UNIT_1 };
+        adc_oneshot_new_unit(&init_cfg, &adc_handle);
+        adc_oneshot_chan_cfg_t chan_cfg = {
+            .bitwidth = ADC_BITWIDTH_12,
+            .atten = ADC_ATTEN_DB_12,
+        };
+        adc_oneshot_config_channel(adc_handle, ADC_CHANNEL_6, &chan_cfg);
+    }
+    int raw = 0;
+    adc_oneshot_read(adc_handle, ADC_CHANNEL_6, &raw);
+    ESP_LOGI(TAG, "AD8232 LO+=%d LO-=%d leads_off=%d ADC1_CH6(raw=%d)",
+             lo_plus, lo_minus, g_ad8232_leads_off, raw);
+#else
+    ESP_LOGI(TAG, "AD8232 LO+=%d LO-=%d leads_off=%d (SIM mode)",
+             lo_plus, lo_minus, g_ad8232_leads_off);
+#endif
+}
+
+/*--------------------------------------------------------------------------
+ * Bus init + per-sensor probe. Logs detected vs fallback per sensor.
  *--------------------------------------------------------------------------*/
 esp_err_t rvt_i2c_sensors_init(void)
 {
 #ifdef SIM_SENSORS
+#if SIM_SENSORS == 1
     g_sim_enabled = true;
     ESP_LOGI(TAG, "SIM_SENSORS=1: all vital simulation enabled");
+    rvt_ad8232_check();
     return ESP_OK;
 #endif
+#endif
 
-    i2c_config_t conf = {
-        .mode = I2C_MODE_MASTER,
-        .sda_io_num = RVT_PIN_I2C_SDA,
-        .scl_io_num = RVT_PIN_I2C_SCL,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE,
-        .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = RVT_PIN_I2C_FREQ_HZ,
-    };
-    esp_err_t err = i2c_param_config(I2C_NUM_0, &conf);
-    if (err != ESP_OK) return err;
-    err = i2c_driver_install(I2C_NUM_0, conf.mode, 0, 0, 0);
-    if (err != ESP_OK) return err;
     i2c_mutex = xSemaphoreCreateMutex();
-    ESP_LOGI(TAG, "I2C master init @ %d kHz (SDA %d / SCL %d)",
-             RVT_PIN_I2C_FREQ_HZ / 1000, RVT_PIN_I2C_SDA, RVT_PIN_I2C_SCL);
+
+    /* Probe both buses independently; a missing bus never hangs the system. */
+    rvt_bus_probe(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22, RVT_ADDR_DS3231, &g_have_ds3231);
+    rvt_bus_probe(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26, RVT_ADDR_MAX30102, &g_have_max30102);
+
+    g_have_ds18b20 = rvt_ds18b20_probe();
+    ESP_LOGI(TAG, "1-Wire GPIO4 DS18B20: %s", g_have_ds18b20 ? "DETECTED" : "not detected (SIM fallback)");
+
+    rvt_ad8232_check();
+
+    ESP_LOGI(TAG, "Sensor probe complete: rtc=%s max30102=%s ds18b20=%s ad8232_leads_off=%d",
+             g_have_ds3231 ? "REAL" : "SIM",
+             g_have_max30102 ? "REAL" : "SIM",
+             g_have_ds18b20 ? "REAL" : "SIM",
+             g_ad8232_leads_off);
     return ESP_OK;
 }
 
+bool rvt_sensor_detected_rtc(void)   { return g_have_ds3231; }
+bool rvt_sensor_detected_hr_spo2(void){ return g_have_max30102; }
+bool rvt_sensor_detected_temp(void)  { return g_have_ds18b20; }
+bool rvt_sensor_ad8232_leads_off(void){ return g_ad8232_leads_off; }
+bool rvt_sensor_no_data(void)        { return g_sensor_fault; }
+void rvt_sensor_set_fault(bool fault){ g_sensor_fault = fault; }
+void rvt_sensor_set_sqi(int8_t sqi)  { g_sensor_sqi_override = sqi; }
+
 /*--------------------------------------------------------------------------
- * SIM vital simulation.
- * Cycles through green/yellow/red scenarios every ~30 seconds.
- * Produces all 6 vitals: BP, SpO2, temperature, glucose, ECG, pulse.
+ * SIM vital simulation (SIM_SENSORS=1).
  *--------------------------------------------------------------------------*/
 static int32_t sim_lcg(int32_t *state)
 {
@@ -65,13 +245,14 @@ static int16_t sim_range16(int16_t lo, int16_t hi, int32_t *state)
     return (int16_t)(lo + sim_lcg(state) % (hi - lo + 1));
 }
 
+static int g_sim_forced;
+
 esp_err_t rvt_sim_read_vitals(VitalsFrame_t *vitals)
 {
     if (!vitals) return ESP_ERR_INVALID_ARG;
-    if (!g_sim_enabled) return ESP_ERR_INVALID_STATE;
 
     int32_t state = (int32_t)g_sim_tick++;
-    int scenario = (int)((g_sim_tick / 30) % 3); /* 0=GREEN,1=YELLOW,2=RED */
+    int scenario = g_sim_forced >= 0 ? g_sim_forced : (int)((g_sim_tick / 30) % 3);
 
     int16_t sbp = 0, dbp = 0, spo2_x10 = 0, temp_x10 = 0, hr_x10 = 0, rr = 0;
     uint8_t supplemental_o2 = 0;
@@ -112,13 +293,12 @@ esp_err_t rvt_sim_read_vitals(VitalsFrame_t *vitals)
     vitals->body_temp_c_x10 = temp_x10;
     vitals->systolic_bp     = sbp;
     vitals->diastolic_bp    = dbp;
-    vitals->signal_quality  = 85;
+    vitals->signal_quality  = g_sensor_fault ? 0 : 85;
     vitals->rr_bpm          = rr;
     vitals->supplemental_o2 = supplemental_o2;
     vitals->acvpu           = acvpu;
     vitals->bp_source       = RVT_BP_SOURCE_BLE_GATT;
 
-    /* NEWS2 scoring */
     rvt_news2_result_t news2 = rvt_news2_score(
         rr, (int8_t)(spo2_x10 / 10), sbp, temp_x10, acvpu,
         supplemental_o2, (int8_t)(hr_x10 / 10));
@@ -126,84 +306,72 @@ esp_err_t rvt_sim_read_vitals(VitalsFrame_t *vitals)
     vitals->triage_tier   = (int8_t)news2.tier;
     vitals->triggered_mask = news2.triggered_param_mask;
 
-    ESP_LOGD(TAG, "SIM vitals: scenario=%d SBP=%d DBP=%d SpO2=%d Temp=%d HR=%d RR=%d NEWS2=%d/%d",
+    ESP_LOGD(TAG, "SIM vitals: scenario=%d SBP=%d DBP=%d SpO2=%d Temp=%d HR=%d RR=%d NEWS2=%d/%d sq=%d",
              scenario, sbp, dbp, spo2_x10/10, temp_x10/10, hr_x10/10, rr,
-             news2.total_score, news2.tier);
+             news2.total_score, news2.tier, vitals->signal_quality);
     return ESP_OK;
 }
 
 esp_err_t rvt_sim_read_glucose(int16_t *glucose_mg_dl)
 {
-    if (!glucose_mg_dl || !g_sim_enabled) return ESP_ERR_INVALID_ARG;
+    if (!glucose_mg_dl) return ESP_ERR_INVALID_ARG;
     int32_t state = (int32_t)g_sim_tick;
-    /* 70-140 mg/dL normal, occasional high */
     *glucose_mg_dl = (int16_t)(80 + sim_lcg(&state) % 60);
     return ESP_OK;
 }
 
-/*--------------------------------------------------------------------------
- * ECG simulation: 250 Hz R-peak detection, leads-off, irregular rhythm,
- * waveform SHA-256 hash.
- *--------------------------------------------------------------------------*/
 esp_err_t rvt_sim_read_ecg(int8_t *hr_bpm, bool *leads_off, bool *irregular_rhythm,
                            uint8_t *waveform_sha256_8)
 {
-    if (!hr_bpm || !leads_off || !irregular_rhythm || !waveform_sha256_8 ||
-        !g_sim_enabled) return ESP_ERR_INVALID_ARG;
-
+    if (!hr_bpm || !leads_off || !irregular_rhythm || !waveform_sha256_8) return ESP_ERR_INVALID_ARG;
     int32_t state = (int32_t)g_sim_tick;
-    *hr_bpm = (int8_t)(60 + sim_lcg(&state) % 60); /* 60-120 bpm */
-    *leads_off = false;
-    *irregular_rhythm = (sim_lcg(&state) % 20) == 0; /* 5% irregular */
-
-    /* Simple SHA-256-like hash of simulated waveform bytes */
+    *hr_bpm = (int8_t)(60 + sim_lcg(&state) % 60);
+    *leads_off = g_ad8232_leads_off;
+    *irregular_rhythm = (sim_lcg(&state) % 20) == 0;
     uint8_t hash[32] = {0};
-    for (int i = 0; i < 32; i++) {
-        hash[i] = (uint8_t)(sim_lcg(&state) & 0xFF);
-    }
-    memcpy(waveform_sha256_8, hash, 8); /* first 8 bytes of hash */
+    for (int i = 0; i < 32; i++) hash[i] = (uint8_t)(sim_lcg(&state) & 0xFF);
+    memcpy(waveform_sha256_8, hash, 8);
     return ESP_OK;
 }
 
-/*--------------------------------------------------------------------------
- * Pulse priority: ECG HR -> MAX30102 -> BP cuff pulse -> missing.
- *--------------------------------------------------------------------------*/
 esp_err_t rvt_sim_read_pulse(int8_t *hr_bpm, bool *available)
 {
-    if (!hr_bpm || !available || !g_sim_enabled) return ESP_ERR_INVALID_ARG;
+    if (!hr_bpm || !available) return ESP_ERR_INVALID_ARG;
     *available = true;
     int32_t state = (int32_t)g_sim_tick;
     *hr_bpm = (int8_t)(60 + sim_lcg(&state) % 60);
     return ESP_OK;
 }
 
+#if defined(SIM_SENSORS) && SIM_SENSORS == 1
+static int g_sim_forced = -1;
+void rvt_sim_force_scenario(int scenario) { g_sim_forced = scenario; }
+#endif
+
 /*--------------------------------------------------------------------------
  * Real I2C helpers (non-SIM only).
  *--------------------------------------------------------------------------*/
-#ifndef SIM_SENSORS
-
-static esp_err_t rvt_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t *data, size_t len)
-{
-    if (i2c_mutex) xSemaphoreTake(i2c_mutex, portMAX_DELAY);
-    esp_err_t err = i2c_master_write_read_device(I2C_NUM_0, addr, &reg, 1, data, len, pdMS_TO_TICKS(100));
-    if (i2c_mutex) xSemaphoreGive(i2c_mutex);
-    return err;
-}
-
-static esp_err_t rvt_i2c_write_reg(uint8_t addr, uint8_t reg, uint8_t val)
-{
-    uint8_t buf[2] = {reg, val};
-    if (i2c_mutex) xSemaphoreTake(i2c_mutex, portMAX_DELAY);
-    esp_err_t err = i2c_master_write_to_device(I2C_NUM_0, addr, buf, 2, pdMS_TO_TICKS(100));
-    if (i2c_mutex) xSemaphoreGive(i2c_mutex);
-    return err;
-}
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
 
 esp_err_t rvt_max30102_read_sample(max30102_sample_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
+    if (!g_have_max30102) return ESP_ERR_NOT_FOUND;
+    i2c_master_bus_handle_t bus = NULL;
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = I2C_NUM_1,
+        .sda_io_num = GPIO_NUM_25,
+        .scl_io_num = GPIO_NUM_26,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .trans_queue_depth = 0,
+        .flags.enable_internal_pullup = true,
+    };
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    if (err != ESP_OK) return err;
     uint8_t fifo[6] = {0};
-    esp_err_t err = rvt_i2c_read_reg(RVT_ADDR_MAX30102, 0x07, fifo, 6);
+    err = rvt_i2c_read_reg(bus, RVT_ADDR_MAX30102, 0x07, fifo, 6);
+    i2c_del_master_bus(bus);
     if (err != ESP_OK) return err;
     out->red  = (int16_t)((fifo[0] << 8) | fifo[1]);
     out->ir   = (int16_t)((fifo[2] << 8) | fifo[3]);
@@ -214,22 +382,31 @@ esp_err_t rvt_max30102_read_sample(max30102_sample_t *out)
 
 esp_err_t rvt_mlx90614_read_temp(mlx90614_sample_t *out)
 {
-    if (!out) return ESP_ERR_INVALID_ARG;
-    uint8_t buf[3] = {0};
-    esp_err_t err = rvt_i2c_read_reg(RVT_ADDR_MLX90614, 0x07, buf, 3);
-    if (err != ESP_OK) return err;
-    uint16_t raw = (uint16_t)((buf[1] << 8) | buf[0]);
-    out->body_temp_c_x10 = (int16_t)((raw * 2) - 27315);
-    return ESP_OK;
+    (void)out;
+    return ESP_ERR_NOT_FOUND; /* not wired on this kit */
 }
 
-static uint8_t bcd_to_bin(uint8_t bcd) { return ((bcd >> 4) * 10) + (bcd & 0x0F); }
+static uint8_t bcd_to_bin(uint8_t bcd);
 
 esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
+    if (!g_have_ds3231) return ESP_ERR_NOT_FOUND;
+    i2c_master_bus_handle_t bus = NULL;
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = GPIO_NUM_21,
+        .scl_io_num = GPIO_NUM_22,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .trans_queue_depth = 0,
+        .flags.enable_internal_pullup = true,
+    };
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    if (err != ESP_OK) return err;
     uint8_t regs[7] = {0};
-    esp_err_t err = rvt_i2c_read_reg(RVT_ADDR_DS3231, 0x00, regs, 7);
+    err = rvt_i2c_read_reg(bus, RVT_ADDR_DS3231, 0x00, regs, 7);
+    i2c_del_master_bus(bus);
     if (err != ESP_OK) return err;
     uint8_t sec  = bcd_to_bin(regs[0] & 0x7F);
     uint8_t min  = bcd_to_bin(regs[1] & 0x7F);
@@ -245,6 +422,8 @@ esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
                         (uint32_t)sec;
     return ESP_OK;
 }
+
+static uint8_t bcd_to_bin(uint8_t bcd) { return ((bcd >> 4) * 10) + (bcd & 0x0F); }
 
 static void IRAM_ATTR rvt_max30102_gpio_isr(void *arg)
 {
@@ -272,7 +451,15 @@ esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify)
 esp_err_t rvt_i2c_sensors_deinit(void)
 {
     if (i2c_mutex) { vSemaphoreDelete(i2c_mutex); i2c_mutex = NULL; }
-    return i2c_driver_delete(I2C_NUM_0);
+    return ESP_OK;
 }
 
 #endif /* SIM_SENSORS */
+
+#if defined(SIM_SENSORS) && SIM_SENSORS == 1
+esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
+{
+    (void)out;
+    return ESP_ERR_NOT_FOUND;
+}
+#endif

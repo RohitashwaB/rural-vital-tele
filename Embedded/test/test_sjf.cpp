@@ -3,16 +3,7 @@
 #include "config.h"
 #include "sjf.h"
 
-/* Pull sjf.c into the same translation unit so the host test links
- * without relying on PlatformIO native linking library objects. */
-extern "C" {
-#include "sjf.c"
-}
-
-void setUp(void) {}
-void tearDown(void) {}
-
-void test_sjf_scheduler(void) {
+extern "C" void test_sjf_scheduler(void) {
     rvt_sjf_init();
     rvt_sjf_seed_burst(RVT_JOB_ECDSA_SIGN, 400000);
     rvt_sjf_seed_burst(RVT_JOB_SENSOR_SAMPLE, 5000);
@@ -40,10 +31,4 @@ void test_sjf_scheduler(void) {
 #else
     TEST_ASSERT_TRUE_MESSAGE(a_start <= 2000000ULL, "A popped too late");
 #endif
-}
-
-int main(void) {
-    UNITY_BEGIN();
-    RUN_TEST(test_sjf_scheduler);
-    return UNITY_END();
 }

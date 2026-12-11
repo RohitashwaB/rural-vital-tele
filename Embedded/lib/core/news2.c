@@ -53,12 +53,14 @@ static int8_t score_hr(int8_t hr)
 
 static int8_t score_temp(int16_t temp_x10)
 {
-    /* temp_x10: centi-celsius * 10, e.g. 365 = 36.5 C */
+    /* temp_x10: centi-celsius * 10, e.g. 365 = 36.5 C. Mirrors backend
+     * news2Engine.ts scoreTemperature exactly: <=35.0:3, 35.1-36.0:1,
+     * 36.1-38.0:0, 38.1-39.0:1, >=39.1:2. */
     if (temp_x10 <= 350) return 3;   /* <= 35.0 */
     if (temp_x10 <= 360) return 1;   /* 35.1 - 36.0 */
     if (temp_x10 <= 380) return 0;   /* 36.1 - 38.0 */
-    if (temp_x10 <= 390) return 2;   /* 38.1 - 39.0 */
-    return 3;                        /* >= 39.1 */
+    if (temp_x10 <= 390) return 1;   /* 38.1 - 39.0 */
+    return 2;                        /* >= 39.1 */
 }
 
 static int8_t score_acvpu(rvt_acvpu_t acvpu)

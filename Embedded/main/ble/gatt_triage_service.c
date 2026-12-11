@@ -14,13 +14,14 @@
 
 static const char *TAG = "gatt_triage";
 
-static uint16_t g_svc_handle;
+static uint16_t g_svc_handle __attribute__((unused));
 static uint16_t g_chr_handles[13]; /* 0xFFE1..0xFFED */
 static LiveVitals_t g_live_vitals;
 static TriageResult_t g_triage_result;
 static DeviceInfo_t g_device_info;
-static uint8_t g_ble_addr[6];
+static uint8_t g_ble_addr[6] __attribute__((unused));
 static uint16_t g_conn_handle = 0xFFFF;
+static rvt_gatt_write_cb_t g_write_cb = NULL;
 
 /*--------------------------------------------------------------------------
  * Characteristic value buffers (static, zero heap).
@@ -33,11 +34,11 @@ static uint8_t g_val_manual_inputs[sizeof(ManualInputs_t)];
 static uint8_t g_val_triage_result[sizeof(TriageResult_t)];
 static uint8_t g_val_card_write[1];
 static uint8_t g_val_rules_write[1];
-static uint8_t g_val_ecg_stream[1];
+static uint8_t g_val_ecg_stream[1] __attribute__((unused));
 static uint8_t g_val_glucose_input[1];
 static uint8_t g_val_bp_extra[1];
-static uint8_t g_val_ecg_status[1];
-static uint8_t g_val_aux_alerts[2];
+static uint8_t g_val_ecg_status[1] __attribute__((unused));
+static uint8_t g_val_aux_alerts[2] __attribute__((unused));
 static uint8_t g_val_self_test[1];
 
 /*--------------------------------------------------------------------------
@@ -110,12 +111,42 @@ static int gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         }
         return BLE_ATT_ERR_UNLIKELY;
 
-    case 0xFFE9: /* ECGStream (notify) */
     case 0xFFEA: /* GlucoseInput (write) */
+        if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+            uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+            if (len > sizeof(g_val_glucose_input)) len = sizeof(g_val_glucose_input);
+            if (ble_hs_mbuf_to_flat(ctxt->om, g_val_glucose_input, len, NULL) != 0)
+                return BLE_ATT_ERR_UNLIKELY;
+            if (g_write_cb) g_write_cb(0xFFEA, g_val_glucose_input, len);
+            return 0;
+        }
+        return BLE_ATT_ERR_UNLIKELY;
+
     case 0xFFEB: /* BPExtra (write) */
+        if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+            uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+            if (len > sizeof(g_val_bp_extra)) len = sizeof(g_val_bp_extra);
+            if (ble_hs_mbuf_to_flat(ctxt->om, g_val_bp_extra, len, NULL) != 0)
+                return BLE_ATT_ERR_UNLIKELY;
+            if (g_write_cb) g_write_cb(0xFFEB, g_val_bp_extra, len);
+            return 0;
+        }
+        return BLE_ATT_ERR_UNLIKELY;
+
+    case 0xFFEE: /* SelfTest (write = ACK from phone/tablet) */
+        if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+            uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+            if (len > sizeof(g_val_self_test)) len = sizeof(g_val_self_test);
+            if (ble_hs_mbuf_to_flat(ctxt->om, g_val_self_test, len, NULL) != 0)
+                return BLE_ATT_ERR_UNLIKELY;
+            if (g_write_cb) g_write_cb(0xFFEE, g_val_self_test, len);
+            return 0;
+        }
+        return BLE_ATT_ERR_UNLIKELY;
+
+    case 0xFFE9: /* ECGStream (notify) */
     case 0xFFEC: /* ECGStatus (read) */
     case 0xFFED: /* AuxAlerts (read/notify) */
-    case 0xFFEE: /* SelfTest (read) */
         if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
             return 0;
         }
@@ -244,7 +275,7 @@ static void adv_start(void)
 /*--------------------------------------------------------------------------
  * GATT registration callback: capture service handle.
  *--------------------------------------------------------------------------*/
-static int gatt_svr_register_cb(uint16_t conn_handle, uint16_t attr_handle,
+static __attribute__((unused)) int gatt_svr_register_cb(uint16_t conn_handle, uint16_t attr_handle,
                                 uint8_t cvt, void *arg)
 {
     (void)conn_handle; (void)attr_handle; (void)cvt; (void)arg;
@@ -316,6 +347,16 @@ bool rvt_gatt_update_device_info(const DeviceInfo_t *info)
     memcpy(&g_device_info, info, sizeof(g_device_info));
     memcpy(g_val_device_info, info, sizeof(DeviceInfo_t));
     return true;
+}
+
+bool rvt_gatt_is_connected(void)
+{
+    return g_conn_handle != 0xFFFF;
+}
+
+void rvt_gatt_set_write_callback(rvt_gatt_write_cb_t cb)
+{
+    g_write_cb = cb;
 }
 
 /*--------------------------------------------------------------------------

@@ -25,4 +25,12 @@ bool rvt_gatt_update_device_info(const DeviceInfo_t *info);
 /* BLE task entry point (pinned to Core 0, P2). */
 void rvt_ble_task(void *pv);
 
+/* Returns true while a BLE client is connected. */
+bool rvt_gatt_is_connected(void);
+
+/* Register a write callback for 0xFFE2/0xFFE5/0xFFEA/0xFFEB/0xFFEE writes.
+ * cb(chr_uuid, data, len) is invoked from the GATT access context. */
+typedef void (*rvt_gatt_write_cb_t)(uint16_t chr_uuid, const uint8_t *data, uint16_t len);
+void rvt_gatt_set_write_callback(rvt_gatt_write_cb_t cb);
+
 #endif /* RVT_GATT_TRIAGE_SERVICE_H */

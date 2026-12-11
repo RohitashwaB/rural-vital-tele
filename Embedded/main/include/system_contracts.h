@@ -5,7 +5,24 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#ifdef RVT_NATIVE_HOST
+/* Host unit-test stand-in for driver/gpio.h pin constants. */
+typedef int gpio_num_t;
+#define GPIO_NUM_0  0
+#define GPIO_NUM_2  2
+#define GPIO_NUM_4  4
+#define GPIO_NUM_15 15
+#define GPIO_NUM_18 18
+#define GPIO_NUM_19 19
+#define GPIO_NUM_21 21
+#define GPIO_NUM_22 22
+#define GPIO_NUM_23 23
+#define GPIO_NUM_32 32
+#define GPIO_NUM_33 33
+#define GPIO_NUM_34 34
+#else
 #include "driver/gpio.h"
+#endif
 
 /*--------------------------------------------------------------------------
  * Packed binary structs matching BLE GATT Service 0xFFE0 characteristics
@@ -170,7 +187,7 @@ typedef struct {
  * ActiveEncounter_t  (in-flight encounter state persisted to NVS ring)
  *--------------------------------------------------------------------------*/
 #define RVT_RING_RECORDS 50
-#define RVT_CBOR_MAX_LEN 256
+#define RVT_CBOR_MAX_LEN 768
 #define RVT_SIG_LEN      64   /* raw r||s, NIST P-256 */
 
 typedef struct {
