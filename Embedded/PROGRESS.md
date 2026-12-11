@@ -63,3 +63,12 @@ Generated: 2026-12-11T06:23:28Z
 
 TOTAL: PASS=2 FAIL=0 SKIP=1
 SYSTEM IN CHECK
+
+## Stage 4 summary
+
+- Config: 240 MHz CPU, CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y, board_build.f_cpu=240000000L.
+- rvt_triage_task: 10 ms poll -> xTaskNotifyWait() event-driven.
+- Static scratch buffers; eliminated redundant struct copies; trimmed NVS blob to exact CBOR bounds; NimBLE conn interval 15-30 ms.
+- Total per-frame latency: 10050 us (baseline) -> 5315 us (pass 2), ~47% reduction.
+- Build: pio run esp32_sim + esp32_auto SUCCESS, zero warnings. run_all.sh FAIL=0 SYSTEM IN CHECK. L0 5/5.
+- See LATENCY_REPORT.md for tables.
