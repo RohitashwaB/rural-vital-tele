@@ -1,35 +1,26 @@
 # Progress
 
-## SJF native tests
+## SJF native tests (`pio test -e native`)
 ```
-T1 PASS: a_start=2005000 starve_promotions=1
-ALL OK
-T2 PASS: a_start=395000
-ALL OK
+Collected 1 tests
+
+Processing * in native environment
+--------------------------------------------------------------------------------
+Building...
+Testing...
+test/test_sjf.cpp:47: test_sjf_scheduler	[PASSED]
+--------------------- native:* [PASSED] Took 0.98 seconds ---------------------
+
+=================================== SUMMARY ===================================
+Environment    Test    Status    Duration
+-------------  ------  --------  ------------
+native         *       PASSED    00:00:00.981
+================== 1 test cases: 1 succeeded in 00:00:00.981 =========================
 ```
 
-## esp32_sim build (ESP-IDF 6.1.1)
+## esp32_sim build (`pio run -e esp32_sim`, ESP-IDF 6.1.1)
 ```
-Processing esp32_sim (platform: espressif32; board: esp32dev; framework: espidf)
---------------------------------------------------------------------------------
-Verbose mode can be enabled via `-v, --verbose` option
-CONFIGURATION: https://docs.platformio.org/page/boards/espressif32/esp32dev.html
-PLATFORM: Espressif 32 (9.0.0) > Espressif ESP32 Dev Module
-HARDWARE: ESP32 240MHz, 320KB RAM, 4MB Flash
-DEBUG: Current (cmsis-dap) External (cmsis-dap, esp-bridge, esp-prog, iot-bus-jtag, jlink, minimodule, olimex-arm-usb-ocd, olimex-arm-usb-ocd-h, olimex-arm-usb-tiny-h, olimex-jtag-tiny, tumpa)
-PACKAGES: 
- - framework-espidf @ 4.60101.0 (6.1.1) 
- - tool-cmake @ 3.30.2 
- - tool-esp-rom-elfs @ 0.0.1+20241011 
- - tool-esptool @ 2.50400.0 (5.4.0) 
- - tool-ninja @ 1.7.1 
- - tool-riscv32-esp-elf-gdb @ 12.1.0+20221024 
- - tool-xtensa-esp-elf-gdb @ 12.1.0+20221024 
- - toolchain-esp32ulp @ 1.23800.240113 (2.38.0) 
- - toolchain-xtensa-esp-elf @ 15.2.0+20251204
 Reading CMake configuration...
-Warning! Flash memory size mismatch detected. Expected 4MB, found 2MB!
-Please select a proper value in your `sdkconfig.defaults` or via the `menuconfig` target!
 LDF: Library Dependency Finder -> https://bit.ly/configure-pio-ldf
 LDF Modes: Finder ~ chain, Compatibility ~ soft
 Found 6 compatible libraries
@@ -39,13 +30,25 @@ Dependency Graph
 Building in release mode
 Retrieving maximum program size .pio/build/esp32_sim/firmware.elf
 Checking size .pio/build/esp32_sim/firmware.elf
-Advanced Memory Usage is available via "PlatformIO Home > PlatformIO Home > Project Inspect"
-RAM:   [=         ]  11.5% (used 37648 bytes from 327680 bytes)
-Flash: [==        ]  18.6% (used 194545 bytes from 1048576 bytes)
-========================= [SUCCESS] Took 23.77 seconds =========================
+Advanced Memory Usage is available via "PlatformIO Home > Project Inspect"
+RAM:   [==        ]  15.1% (used 49408 bytes from 327680 bytes)
+Flash: [=====     ]  51.7% (used 542497 bytes from 1048576 bytes)
+========================= [SUCCESS] Took 12.50 seconds =========================
 
 Environment    Status    Duration
 -------------  --------  ------------
-esp32_sim      SUCCESS   00:00:23.766
-========================= 1 succeeded in 00:00:23.766 =========================
+esp32_sim      SUCCESS   00:00:12.495
+========================= 1 succeeded in 00:00:12.495 =========================
 ```
+
+## Stage 2 summary
+
+- **platformio.ini**: Removed `board = native` from `[env:native]`, added `test_build_src = no`, `test_framework = unity`; added PSA crypto include path to esp32 envs.
+- **sdkconfig.defaults**: Set `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` and `CONFIG_ESPTOOLPY_FLASHSIZE="4MB"`.
+- **docs/BACKEND_GAPS.md**: Documented CBOR/schema gaps (ISO-8601 timestamps, boolean supplemental_oxygen, text enums for acvpu/triage_tier, dynamic bp_source, real ECDSA-P256 signing).
+- **system_contracts.h**: Added GATT chars 0xFFE9–0xFFED, `bp_source` field to VitalsFrame_t, BP source enum.
+- **cbor_encoder.c**: ISO-8601 timestamps via `<time.h>`, CBOR boolean for supplemental_oxygen, text strings for acvpu/triage_tier/bp_source, dynamic bp_source.
+- **ecdsa_signer.c**: Real mbedTLS 3.x PSA crypto ECDSA-P256 signing (key gen/import, psa_sign_hash, DER→raw r||s conversion).
+- **gatt_triage_service.c**: Real NimBLE GATT service 0xFFE0 with chars 0xFFE1–0xFFED using IDF 6.1.1 API (ble_gatts_add_svcs, ble_gap_adv_set_fields, ble_gatts_notify_custom).
+- **i2c_sensors.c**: SIM_SENSORS=1 simulation of all 6 vitals (BP, SpO2, temp, glucose, ECG with R-peak/leads-off/irregular/SHA-256, pulse priority), green/yellow/red scenarios.
+- **app_main.c**: SJF scheduler wired into FreeRTOS pipeline; sensor/triage/ble/nfc tasks; CBOR→ECDSA→journal→uplink job chain.

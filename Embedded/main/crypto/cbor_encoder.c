@@ -1,6 +1,9 @@
 #include "crypto/cbor_encoder.h"
 #include "esp_log.h"
 #include <string.h>
+#include <time.h>
+
+#include "lib/core/news2.h"
 
 static const char *TAG = "cbor_encoder";
 
@@ -56,7 +59,6 @@ int rvt_cbor_append_uint(uint8_t *buf, size_t *pos, size_t len, uint64_t v)
 int rvt_cbor_append_int(uint8_t *buf, size_t *pos, size_t len, int64_t v)
 {
     if (v >= 0) return rvt_cbor_append_uint(buf, pos, len, (uint64_t)v);
-    /* negative int: major 1, value = -1 - v */
     return cbor_emit_header(buf, pos, len, CBOR_MAJ_NINT, 0, (uint64_t)(-1 - v));
 }
 
@@ -82,6 +84,14 @@ int rvt_cbor_append_text(uint8_t *buf, size_t *pos, size_t len, const char *s)
     return 0;
 }
 
+/* CBOR boolean: major 7, value 20=false (0xF4), 21=true (0xF5). */
+static int cbor_put_bool(uint8_t *buf, size_t *pos, size_t len, bool v)
+{
+    if (*pos + 1 > len) return -1;
+    buf[(*pos)++] = v ? 0xF5 : 0xF4;
+    return 0;
+}
+
 int rvt_cbor_append_map_header(uint8_t *buf, size_t *pos, size_t len, uint8_t n)
 {
     return cbor_emit_header(buf, pos, len, CBOR_MAJ_MAP, 0, n);
@@ -101,15 +111,53 @@ static int cbor_put_uuid(uint8_t *buf, size_t *pos, size_t len, const rvt_uuid_t
 }
 
 /*--------------------------------------------------------------------------
- * ISO-8601 text helper.
+ * ISO-8601 text helper: "YYYY-MM-DDTHH:MM:SSZ".
  *--------------------------------------------------------------------------*/
 static int cbor_put_ts(uint8_t *buf, size_t *pos, size_t len, uint32_t unix_secs)
 {
-    /* Stub: emit fixed-format ISO-8601 text from epoch. 32 bytes enough. */
+    time_t t = (time_t)unix_secs;
+    struct tm tm;
+    gmtime_r(&t, &tm);
     char ts[32];
-    int n = snprintf(ts, sizeof(ts), "%u", (unsigned int)unix_secs);
-    if (n < 0 || (size_t)n >= sizeof(ts)) return -1;
+    size_t n = strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", &tm);
+    if (n == 0 || n >= sizeof(ts)) return -1;
     return rvt_cbor_append_text(buf, pos, len, ts);
+}
+
+/*--------------------------------------------------------------------------
+ * Consciousness ACVPU -> CBOR text string.
+ *--------------------------------------------------------------------------*/
+static const char *acvpu_str(uint8_t acvpu)
+{
+    switch (acvpu) {
+    case RVT_ACVPU_ALERT:      return "ALERT";
+    case RVT_ACVPU_CONFUSION:  return "CONFUSION";
+    case RVT_ACVPU_VOICE:      return "VOICE";
+    case RVT_ACVPU_PAIN:       return "PAIN";
+    case RVT_ACVPU_UNRESPONSIVE: return "UNRESPONSIVE";
+    default:                   return "ALERT";
+    }
+}
+
+/*--------------------------------------------------------------------------
+ * Triage tier -> CBOR text string.
+ *--------------------------------------------------------------------------*/
+static const char *tier_str(int8_t tier)
+{
+    switch (tier) {
+    case RVT_TIER_GREEN:  return "GREEN";
+    case RVT_TIER_YELLOW: return "YELLOW";
+    case RVT_TIER_RED:    return "RED";
+    default:              return "GREEN";
+    }
+}
+
+/*--------------------------------------------------------------------------
+ * BP source -> CBOR text string.
+ *--------------------------------------------------------------------------*/
+static const char *bp_source_str(uint8_t src)
+{
+    return (src == RVT_BP_SOURCE_MANUAL) ? "MANUAL_CUFF_ENTRY" : "BLE_GATT_0x1810";
 }
 
 /*--------------------------------------------------------------------------
@@ -154,9 +202,9 @@ int rvt_cbor_encode_encounter(const ActiveEncounter_t *enc,
         if (rvt_cbor_append_text(out, &pos, out_len, "respiratory_rate_bpm") != 0) return -1;
         if (rvt_cbor_append_int(out, &pos, out_len, v->rr_bpm) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "supplemental_oxygen") != 0) return -1;
-        if (rvt_cbor_append_uint(out, &pos, out_len, v->supplemental_o2 ? 1 : 0) != 0) return -1;
+        if (cbor_put_bool(out, &pos, out_len, v->supplemental_o2 != 0) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "consciousness_acvpu") != 0) return -1;
-        if (rvt_cbor_append_uint(out, &pos, out_len, v->acvpu) != 0) return -1;
+        if (rvt_cbor_append_text(out, &pos, out_len, acvpu_str(v->acvpu)) != 0) return -1;
     }
     /* 7. news2_total_score */
     if (rvt_cbor_append_text(out, &pos, out_len, "news2_total_score") != 0) return -1;
@@ -172,10 +220,10 @@ int rvt_cbor_encode_encounter(const ActiveEncounter_t *enc,
     if (cbor_put_uuid(out, &pos, out_len, &enc->ruleset_id) != 0) return -1;
     /* 11. triage_tier */
     if (rvt_cbor_append_text(out, &pos, out_len, "triage_tier") != 0) return -1;
-    if (rvt_cbor_append_uint(out, &pos, out_len, enc->vitals.triage_tier) != 0) return -1;
+    if (rvt_cbor_append_text(out, &pos, out_len, tier_str(enc->vitals.triage_tier)) != 0) return -1;
     /* 12. vitals (map) */
     if (rvt_cbor_append_text(out, &pos, out_len, "vitals") != 0) return -1;
-    if (rvt_cbor_append_map_header(out, &pos, out_len, 7) != 0) return -1;
+    if (rvt_cbor_append_map_header(out, &pos, out_len, 8) != 0) return -1;
     {
         const VitalsFrame_t *v = &enc->vitals;
         if (rvt_cbor_append_text(out, &pos, out_len, "spo2_pct") != 0) return -1;
@@ -189,7 +237,7 @@ int rvt_cbor_encode_encounter(const ActiveEncounter_t *enc,
         if (rvt_cbor_append_text(out, &pos, out_len, "diastolic_bp_mmhg") != 0) return -1;
         if (rvt_cbor_append_int(out, &pos, out_len, v->diastolic_bp) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "bp_source") != 0) return -1;
-        if (rvt_cbor_append_text(out, &pos, out_len, "BLE_GATT_0x1810") != 0) return -1;
+        if (rvt_cbor_append_text(out, &pos, out_len, bp_source_str(v->bp_source)) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "signal_quality_idx") != 0) return -1;
         if (rvt_cbor_append_uint(out, &pos, out_len, v->signal_quality) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "measured_at") != 0) return -1;

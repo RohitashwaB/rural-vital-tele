@@ -5,6 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*--------------------------------------------------------------------------
  * SJF scheduler — pure C, static-array min-heap, no malloc. Host-testable.
  * Mirrors Section 6.3 of the command.
@@ -70,5 +74,9 @@ void rvt_sjf_stats(char *buf, size_t buf_len);
 
 /* Seed burst estimate for a job type (us). */
 void rvt_sjf_seed_burst(rvt_sjf_job_type_t type, uint32_t burst_us);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* RVT_SJF_H */

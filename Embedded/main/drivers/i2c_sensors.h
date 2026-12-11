@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*--------------------------------------------------------------------------
  * 400 kHz I2C master driver for MAX30102 (0x57), MLX90614 (0x5A), DS3231 (0x68).
  * GPIO ISR (MAX30102 INT) uses vTaskNotifyGiveFromISR to wake SensorTask.
@@ -27,7 +31,7 @@ typedef struct {
     uint32_t unix_seconds;        /* BCD -> Unix */
 } ds3231_sample_t;
 
-/* Initialize I2C master at 400 kHz. */
+/* Initialize I2C master at 400 kHz (SIM_SENSORS=1 skips real I2C). */
 esp_err_t rvt_i2c_sensors_init(void);
 
 /* Read one MAX30102 FIFO sample (blocking, < 2 ms at 400 kHz). */
@@ -44,5 +48,19 @@ esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify);
 
 /* Deinitialize I2C bus. */
 esp_err_t rvt_i2c_sensors_deinit(void);
+
+/*--------------------------------------------------------------------------
+ * SIM vital simulation (SIM_SENSORS=1 only).
+ * Produces all 6 vitals: BP, SpO2, temperature, glucose, ECG, pulse.
+ *--------------------------------------------------------------------------*/
+esp_err_t rvt_sim_read_vitals(VitalsFrame_t *vitals);
+esp_err_t rvt_sim_read_glucose(int16_t *glucose_mg_dl);
+esp_err_t rvt_sim_read_ecg(int8_t *hr_bpm, bool *leads_off, bool *irregular_rhythm,
+                           uint8_t *waveform_sha256_8);
+esp_err_t rvt_sim_read_pulse(int8_t *hr_bpm, bool *available);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* RVT_I2C_SENSORS_H */

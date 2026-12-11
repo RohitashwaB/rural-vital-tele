@@ -41,7 +41,17 @@
 #define RVT_CHR_MANUAL_INPUTS 0xFFE5
 #define RVT_CHR_TRIAGE_RESULT 0xFFE6
 #define RVT_CHR_CARD_WRITE   0xFFE7
-#define RVT_CHR_RULES_WRITE  0xFFE8
+#define RVT_CHR_RULES_WRITE   0xFFE8
+#define RVT_CHR_ECG_STREAM    0xFFE9
+#define RVT_CHR_GLUCOSE_INPUT 0xFFEA
+#define RVT_CHR_BP_EXTRA      0xFFEB
+#define RVT_CHR_ECG_STATUS    0xFFEC
+#define RVT_CHR_AUX_ALERTS    0xFFED
+#define RVT_CHR_SELF_TEST     0xFFEE
+
+/* BP source enum (matches backend vitals.bp_source enum). */
+#define RVT_BP_SOURCE_BLE_GATT   0  /* "BLE_GATT_0x1810" */
+#define RVT_BP_SOURCE_MANUAL     1  /* "MANUAL_CUFF_ENTRY" */
 
 /*--------------------------------------------------------------------------
  * Fixed-size opaque identifiers (16-byte UUID raw form).
@@ -98,8 +108,9 @@ typedef struct {
     int16_t   body_temp_c_x10;    /* MLX90614 * 10 */
     int16_t   systolic_bp;        /* mmHg (BLE cuff or manual) */
     int16_t   diastolic_bp;       /* mmHg */
-    uint8_t   signal_quality;     /* 0..100 */
-    int8_t    rr_bpm;             /* respiratory rate */
+    uint8_t      signal_quality;     /* 0..100 */
+    uint8_t      bp_source;          /* 0=BLE_GATT_0x1810, 1=MANUAL_CUFF_ENTRY */
+    int8_t       rr_bpm;             /* respiratory rate */
     int8_t    supplemental_o2;    /* 0/1 */
     uint8_t   acvpu;              /* Consciousness enum */
     int8_t    news2_subscore[5];  /* RR, SpO2, SBP, Temp, AVPU, Consciousness */
@@ -144,8 +155,9 @@ typedef struct {
     int16_t      body_temp_c_x10;
     int16_t      systolic_bp;
     int16_t      diastolic_bp;
-    uint8_t      signal_quality;
-    int8_t       rr_bpm;
+    uint8_t      signal_quality;     /* 0..100 */
+    uint8_t      bp_source;          /* 0=BLE_GATT_0x1810, 1=MANUAL_CUFF_ENTRY */
+    int8_t       rr_bpm;             /* respiratory rate */
     uint8_t      supplemental_o2;
     uint8_t      acvpu;
     int8_t       news2_total;
