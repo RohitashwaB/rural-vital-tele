@@ -257,10 +257,20 @@ def main():
         fail(f"unexpected rejected/retry: {counts}")
 
     # Read-back field match.
-    r = requests.get(f"{BASE}/sync/pull", params={"since": "0", "limit": 20},
-                     headers={"Authorization": f"Bearer {chw_token}"}, timeout=20)
-    r.raise_for_status()
-    pulls = (r.json().get("data") or {}).get("encounters", [])
+    pulls = []
+    since_seq = 0
+    while True:
+        r = requests.get(f"{BASE}/sync/pull", params={"since": str(since_seq), "limit": 100},
+                         headers={"Authorization": f"Bearer {chw_token}"}, timeout=20)
+        r.raise_for_status()
+        batch = (r.json().get("data") or {}).get("encounters", [])
+        pulls.extend(batch)
+        if len(batch) < 100:
+            break
+        seqs = [int(e["sync_seq"]) for e in batch if "sync_seq" in e]
+        if not seqs or max(seqs) <= since_seq:
+            break
+        since_seq = max(seqs)
     by_id = {e["encounter_id"]: e for e in pulls}
     for it in items:
         e = by_id.get(it["encounter_id"])

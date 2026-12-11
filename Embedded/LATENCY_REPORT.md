@@ -32,5 +32,3 @@ Baseline (160 MHz, no ECP fixed-point, 10 ms poll) vs. Pass 1 (240 MHz + CONFIG_
 - run_all.sh: FAIL=0 (SYSTEM IN CHECK)
 - L0 native tests: 5/5 passed
 - Canonical CBOR <= 384 bytes preserved; ES256 signing preserved; NEWS2 semantics unchanged.
-EOF
-echo done
