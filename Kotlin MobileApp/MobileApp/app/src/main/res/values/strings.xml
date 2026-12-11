@@ -1,0 +1,5 @@
+<resources>
+<string name="app_name">Rural Vitals</string>
+<string name="role_caregiver">Caregiver</string><string name="role_doctor">Doctor</string><string name="role_patient">Patient</string>
+<string name="demo_mode_notice">Demo mode — no backend or real patient data</string>
+</resources>
