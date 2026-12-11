@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/home/rohit/rural-vital-tele/Embedded"
+    "cmake.sourceDirectory": "/home/rohit/rural-vital-tele/Embedded",
+    "java.configuration.updateBuildConfiguration": "automatic"
 }
