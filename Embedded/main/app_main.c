@@ -11,7 +11,9 @@
 #include "esp_system.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "nvs_flash.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -192,38 +194,159 @@ static void rvt_enter_deep_sleep(void)
 }
 
 /*--------------------------------------------------------------------------
- * Encounter identity (fixed UUIDs).
+ * Provisioning (NVS namespace rvt_prov) + encounter context.
+ * device_id/hw_serial: written by CLI `provision` after the backend
+ * enrollment assigns device_id (see docs/PROVISIONING.md).
+ * patient/chw/facility/ruleset: CLI `ctx` for now; the phone writes the
+ * same NVS keys in F2. The private scalar lives in the signer (rvt_keys).
+ *--------------------------------------------------------------------------*/
+#define RVT_PROV_NS        "rvt_prov"
+#define RVT_PROV_DEVICE_ID "device_id"
+#define RVT_PROV_HW_SERIAL "hw_serial"
+#define RVT_PROV_PATIENT   "patient_id"
+#define RVT_PROV_CHW       "chw_user_id"
+#define RVT_PROV_FACILITY  "facility_id"
+#define RVT_PROV_RULESET   "ruleset_id"
+
+static rvt_uuid_t g_device_id;     /* zero until provisioned */
+static char       g_hw_serial[64]; /* empty until provisioned */
+static rvt_uuid_t g_ctx_patient;
+static rvt_uuid_t g_ctx_chw;
+static rvt_uuid_t g_ctx_facility;
+static rvt_uuid_t g_ctx_ruleset;
+static bool       g_ctx_set = false;
+
+static ActiveEncounter_t g_last_signed;
+static bool              g_last_signed_valid = false;
+
+static int rvt_hex_val(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool rvt_parse_uuid(const char *s, rvt_uuid_t *out)
+{
+    if (!s || !out) return false;
+    char hex[33];
+    int hi = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p == '-') continue;
+        if (hi >= 32) return false;
+        hex[hi++] = *p;
+    }
+    if (hi != 32) return false;
+    for (int i = 0; i < RVT_UUID_LEN; i++) {
+        int a = rvt_hex_val(hex[2 * i]);
+        int b = rvt_hex_val(hex[2 * i + 1]);
+        if (a < 0 || b < 0) return false;
+        out->bytes[i] = (uint8_t)((a << 4) | b);
+    }
+    return true;
+}
+
+static void rvt_format_uuid(const rvt_uuid_t *u, char *out, size_t len)
+{
+    const uint8_t *b = u->bytes;
+    snprintf(out, len,
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+             "%02x%02x%02x%02x%02x%02x",
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+}
+
+static void rvt_fresh_uuidv4(rvt_uuid_t *out)
+{
+    esp_fill_random(out->bytes, RVT_UUID_LEN);
+    out->bytes[6] = (uint8_t)((out->bytes[6] & 0x0F) | 0x40); /* version 4 */
+    out->bytes[8] = (uint8_t)((out->bytes[8] & 0x3F) | 0x80); /* variant */
+}
+
+static bool rvt_prov_write_blob(const char *key, const void *data, size_t len)
+{
+    nvs_handle_t h;
+    if (nvs_open(RVT_PROV_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_set_blob(h, key, data, len);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+static bool rvt_prov_read_blob(const char *key, void *data, size_t len)
+{
+    nvs_handle_t h;
+    if (nvs_open(RVT_PROV_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    size_t sz = len;
+    esp_err_t err = nvs_get_blob(h, key, data, &sz);
+    nvs_close(h);
+    return err == ESP_OK && sz == len;
+}
+
+static bool rvt_prov_write_str(const char *key, const char *s)
+{
+    nvs_handle_t h;
+    if (nvs_open(RVT_PROV_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_set_str(h, key, s);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+static bool rvt_prov_read_str(const char *key, char *out, size_t len)
+{
+    nvs_handle_t h;
+    out[0] = 0;
+    if (nvs_open(RVT_PROV_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    size_t sz = len;
+    esp_err_t err = nvs_get_str(h, key, out, &sz);
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+static void rvt_prov_load(void)
+{
+    memset(&g_device_id, 0, sizeof(g_device_id));
+    memset(&g_ctx_patient, 0, sizeof(g_ctx_patient));
+    memset(&g_ctx_chw, 0, sizeof(g_ctx_chw));
+    memset(&g_ctx_facility, 0, sizeof(g_ctx_facility));
+    memset(&g_ctx_ruleset, 0, sizeof(g_ctx_ruleset));
+    g_hw_serial[0] = 0;
+
+    rvt_prov_read_blob(RVT_PROV_DEVICE_ID, g_device_id.bytes, RVT_UUID_LEN);
+    rvt_prov_read_str(RVT_PROV_HW_SERIAL, g_hw_serial, sizeof(g_hw_serial));
+    bool p = rvt_prov_read_blob(RVT_PROV_PATIENT, g_ctx_patient.bytes,
+                                RVT_UUID_LEN);
+    bool c = rvt_prov_read_blob(RVT_PROV_CHW, g_ctx_chw.bytes, RVT_UUID_LEN);
+    bool f = rvt_prov_read_blob(RVT_PROV_FACILITY, g_ctx_facility.bytes,
+                                RVT_UUID_LEN);
+    bool r = rvt_prov_read_blob(RVT_PROV_RULESET, g_ctx_ruleset.bytes,
+                                RVT_UUID_LEN);
+    g_ctx_set = p && c && f && r;
+
+    char dev_uuid[37];
+    rvt_format_uuid(&g_device_id, dev_uuid, sizeof(dev_uuid));
+    ESP_LOGI(TAG, "provisioning: device_id=%s hw_serial=%s ctx_set=%d",
+             dev_uuid, g_hw_serial[0] ? g_hw_serial : "(none)", g_ctx_set);
+}
+
+/*--------------------------------------------------------------------------
+ * Encounter identity: fresh UUIDv4 per encounter; device_id from NVS
+ * provisioning; patient/chw/facility/ruleset from the CLI ctx context.
  *--------------------------------------------------------------------------*/
 static void rvt_fill_ids(ActiveEncounter_t *enc)
 {
     static const uint8_t nil_uuid[RVT_UUID_LEN] = {0};
-    static const uint8_t enc_uuid[RVT_UUID_LEN] = {
-        0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,
-        0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11};
-    static const uint8_t pat_uuid[RVT_UUID_LEN] = {
-        0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22,
-        0x22,0x22,0x22,0x22,0x22,0x22,0x22,0x22};
-    static const uint8_t dev_uuid[RVT_UUID_LEN] = {
-        0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33,
-        0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x33};
-    static const uint8_t fac_uuid[RVT_UUID_LEN] = {
-        0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44,
-        0x44,0x44,0x44,0x44,0x44,0x44,0x44,0x44};
-    static const uint8_t chw_uuid[RVT_UUID_LEN] = {
-        0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,
-        0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
-    static const uint8_t rule_uuid[RVT_UUID_LEN] = {
-        0xf4,0xd9,0x90,0xae,0x53,0xca,0x4f,0x18,
-        0x97,0x79,0x77,0x3d,0xad,0x0d,0xd3,0x5c};
 
-    memcpy(enc->encounter_id.bytes, enc_uuid, RVT_UUID_LEN);
-    memcpy(enc->patient_id.bytes, pat_uuid, RVT_UUID_LEN);
-    memcpy(enc->device_id.bytes, dev_uuid, RVT_UUID_LEN);
-    memcpy(enc->facility_id.bytes, fac_uuid, RVT_UUID_LEN);
-    memcpy(enc->chw_user_id.bytes, chw_uuid, RVT_UUID_LEN);
-    memcpy(enc->ruleset_id.bytes, rule_uuid, RVT_UUID_LEN);
+    rvt_fresh_uuidv4(&enc->encounter_id);
+    enc->patient_id = g_ctx_patient;
+    enc->device_id = g_device_id;
+    enc->facility_id = g_ctx_facility;
+    enc->chw_user_id = g_ctx_chw;
+    enc->ruleset_id = g_ctx_ruleset;
     memcpy(enc->card_id.bytes, nil_uuid, RVT_UUID_LEN);
-    memcpy(enc->vitals.encounter_id.bytes, enc_uuid, RVT_UUID_LEN);
+    enc->vitals.encounter_id = enc->encounter_id;
 }
 
 /*--------------------------------------------------------------------------
@@ -463,6 +586,9 @@ void app_main(void)
         ESP_LOGE(TAG, "ECDSA key init failed; signing disabled");
     }
 
+    /* 9b. Provisioning + encounter context from NVS (rvt_prov). */
+    rvt_prov_load();
+
     /* 10. NVS ring buffer for offline journal + error log */
     rvt_nvs_ring_init();
 
@@ -625,8 +751,16 @@ void rvt_triage_task(void *pv)
             }
             case RVT_JOB_ECDSA_SIGN: {
                 ActiveEncounter_t *enc = (ActiveEncounter_t *)job.payload_ref;
-                rvt_ecdsa_sign_sha256(enc->cbor, enc->sig);
-                enc->signature_verified = 1;
+                bool ok = enc->cbor_len > 0 &&
+                          rvt_ecdsa_sign(enc->cbor, enc->cbor_len, enc->sig);
+                enc->signature_verified = ok ? 1 : 0;
+                if (ok) {
+                    g_last_signed = *enc;
+                    g_last_signed_valid = true;
+                } else {
+                    ESP_LOGE(TAG, "ECDSA sign failed (cbor_len=%u)",
+                             enc->cbor_len);
+                }
                 break;
             }
             case RVT_JOB_JOURNAL_COMMIT: {
@@ -737,7 +871,9 @@ void rvt_supervisor_task(void *pv)
  * UART0 non-blocking CLI task.
  * Commands: status, selftest, scenario <g|y|r|fault>,
  * manual <sbp> <dbp> <hr> <spo2> <temp_x10> <rr> <acvpu> <o2> <glucose>,
- * sched, outbox, panic, help.
+ * sched, outbox, panic, pubkey, dump,
+ * ctx <patient> <chw> <facility> <ruleset>,
+ * provision <device_id> <hardware_serial>, help.
  *--------------------------------------------------------------------------*/
 static void cli_write(const char *s)
 {
@@ -923,12 +1059,136 @@ static void rvt_cli_panic(void)
     cli_write("rvt> ");
 }
 
+static void rvt_cli_pubkey(void)
+{
+    char pem[512];
+    if (!rvt_ecdsa_device_pubkey_pem(pem, sizeof(pem))) {
+        cli_println("pubkey: unavailable (key not ready)");
+    } else {
+        cli_write(pem);
+    }
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_dump(void)
+{
+    if (!g_last_signed_valid) {
+        cli_println("dump: no signed encounter yet");
+        cli_write("rvt> ");
+        return;
+    }
+    char uuid[37];
+    char line[64];
+    char hex[3];
+    rvt_format_uuid(&g_last_signed.encounter_id, uuid, sizeof(uuid));
+    snprintf(line, sizeof(line), "encounter_id=%s", uuid);
+    cli_println(line);
+    cli_write("cbor=");
+    for (uint16_t i = 0; i < g_last_signed.cbor_len; i++) {
+        snprintf(hex, sizeof(hex), "%02x", g_last_signed.cbor[i]);
+        cli_write(hex);
+    }
+    cli_write("\r\n");
+    cli_write("sig=");
+    for (int i = 0; i < RVT_SIG_LEN; i++) {
+        snprintf(hex, sizeof(hex), "%02x", g_last_signed.sig[i]);
+        cli_write(hex);
+    }
+    cli_write("\r\n");
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_ctx_print(void)
+{
+    char line[192];
+    char pu[37], cu[37], fu[37], ru[37];
+    if (!g_ctx_set) {
+        cli_println("ctx: not set");
+        cli_write("rvt> ");
+        return;
+    }
+    rvt_format_uuid(&g_ctx_patient, pu, sizeof(pu));
+    rvt_format_uuid(&g_ctx_chw, cu, sizeof(cu));
+    rvt_format_uuid(&g_ctx_facility, fu, sizeof(fu));
+    rvt_format_uuid(&g_ctx_ruleset, ru, sizeof(ru));
+    snprintf(line, sizeof(line), "ctx patient=%s chw=%s facility=%s ruleset=%s",
+             pu, cu, fu, ru);
+    cli_println(line);
+    cli_write("rvt> ");
+}
+
+static void rvt_cli_ctx(char *args)
+{
+    char p[40], c[40], f[40], r[40];
+    if (!args || sscanf(args, "%39s %39s %39s %39s", p, c, f, r) != 4) {
+        if (args && *args) {
+            cli_println("usage: ctx <patient> <chw> <facility> <ruleset>");
+            cli_write("rvt> ");
+            return;
+        }
+        rvt_cli_ctx_print();
+        return;
+    }
+    rvt_uuid_t up, uc, uf, ur;
+    if (!rvt_parse_uuid(p, &up) || !rvt_parse_uuid(c, &uc) ||
+        !rvt_parse_uuid(f, &uf) || !rvt_parse_uuid(r, &ur)) {
+        cli_println("ctx: invalid uuid");
+        cli_write("rvt> ");
+        return;
+    }
+    g_ctx_patient = up;
+    g_ctx_chw = uc;
+    g_ctx_facility = uf;
+    g_ctx_ruleset = ur;
+    g_ctx_set = rvt_prov_write_blob(RVT_PROV_PATIENT, up.bytes, RVT_UUID_LEN) &&
+                rvt_prov_write_blob(RVT_PROV_CHW, uc.bytes, RVT_UUID_LEN) &&
+                rvt_prov_write_blob(RVT_PROV_FACILITY, uf.bytes, RVT_UUID_LEN) &&
+                rvt_prov_write_blob(RVT_PROV_RULESET, ur.bytes, RVT_UUID_LEN);
+    cli_println(g_ctx_set ? "ctx set" : "ctx set in RAM only (NVS write failed)");
+    rvt_cli_ctx_print();
+}
+
+static void rvt_cli_provision(char *args)
+{
+    char line[192];
+    char du[37];
+    if (!args || !*args) {
+        rvt_format_uuid(&g_device_id, du, sizeof(du));
+        snprintf(line, sizeof(line), "provision device_id=%s hw_serial=%s",
+                 du, g_hw_serial[0] ? g_hw_serial : "(none)");
+        cli_println(line);
+        cli_write("rvt> ");
+        return;
+    }
+    char d[40], serial[64];
+    if (sscanf(args, "%39s %63s", d, serial) != 2) {
+        cli_println("usage: provision <device_id> <hardware_serial>");
+        cli_write("rvt> ");
+        return;
+    }
+    rvt_uuid_t dev;
+    if (!rvt_parse_uuid(d, &dev)) {
+        cli_println("provision: invalid device_id uuid");
+        cli_write("rvt> ");
+        return;
+    }
+    g_device_id = dev;
+    strncpy(g_hw_serial, serial, sizeof(g_hw_serial) - 1);
+    g_hw_serial[sizeof(g_hw_serial) - 1] = 0;
+    bool ok = rvt_prov_write_blob(RVT_PROV_DEVICE_ID, dev.bytes, RVT_UUID_LEN) &&
+              rvt_prov_write_str(RVT_PROV_HW_SERIAL, g_hw_serial);
+    cli_println(ok ? "provisioned" : "provisioned in RAM only (NVS write failed)");
+    cli_write("rvt> ");
+}
+
 static void rvt_cli_dispatch(char *line)
 {
     if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
         cli_println("commands: status selftest scenario <g|y|r|fault> "
                     "manual <sbp> <dbp> <hr> <spo2> <temp_x10> <rr> <acvpu> <o2> <glucose> "
-                    "sched outbox panic help");
+                    "sched outbox panic pubkey dump "
+                    "ctx <patient> <chw> <facility> <ruleset> "
+                    "provision <device_id> <hardware_serial> help");
     } else if (strcmp(line, "status") == 0) {
         rvt_cli_status();
     } else if (strcmp(line, "selftest") == 0) {
@@ -953,6 +1213,18 @@ static void rvt_cli_dispatch(char *line)
         rvt_cli_outbox();
     } else if (strcmp(line, "panic") == 0) {
         rvt_cli_panic();
+    } else if (strcmp(line, "pubkey") == 0) {
+        rvt_cli_pubkey();
+    } else if (strcmp(line, "dump") == 0) {
+        rvt_cli_dump();
+    } else if (strcmp(line, "ctx") == 0) {
+        rvt_cli_ctx(NULL);
+    } else if (strncmp(line, "ctx ", 4) == 0) {
+        rvt_cli_ctx(line + 4);
+    } else if (strcmp(line, "provision") == 0) {
+        rvt_cli_provision(NULL);
+    } else if (strncmp(line, "provision ", 10) == 0) {
+        rvt_cli_provision(line + 10);
     } else if (line[0] == 0) {
         cli_write("rvt> ");
     } else {
@@ -977,7 +1249,7 @@ void rvt_cli_task(void *pv)
     cli_println("rural_vitals_edge CLI ready");
     cli_write("rvt> ");
 
-    char line[128];
+    char line[256];
     int li = 0;
     uint8_t c = 0;
     for (;;) {
