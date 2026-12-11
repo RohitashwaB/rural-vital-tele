@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { checkAuth } from '../../middleware/checkAuth';
 import { validateRequest } from '../../middleware/validateRequest';
 import * as userController from './user.controller';
-import { createUserValidation, listUsersValidation } from './user.validation';
+import { createUserValidation, listUsersValidation, toggleUserStatusValidation } from './user.validation';
 
 const router = Router();
 
@@ -17,9 +17,16 @@ router.post(
 
 router.get(
   '/users',
-  checkAuth('ADMIN'),
+  checkAuth('ADMIN', 'DOCTOR'),
   validateRequest(listUsersValidation),
   userController.listUsers,
+);
+
+router.patch(
+  '/users/:id/status',
+  checkAuth('ADMIN'),
+  validateRequest(toggleUserStatusValidation),
+  userController.toggleUserStatus,
 );
 
 router.get('/facilities', checkAuth(), userController.listFacilities);

@@ -12,7 +12,10 @@ import { RapidRxForm } from '@/components/form/rapid-rx-form';
 import { useReferralDetail, useUpdateReferral } from '@/hooks/referral.hooks';
 import { useCurrentUser } from '@/hooks/auth.hooks';
 import { useSmsTemplates, useDispatchSms } from '@/hooks/sms.hooks';
+import { userApi, facilityApi } from '@/api';
+import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
+import type { User, Facility } from '@/types';
 
 const tierBadgeVariant = (tier: string) =>
   tier === 'RED' ? 'news2-red' : tier === 'YELLOW' ? 'news2-yellow' : 'news2-green';
@@ -44,9 +47,28 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
   const [overrideTier, setOverrideTier] = useState<'RED' | 'YELLOW' | 'GREEN' | ''>('');
   const [overrideReason, setOverrideReason] = useState('');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [assignmentAlert, setAssignmentAlert] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [reassignModalOpen, setReassignModalOpen] = useState(false);
+  const [reassignDoctorId, setReassignDoctorId] = useState('');
+  const [reassignFacilityId, setReassignFacilityId] = useState('');
+  const [reassignReason, setReassignReason] = useState('');
+
+  const { data: doctorsData } = useQuery({
+    queryKey: ['users', { role: 'DOCTOR' }],
+    queryFn: () => userApi.listUsers({ role: 'DOCTOR', limit: 100 }),
+  });
+
+  const { data: facilitiesData } = useQuery({
+    queryKey: ['facilities'],
+    queryFn: () => facilityApi.listFacilities(),
+  });
+
+  const doctors: User[] = doctorsData ?? [];
+  const facilities: Facility[] = facilitiesData ?? [];
 
   useEffect(() => {
-    void params.then(setResolvedParams);
+    const resolved = typeof (params as { then?: unknown })?.then === 'function' ? (params as unknown as Promise<{ referralId: string }>) : Promise.resolve(params as unknown as { referralId: string });
+    void resolved.then(setResolvedParams);
   }, [params]);
 
   const { user } = useCurrentUser();
@@ -57,27 +79,52 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
 
   const r = referral;
 
+  // Reset doctor selection when the target facility changes so mismatched
+  // (doctor, facility) pairs cannot be submitted.
+  useEffect(() => {
+    setReassignDoctorId('');
+  }, [reassignFacilityId]);
+
   const handleAction = async (
     action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL',
   ) => {
     if (!r) return;
     setActionLoading(action);
+    setAssignmentAlert(null);
     try {
       const data: {
         action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
         assignedDoctorId?: string;
+        toFacilityId?: string;
         effectiveTier?: 'RED' | 'YELLOW' | 'GREEN';
         overrideReason?: string;
+        reason?: string;
       } = { action };
       if (action === 'ASSIGN' && user?.userId) data.assignedDoctorId = user.userId;
-      if (action === 'REASSIGN' && user?.userId) data.assignedDoctorId = user.userId;
+      if (action === 'REASSIGN' && reassignDoctorId) data.assignedDoctorId = reassignDoctorId;
+      if (action === 'REASSIGN' && reassignFacilityId) data.toFacilityId = reassignFacilityId;
+      if (action === 'REASSIGN' && reassignReason.trim()) data.reason = reassignReason.trim();
       if (action === 'OVERRIDE_TIER' && overrideTier) {
         data.effectiveTier = overrideTier;
         data.overrideReason = overrideReason.trim();
       }
       await updateReferralMutation.mutateAsync({ id: r.referralId, data });
-    } catch (e) {
-      console.error('Referral action failed:', e);
+      setAssignmentAlert({
+        type: 'success',
+        message: action === 'REASSIGN' ? 'Referral reassigned successfully.' : 'Referral assigned to you.',
+      });
+      if (action === 'REASSIGN') {
+        setReassignModalOpen(false);
+        setReassignDoctorId('');
+        setReassignFacilityId('');
+        setReassignReason('');
+      }
+    } catch (e: unknown) {
+      const err = e as { message?: string };
+      setAssignmentAlert({
+        type: 'error',
+        message: err?.message ?? `Failed to ${action.toLowerCase()} referral`,
+      });
     } finally {
       setActionLoading(null);
     }
@@ -90,6 +137,34 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
       </div>
     );
   }
+
+  // Target facility for reassignment: selected facility, else the referral's current target.
+  const targetFacilityId = reassignFacilityId || r.toFacility.facilityId;
+  const targetFacility = facilities.find((f) => f.facilityId === targetFacilityId);
+  const targetFacilityName = targetFacility?.name ?? 'Unassigned facility';
+  const isTransferringFacility = !!reassignFacilityId;
+
+  // Defensive facility-id read: backend may return snake_case `facility_id`,
+  // camelCase `facilityId`, or nested `facility.id`.
+  function getDoctorFacilityId(doctor: User): string | null {
+    return (
+      (doctor as { facility_id?: string }).facility_id ??
+      doctor.facilityId ??
+      (doctor as { facility?: { id?: string } | null }).facility?.id ??
+      null
+    );
+  }
+
+  // Filter doctors to the target facility. Exclude the currently assigned doctor
+  // only when there is at least one *other* doctor at that facility (otherwise
+  // this is a facility-only transfer with no doctor to pick).
+  const doctorsAtTarget = doctors.filter((d) => getDoctorFacilityId(d) === targetFacilityId);
+  const assignedDoctorId = r.assignedDoctorId;
+  const hasOtherDoctor = doctorsAtTarget.some((d) => d.userId !== assignedDoctorId);
+
+  const eligibleDoctors = hasOtherDoctor
+    ? doctorsAtTarget.filter((d) => d.userId !== assignedDoctorId)
+    : [];
 
   const vitals = r.vitals;
   const spo2 = vitals?.spo2_pct;
@@ -114,9 +189,9 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
   ];
 
   return (
-    <div className="flex flex-col gap-gutter-lg">
+    <div className="flex flex-col gap-gutter-lg print:hidden">
       {/* Persistent Top Referral Header Bar */}
-      <header className="bg-surface-lowest border-b border-outline sticky top-0 z-30">
+      <header className="bg-surface-lowest border-b border-outline relative z-10">
         <div className="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
           <div className="flex flex-wrap items-center gap-gutter-md">
             <Link
@@ -204,7 +279,9 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
 
             {r.overrideReason && (
               <div className="bg-warning-container border border-warning-accent rounded-md p-gutter-md">
-                <p className="font-label text-label-md text-on-warning-container mb-gutter-xs">Tier Override Reason</p>
+                <p className="font-label text-label-md text-on-warning-container mb-gutter-xs">
+                  {r.status === 'REASSIGNED' ? 'Reassignment Reason' : 'Clinical / Handoff Reason'}
+                </p>
                 <p className="text-body-md text-on-warning-container">{r.overrideReason}</p>
               </div>
             )}
@@ -268,6 +345,24 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
 
             <div className="border-b border-outline pb-gutter-md flex flex-col gap-gutter-sm">
               <p className="font-label text-label-md text-on-surface-variant">Case Assignment</p>
+              {assignmentAlert && (
+                <div
+                  className={cn(
+                    'p-gutter-md rounded-md font-label text-label-md flex items-center gap-gutter-sm gap-gutter-md',
+                    assignmentAlert.type === 'success'
+                      ? 'bg-success-container border border-primary text-on-success-container'
+                      : 'bg-danger-container border border-danger text-on-danger-container',
+                  )}
+                  role="alert"
+                >
+                  {assignmentAlert.type === 'success' ? (
+                    <CheckCircle className="h-5 w-5" />
+                  ) : (
+                    <XCircle className="h-5 w-5" />
+                  )}
+                  {assignmentAlert.message}
+                </div>
+              )}
               <div className="flex flex-col sm:flex-row gap-gutter-sm">
                 <Button
                   variant={r.status === 'OPEN' ? 'primary' : 'secondary'}
@@ -281,7 +376,7 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
                 <Button
                   variant="secondary"
                   className="flex-1"
-                  onClick={() => void handleAction('REASSIGN')}
+                  onClick={() => setReassignModalOpen(true)}
                   disabled={actionLoading === 'REASSIGN' || r.status === 'COMPLETED' || r.status === 'CANCELLED'}
                 >
                   {actionLoading === 'REASSIGN' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ArrowRightLeft className="h-4 w-4 mr-2" />}
@@ -374,21 +469,26 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
 
       {/* Rapid Rx Modal */}
       {rxOpen && (
-        <div className="fixed inset-0 z-50 bg-on-surface/50 flex items-start justify-center overflow-y-auto p-gutter-lg">
-          <div className="bg-surface w-full max-w-3xl rounded-lg border border-outline p-gutter-xl flex flex-col gap-gutter-lg my-8">
-            <header className="flex items-center justify-between gap-gutter-md">
-              <h2 className="font-headline text-headline-md text-on-surface">Rapid Prescription — {r.patient.fullName}</h2>
-              <Button variant="ghost" size="icon" onClick={() => setRxOpen(false)} aria-label="Close">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto print:hidden">
+          <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-8">
+            <header className="shrink-0 border-b px-6 py-4 flex items-center justify-between gap-gutter-md print:hidden">
+              <h2 className="font-headline text-headline-md text-on-surface print:hidden">Rapid Prescription — {r.patient.fullName}</h2>
+              <Button variant="ghost" size="icon" onClick={() => setRxOpen(false)} aria-label="Close" className="print:hidden">
                 <XCircle className="h-5 w-5" />
               </Button>
             </header>
-            <RapidRxForm
-              encounterId={r.encounterId}
-              patientId={r.patientId}
-              referralId={r.referralId}
-              smsConsent={false}
-              onClose={() => setRxOpen(false)}
-            />
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+              <RapidRxForm
+                encounterId={r.encounterId}
+                patientId={r.patientId}
+                patientName={r.patient.fullName}
+                patientAge={r.patient.ageYears}
+                patientSex={r.patient.sex}
+                referralId={r.referralId}
+                smsConsent={false}
+                onClose={() => setRxOpen(false)}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -401,9 +501,92 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
         patientId={r.patientId}
         referralId={r.referralId}
         onDispatch={async (data) => {
-          await dispatchSms.mutateAsync(data);
+          await dispatchSms.mutateAsync({
+            patientId: r.patientId,
+            encounterId: r.encounterId,
+            templateCode: data.templateCode,
+            language: data.language,
+          });
         }}
       />
+
+      {/* Reassign Modal */}
+      {reassignModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto print:hidden">
+          <div className="w-full max-w-md bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden my-8 flex flex-col">
+            <header className="bg-surface-lowest border-b border-outline px-6 py-4 flex items-center justify-between gap-gutter-md">
+              <h2 className="font-title text-title-lg text-on-surface">Reassign Referral</h2>
+              <Button variant="ghost" size="icon" onClick={() => setReassignModalOpen(false)} aria-label="Close">
+                <XCircle className="h-5 w-5" />
+              </Button>
+            </header>
+            <div className="p-6 space-y-gutter-lg">
+              <div className="flex flex-col gap-gutter-xs">
+                <label className="font-label text-label-md text-on-surface-variant">Assign To Doctor</label>
+                <select
+                  value={reassignDoctorId}
+                  onChange={(e) => setReassignDoctorId(e.target.value)}
+                  className={inputClass}
+                  disabled={eligibleDoctors.length === 0}
+                >
+                  <option value="">Select a doctor…</option>
+                  {eligibleDoctors.map((doctor) => (
+                    <option key={doctor.userId} value={doctor.userId}>
+                      {doctor.fullName} — {doctor.facilityName ?? 'Unassigned'}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-on-surface-variant mt-gutter-xs">
+                  {targetFacilityName} · {eligibleDoctors.length} doctor{eligibleDoctors.length === 1 ? '' : 's'} available{!hasOtherDoctor ? ' — facility-only transfer' : ''}
+                </p>
+              </div>
+              <div className="flex flex-col gap-gutter-xs">
+                <label className="font-label text-label-md text-on-surface-variant">Reassign To Facility</label>
+                <select
+                  value={reassignFacilityId}
+                  onChange={(e) => setReassignFacilityId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Keep current facility</option>
+                  {facilities.map((facility) => (
+                    <option key={facility.facilityId} value={facility.facilityId}>
+                      {facility.name} ({facility.tierLevel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-gutter-xs">
+                <label className="font-label text-label-md text-on-surface-variant">Handoff Note (optional)</label>
+                <textarea
+                  rows={3}
+                  value={reassignReason}
+                  onChange={(e) => setReassignReason(e.target.value)}
+                  placeholder="Reason for reassignment…"
+                  className="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-gutter-md">
+                <Button type="button" variant="outline" onClick={() => setReassignModalOpen(false)} className="print:hidden">
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => void handleAction('REASSIGN')}
+                  disabled={
+                    actionLoading === 'REASSIGN' ||
+                    (isTransferringFacility ? !reassignFacilityId : !reassignDoctorId)
+                  }
+                  className="print:hidden"
+                >
+                  {actionLoading === 'REASSIGN' ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ArrowRightLeft className="h-4 w-4 mr-2" />}
+                  Confirm Reassign
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

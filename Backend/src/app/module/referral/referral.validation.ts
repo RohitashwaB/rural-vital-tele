@@ -33,6 +33,8 @@ export const updateReferralValidation = {
     .object({
       action: z.enum(['ASSIGN', 'REASSIGN', 'MARK_SEEN', 'OVERRIDE_TIER', 'COMPLETE', 'CANCEL']),
       assigned_doctor_id: z.string().uuid().optional(),
+      to_facility_id: z.string().uuid().optional(),
+      reason: z.string().trim().min(3).max(500).optional(),
       effective_tier: tierEnum.optional(),
       override_reason: z.string().trim().min(3).max(500).optional(),
     })

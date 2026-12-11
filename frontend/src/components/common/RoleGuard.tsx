@@ -13,14 +13,18 @@ interface RoleGuardProps {
 }
 
 export function RoleGuard({ children, allowedRoles, fallback }: RoleGuardProps) {
-  const { isLoading, hasAccess } = useRequireAuth(allowedRoles);
+  const { user, isLoading, hasAccess } = useRequireAuth(allowedRoles);
   const router = useRouter();
 
   useEffect(() => {
-    if (!isLoading && !hasAccess) {
-      router.push('/unauthorized');
+    if (!isLoading) {
+      if (!user) {
+        router.push('/login');
+      } else if (!hasAccess) {
+        router.push('/unauthorized');
+      }
     }
-  }, [isLoading, hasAccess, router]);
+  }, [isLoading, user, hasAccess, router]);
 
   if (isLoading) {
     return (

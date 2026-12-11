@@ -48,7 +48,7 @@ export default function AdminOverviewPage() {
   const dbConnected = (health?.database ?? '').toLowerCase() === 'connected' || (health?.database ?? '').toLowerCase() === 'up';
   const redisConnected = (health?.redis ?? '').toLowerCase() === 'connected' || (health?.redis ?? '').toLowerCase() === 'operational' || (health?.redis ?? '').toLowerCase() === 'up';
 
-  const facilities = (facilitiesData?.data ?? []);
+  const facilities = facilitiesData ?? [];
   const tierOrder = ['VILLAGE_CC', 'UNION_SUBCENTRE', 'UPAZILA_UHC', 'DISTRICT_HOSPITAL'];
   const tierLabels: Record<string, string> = {
     VILLAGE_CC: 'Village Community Clinic',

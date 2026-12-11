@@ -55,7 +55,7 @@ export function Drawer({ open, onOpenChange, children, title, description, posit
       />
       <div
         className={cn(
-          'fixed inset-y-0 z-50 flex w-full bg-slate-800 border-l border-slate-700 shadow-xl animate-slide-in',
+          'fixed inset-y-0 z-50 flex w-full flex-col bg-white border-l border-slate-200 shadow-xl animate-slide-in',
           positions[position],
           sizes[size]
         )}
@@ -64,7 +64,7 @@ export function Drawer({ open, onOpenChange, children, title, description, posit
         {(title || description) && (
           <div className="flex items-start justify-between p-6 border-b border-slate-700">
             <div>
-              {title && <h2 className="text-lg font-semibold text-white">{title}</h2>}
+              {title && <h2 className="text-lg font-semibold text-slate-900">{title}</h2>}
               {description && <p className="text-sm text-slate-400 mt-1">{description}</p>}
             </div>
             <button

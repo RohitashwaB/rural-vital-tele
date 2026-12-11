@@ -1,0 +1,5 @@
+<resources>
+<string name="app_name">রুরাল ভাইটালস</string>
+<string name="role_caregiver">স্বাস্থ্যকর্মী</string><string name="role_doctor">চিকিৎসক</string><string name="role_patient">রোগী</string>
+<string name="demo_mode_notice">ডেমো মোড — কোনো ব্যাকএন্ড বা বাস্তব রোগীর তথ্য নেই</string>
+</resources>

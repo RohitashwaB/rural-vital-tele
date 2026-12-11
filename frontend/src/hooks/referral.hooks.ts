@@ -30,11 +30,12 @@ export function useReferralDetail(id: string) {
 export function useUpdateReferral() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL'; assignedDoctorId?: string; effectiveTier?: 'RED' | 'YELLOW' | 'GREEN'; overrideReason?: string } }) =>
+    mutationFn: ({ id, data }: { id: string; data: { action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL'; assignedDoctorId?: string; toFacilityId?: string; effectiveTier?: 'RED' | 'YELLOW' | 'GREEN'; overrideReason?: string; reason?: string } }) =>
       referralApi.updateReferral(id, data),
     onSuccess: (_, { id }) => {
       void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
       void queryClient.invalidateQueries({ queryKey: ['referral', id] });
+      void queryClient.invalidateQueries({ queryKey: ['referrals'] });
     },
   });
 }
