@@ -106,3 +106,78 @@ Generated: 2026-12-11T10:42:25Z
 
 TOTAL: PASS=2 FAIL=0 SKIP=1
 SYSTEM IN CHECK
+## F2 Step 1 — NimBLE start order (single init, cfg sync/reset cb, services before host task, advertising in sync_cb only, name via ble_svc_gap_device_name_set, service UUID advertised, re-advertise on disconnect/failed-connect with params+cb, MTU 247 + 7.5-15 ms interval) — host-tested (compile only), untested on board
+Attempt 1 failed: `REC_TARGET_MTU undeclared` in gap_event_handler (define was below its use); moved define to file top. Attempt 2 `pio run -e esp32_sim`:
+```
+RAM:   [==        ]  23.6% (used 77376 bytes from 327680 bytes)
+Flash: [======    ]  57.9% (used 606701 bytes from 1048576 bytes)
+======================== [SUCCESS] Took 246.51 seconds ========================
+Environment    Status    Duration
+-------------  --------  ------------
+esp32_sim      SUCCESS   00:04:06.513
+========================= 1 succeeded in 00:04:06.513 =========================
+```
+
+## F2 Step 2 — Characteristics 0xFFE1..0xFFF0 (struct-sized buffers, static_assert, exact-length writes -> ATT error, all writes forwarded to handler) — host-tested (compile only), untested on board
+Same `pio run -e esp32_sim` build as Step 1 (attempt 2 after REC_TARGET_MTU fix):
+```
+RAM:   [==        ]  23.6% (used 77376 bytes from 327680 bytes)
+Flash: [======    ]  57.9% (used 606701 bytes from 1048576 bytes)
+======================== [SUCCESS] Took 246.51 seconds ========================
+Environment    Status    Duration
+-------------  --------  ------------
+esp32_sim      SUCCESS   00:04:06.513
+========================= 1 succeeded in 00:04:06.513 =========================
+```
+
+## F2 Step 3 — Record transfer 0xFFE7 (pid write -> INDICATE chunks [seq][flags]+payload, MTU-sized, fallback 20 B; payload [status][extra?][len u16] cbor||sig64) — host-tested (compile only), untested on board
+Same `pio run -e esp32_sim` build as Step 1 (attempt 2 after REC_TARGET_MTU fix):
+```
+RAM:   [==        ]  23.6% (used 77376 bytes from 327680 bytes)
+Flash: [======    ]  57.9% (used 606701 bytes from 1048576 bytes)
+======================== [SUCCESS] Took 246.51 seconds ========================
+Environment    Status    Duration
+-------------  --------  ------------
+esp32_sim      SUCCESS   00:04:06.513
+========================= 1 succeeded in 00:04:06.513 =========================
+```
+
+## F2 Step 6 — Host test chunker/reassembler (random lengths, MTU 23/100/247) — host-tested
+Attempts: (1) C11 `_Static_assert` rejected in C++ TU -> portable `RVT_STATIC_ASSERT` macro in system_contracts.h; (2) pio merges test/*.cpp into one binary -> registered chunker tests in the existing Unity main; (3) raw random payloads correctly rejected by reassembler header validation -> raw chunker verified by manual concat, reassembler only on valid record payloads. Attempt 4 `pio test -e native`:
+```
+test/test_news2_and_contract.cpp:477: test_chunker_random_lengths_and_mtus	[PASSED]
+test/test_news2_and_contract.cpp:478: test_build_payload_and_parse	[PASSED]
+test/test_news2_and_contract.cpp:479: test_reassembler_rejects_bad_seq_and_truncation	[PASSED]
+test/test_news2_and_contract.cpp:480: test_chunk_capacity_fallback	[PASSED]
+--------------------- native:* [PASSED] Took 1.63 seconds ---------------------
+================== 9 test cases: 9 succeeded in 00:00:01.630 ==================
+```
+
+## F2 Step 4 — docs/PHONE_CONTRACT.md (UUIDs 16b+128b, layouts, sequence, status table, host-encoder dumps) — host-tested
+`tools/host_encoder.c` built against real wire structs + chunker; dumps inserted verbatim (not hand-typed); two runs byte-identical:
+```
+$ gcc -std=c11 -Wall -Wextra -DRVT_NATIVE_HOST=1 -Imain -Imain/include -Iinclude tools/host_encoder.c main/ble/record_chunker.c -o /tmp/host_encoder && /tmp/host_encoder
+0xFFE1 DeviceInfo len=19 hex=5256542d4445562d30303031010000000100ff
+0xFFE7 payload(status=0x04) len=91 hex=045800a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7000102...
+0xFFE7 chunks mtu=23 chunks=6
+  chunk seq=5 flags=0x01  len=3 hex=05013f
+0xFFE7 chunks mtu=247 chunks=1
+ENCODER-DETERMINISTIC
+UUID-CHECK-DONE
+```
+
+## F2 Step 5 — tools/fake_phone.py (bleak contract flow, 30 s upload retry loop logging each attempt, --dry-run mock) — host-tested (mock), untested on board (no bleak/device here)
+Attempt 1 failed in dry-run: no encounter_id source without cbor2 -> mock default; fixed. Then:
+```
+$ python3 tools/fake_phone.py --dry-run --mock-upload-failures 2 --upload-retry-interval 0.2 --glucose 95 3 0 --bp-extra 72 93 0 0
+[...] fake_phone: upload attempt 1 (...): ERROR mock backend unavailable
+[...] fake_phone: upload attempt 2 (...): ERROR mock backend unavailable
+[...] fake_phone: upload attempt 3 (...): OK
+[...] fake_phone: Ack(22222222-2222-4222-8222-222222222222) written to 0xFFEF; record marked synced on device
+[...] fake_phone: DONE
+[...] fake_phone: mock acked encounter: 22222222222242228222222222222222
+EXIT=0
+$ python3 tools/fake_phone.py --dry-run --mock-mtu 23 ...   (20 B chunks, reassembled OK)
+$ python3 tools/fake_phone.py --dry-run --mock-status 0x10 ...  -> missing_vitals bitmask=0x05 (no upload, no Ack)
+$ python3 tools/fake_phone.py                                  -> SKIPPED (bleak unavailable), exit 0
+```

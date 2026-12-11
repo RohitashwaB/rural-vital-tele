@@ -15,6 +15,10 @@ extern "C" {
 }
 
 extern "C" void test_sjf_scheduler(void);
+extern "C" void test_chunker_random_lengths_and_mtus(void);
+extern "C" void test_build_payload_and_parse(void);
+extern "C" void test_reassembler_rejects_bad_seq_and_truncation(void);
+extern "C" void test_chunk_capacity_fallback(void);
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -470,5 +474,9 @@ int main(void) {
     RUN_TEST(test_news2_boundary_sweep);
     RUN_TEST(test_news2_sensor_fault_and_manual_override);
     RUN_TEST(test_cbor_contract_encoding);
+    RUN_TEST(test_chunker_random_lengths_and_mtus);
+    RUN_TEST(test_build_payload_and_parse);
+    RUN_TEST(test_reassembler_rejects_bad_seq_and_truncation);
+    RUN_TEST(test_chunk_capacity_fallback);
     return UNITY_END();
 }

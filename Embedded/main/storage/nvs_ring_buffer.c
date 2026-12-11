@@ -126,6 +126,20 @@ size_t rvt_nvs_ring_read_pending(ActiveEncounter_t *out, size_t max_count)
     return n;
 }
 
+size_t rvt_nvs_ring_pending_count(void)
+{
+    if (!g_nvs_open) rvt_nvs_ring_init();
+    ActiveEncounter_t ring[RVT_RING_RECORDS];
+    size_t sz = sizeof(ring);
+    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_RING, ring, &sz);
+    if (err != ESP_OK) return 0;
+    size_t n = 0;
+    for (int i = 0; i < RVT_RING_RECORDS; i++) {
+        if (ring[i].encounter_id.bytes[0] != 0 && !ring[i].synced) n++;
+    }
+    return n;
+}
+
 /*--------------------------------------------------------------------------
  * Persistent NVS error log: fixed-size entry ring, stored as one blob plus
  * a write index. Oldest entries are evicted when full.

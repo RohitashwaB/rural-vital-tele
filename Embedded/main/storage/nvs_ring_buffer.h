@@ -63,6 +63,9 @@ esp_err_t rvt_nvs_ring_mark_synced(const rvt_uuid_t *encounter_id);
 /* Read all pending (unsynced) encounters into caller buffer. */
 size_t rvt_nvs_ring_read_pending(ActiveEncounter_t *out, size_t max_count);
 
+/* Count pending (unsynced) encounters without copying them out. */
+size_t rvt_nvs_ring_pending_count(void);
+
 /* Append a structured entry to the persistent NVS error log. */
 esp_err_t rvt_nvs_error_log_append(uint8_t subsystem, uint8_t error_code, uint32_t cursor);
 

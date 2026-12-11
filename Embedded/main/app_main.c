@@ -5,6 +5,7 @@
 #include "crypto/cbor_encoder.h"
 #include "crypto/ecdsa_signer.h"
 #include "ble/gatt_triage_service.h"
+#include "ble/record_chunker.h"
 #include "storage/nvs_ring_buffer.h"
 #include "lib/core/sjf.h"
 
@@ -36,6 +37,7 @@ static const char *TAG = "app_main";
 #define RVT_STACK_SZ_NFC      4096
 #define RVT_STACK_SZ_TRIAGE   6144   /* Stage 3: 6 KB for sign + CBOR path */
 #define RVT_STACK_SZ_BLE      4096
+#define RVT_STACK_SZ_REC      8192   /* F2: RecordTask CBOR+sign path */
 #define RVT_STACK_SZ_CLI      4096
 
 #define NET_RETRY_INTERVAL_MS 30000  /* Stage 3: 30 s outbox supervisor */
@@ -48,15 +50,15 @@ static const char *CLI_PROMPT __attribute__((unused)) = "rvt> ";
 static StaticTask_t   tcb_sensor;
 static StaticTask_t   tcb_nfc;
 static StaticTask_t   tcb_triage;
-static StaticTask_t   tcb_ble;
 static StaticTask_t   tcb_supervisor;
+static StaticTask_t   tcb_rec;
 static StaticTask_t   tcb_cli;
 
 static StackType_t    stack_sensor[RVT_STACK_SZ_SENSOR / sizeof(StackType_t)];
 static StackType_t    stack_nfc[RVT_STACK_SZ_NFC / sizeof(StackType_t)];
 static StackType_t    stack_triage[RVT_STACK_SZ_TRIAGE / sizeof(StackType_t)];
-static StackType_t    stack_ble[RVT_STACK_SZ_BLE / sizeof(StackType_t)];
 static StackType_t    stack_supervisor[6144 / sizeof(StackType_t)];
+static StackType_t    stack_rec[RVT_STACK_SZ_REC / sizeof(StackType_t)];
 static StackType_t    stack_cli[RVT_STACK_SZ_CLI / sizeof(StackType_t)];
 
 /* Queues */
@@ -73,6 +75,8 @@ static StaticSemaphore_t  mtx_nvs_cb;
 static SemaphoreHandle_t  mtx_nvs;
 static StaticSemaphore_t  mtx_ble_cb;
 static SemaphoreHandle_t  mtx_ble;
+static StaticSemaphore_t  sem_rec_cb;
+static SemaphoreHandle_t  sem_rec;   /* GATT CardWrite -> RecordTask */
 static StaticSemaphore_t  mtx_enc_cb;
 static SemaphoreHandle_t  mtx_enc;   /* protects the double-buffer slots below */
 
@@ -82,13 +86,18 @@ static EventGroupHandle_t  eg_power;
 #define RVT_EVT_WAKE_SRC_EXT0 (1 << 1)
 
 /*--------------------------------------------------------------------------
- * UTC epoch base: DS3231 if detected, else 1796980000.
- * Updated on every GATT 0xFFE2 TimeSync_t write.
+ * UTC epoch base: DS3231 if detected, else 1796980000. Rebased on every
+ * GATT 0xFFE2 TimeSync write (base value + uptime at rebase time).
  *--------------------------------------------------------------------------*/
 static uint32_t g_rtc_epoch_base = RVT_RTC_EPOCH_DEFAULT;
+static uint64_t g_rtc_base_uptime_us = 0;
+static bool     g_time_synced = false;
 static uint32_t rvt_utc_now(void)
 {
-    return g_rtc_epoch_base + (uint32_t)(esp_timer_get_time() / 1000000ULL);
+    uint64_t now_us = esp_timer_get_time();
+    uint64_t delta_s = (now_us >= g_rtc_base_uptime_us)
+                         ? (now_us - g_rtc_base_uptime_us) / 1000000ULL : 0;
+    return g_rtc_epoch_base + (uint32_t)delta_s;
 }
 
 /*--------------------------------------------------------------------------
@@ -114,6 +123,25 @@ static bool              g_enc_ready[RVT_ENC_SLOTS] = {false, false};
  *--------------------------------------------------------------------------*/
 static VitalsFrame_t g_last_vitals;
 static int16_t       g_last_glucose_mg_dl = -1;
+
+/* Phone-supplied inputs (0xFFE5/0xFFEA/0xFFEB), applied at lock/CardWrite. */
+static RvtWireManualInputs_t g_pend_manual;
+static bool                  g_pend_manual_valid = false;
+static RvtWireGlucose_t      g_pend_glucose;
+static bool                  g_pend_glucose_valid = false;
+static RvtWireBpExtra_t      g_pend_bp_extra;
+static bool                  g_pend_bp_extra_valid = false;
+
+/* MeasureControl (0xFFE3) state: 1=start, 2=lock snapshot, 0=reset. */
+static bool          g_measuring = false;
+static VitalsFrame_t g_locked_vitals;
+static bool          g_locked_valid = false;
+
+/* CardWrite (0xFFE7) record prep: filled by the GATT handler running in
+ * the NimBLE host task, consumed by RecordTask (encode+sign off-host). */
+static ActiveEncounter_t g_rec_enc;
+static volatile bool     g_rec_prep_pending = false;
+static bool              g_ecdsa_key_ready = false;
 
 /*--------------------------------------------------------------------------
  * Sensor fault injection (scenario fault / manual fault clear).
@@ -156,7 +184,7 @@ static inline bool rvt_sjf_push_and_notify(uint64_t id, rvt_sjf_job_type_t type,
 void rvt_sensor_task(void *pv);
 void rvt_nfc_task(void *pv);
 void rvt_triage_task(void *pv);
-void rvt_ble_task(void *pv);
+void rvt_record_task(void *pv);
 void rvt_supervisor_task(void *pv);
 void rvt_cli_task(void *pv);
 
@@ -332,6 +360,39 @@ static void rvt_prov_load(void)
 }
 
 /*--------------------------------------------------------------------------
+ * Static GATT characteristics: DeviceInfo (0xFFE1) + SelfTest (0xFFEE).
+ * Self-test bits: 0=DS3231, 1=MAX30102, 2=DS18B20, 3=AD8232 leads OK,
+ * 4=ECDSA key ready, 5=context set, 6=time synced, 7=NFC present.
+ *--------------------------------------------------------------------------*/
+static uint32_t rvt_self_test_mask(void)
+{
+    uint32_t m = 0;
+    if (rvt_sensor_detected_rtc())      m |= 1u << 0;
+    if (rvt_sensor_detected_hr_spo2())  m |= 1u << 1;
+    if (rvt_sensor_detected_temp())     m |= 1u << 2;
+    if (!rvt_sensor_ad8232_leads_off()) m |= 1u << 3;
+    if (g_ecdsa_key_ready)              m |= 1u << 4;
+    if (g_ctx_set)                      m |= 1u << 5;
+    if (g_time_synced)                  m |= 1u << 6;
+#if NFC_ENABLED
+    m |= 1u << 7;
+#endif
+    return m;
+}
+
+static void rvt_setup_static_gatt_chars(void)
+{
+    RvtWireDeviceInfo_t info;
+    memset(&info, 0, sizeof(info));
+    memcpy(info.dev_id, g_device_id.bytes, sizeof(info.dev_id));
+    info.fw_ver[0] = 1; /* firmware 1.0.0 */
+    info.rules_v = 1;   /* NEWS2-BD-1.0.0 */
+    info.batt = 0xFF;   /* no battery gauge fitted: unknown */
+    rvt_gatt_update_device_info(&info);
+    rvt_gatt_set_self_test_mask(rvt_self_test_mask());
+}
+
+/*--------------------------------------------------------------------------
  * Encounter identity: fresh UUIDv4 per encounter; device_id from NVS
  * provisioning; patient/chw/facility/ruleset from the CLI ctx context.
  *--------------------------------------------------------------------------*/
@@ -411,83 +472,246 @@ static void rvt_publish_manual_encounter(const VitalsFrame_t *vitals)
 }
 
 /*--------------------------------------------------------------------------
- * GATT write handler: TimeSync, ManualInputs, Glucose, BP Extra, ACK.
+ * GATT write handler (phone contract, docs/PHONE_CONTRACT.md).
+ * Invoked from the NimBLE host task for every length-valid write; the
+ * GATT layer guarantees len == wire struct size, so no length checks
+ * here. CardWrite only prepares the record; RecordTask encodes, signs,
+ * journals and queues the 0xFFE7 indication transfer.
  *--------------------------------------------------------------------------*/
+static void rvt_apply_pending_inputs(VitalsFrame_t *v)
+{
+    if (g_pend_manual_valid) {
+        v->rr_bpm = (int8_t)g_pend_manual.rr;
+        v->acvpu = g_pend_manual.acvpu;
+        v->supplemental_o2 = g_pend_manual.o2;
+        v->systolic_bp = (int16_t)g_pend_manual.sbp;
+        v->diastolic_bp = (int16_t)g_pend_manual.dbp;
+        v->bp_source = RVT_BP_SOURCE_MANUAL;
+    }
+    /* Glucose/BpExtra are stored + logged; neither has a CBOR field the
+     * backend accepts (see docs/BACKEND_GAPS.md), so they never enter
+     * the signed record. */
+    (void)g_pend_glucose_valid;
+    (void)g_pend_bp_extra_valid;
+    (void)g_measuring;
+}
+
+static void rvt_send_rec_status(uint8_t status, uint8_t extra, bool has_extra)
+{
+    if (!rvt_gatt_send_record(status, extra, has_extra, NULL, 0, NULL)) {
+        ESP_LOGW(TAG, "record status 0x%02x reply dropped (TX slots busy)",
+                 status);
+    }
+}
+
+static uint8_t rvt_missing_vitals_mask(const VitalsFrame_t *v)
+{
+    uint8_t m = 0;
+    if (v->spo2_pct_x10 == 0 || v->hr_bpm_x10 == 0 || v->signal_quality == 0)
+        m |= RVT_REC_MISS_SPO2_HR;
+    if (v->body_temp_c_x10 == 0) m |= RVT_REC_MISS_TEMP;
+    if (v->systolic_bp == 0 || v->diastolic_bp == 0) m |= RVT_REC_MISS_BP;
+    if (v->rr_bpm == 0 && !g_pend_manual_valid) m |= RVT_REC_MISS_RR;
+    return m;
+}
+
+static void rvt_handle_card_write(const uint8_t *pid)
+{
+    if (rvt_gatt_record_busy() || g_rec_prep_pending) {
+        rvt_send_rec_status(RVT_REC_BUSY, 0, false);
+        return;
+    }
+    if (!g_ctx_set) {
+        rvt_send_rec_status(RVT_REC_NO_CONTEXT, 0, false);
+        return;
+    }
+    if (!g_time_synced) {
+        rvt_send_rec_status(RVT_REC_CLOCK_UNSET, 0, false);
+        return;
+    }
+
+    VitalsFrame_t v = g_locked_valid ? g_locked_vitals : g_last_vitals;
+    if (!g_locked_valid) rvt_apply_pending_inputs(&v);
+
+    uint8_t miss = rvt_missing_vitals_mask(&v);
+    if (miss != 0) {
+        rvt_send_rec_status(RVT_REC_MISSING_VITALS, miss, true);
+        return;
+    }
+    if (rvt_nvs_ring_pending_count() >= RVT_RING_RECORDS) {
+        rvt_send_rec_status(RVT_REC_OUTBOX_FULL, 0, false);
+        return;
+    }
+
+    /* The pid written to 0xFFE7 becomes the encounter patient_id. */
+    memcpy(g_ctx_patient.bytes, pid, RVT_UUID_LEN);
+    rvt_prov_write_blob(RVT_PROV_PATIENT, pid, RVT_UUID_LEN);
+
+    ActiveEncounter_t *enc = &g_rec_enc;
+    memset(enc, 0, sizeof(*enc));
+    rvt_fill_ids(enc);
+    enc->recorded_at_rtc = rvt_utc_now();
+    enc->vitals = v;
+    enc->vitals.encounter_id = enc->encounter_id;
+    rvt_news2_result_t news2 = rvt_news2_score(
+        enc->vitals.rr_bpm, (int8_t)(enc->vitals.spo2_pct_x10 / 10),
+        enc->vitals.systolic_bp, enc->vitals.body_temp_c_x10,
+        enc->vitals.acvpu, enc->vitals.supplemental_o2,
+        (int8_t)(enc->vitals.hr_bpm_x10 / 10));
+    enc->vitals.news2_total = news2.total_score;
+    enc->vitals.triage_tier = (int8_t)news2.tier;
+    enc->vitals.triggered_mask = news2.triggered_param_mask;
+    enc->cbor_len = 0;
+    enc->signature_verified = 0;
+    enc->synced = 0;
+
+    g_rec_prep_pending = true;
+    xSemaphoreGive(sem_rec);
+    ESP_LOGI(TAG, "CardWrite: record requested (locked=%d NEWS2=%d tier=%d)",
+             g_locked_valid ? 1 : 0, enc->vitals.news2_total,
+             enc->vitals.triage_tier);
+}
+
+/* RecordTask (Core 0): CBOR -> sign -> outbox append -> 0xFFE7 transfer.
+ * Runs off the NimBLE host task so signing cannot stall BLE events. */
+void rvt_record_task(void *pv)
+{
+    (void)pv;
+    for (;;) {
+        xSemaphoreTake(sem_rec, portMAX_DELAY);
+        g_rec_prep_pending = false;
+        ActiveEncounter_t *enc = &g_rec_enc;
+
+        enc->cbor_len = rvt_cbor_encode_encounter(enc, enc->cbor,
+                                                  sizeof(enc->cbor));
+        if (enc->cbor_len <= 0) {
+            ESP_LOGE(TAG, "CardWrite record: CBOR encode failed");
+            rvt_send_rec_status(RVT_REC_SIGN_FAILED, 0, false);
+            continue;
+        }
+        bool ok = rvt_ecdsa_sign(enc->cbor, enc->cbor_len, enc->sig);
+        enc->signature_verified = ok ? 1 : 0;
+        if (!ok) {
+            ESP_LOGE(TAG, "CardWrite record: ECDSA sign failed");
+            rvt_send_rec_status(RVT_REC_SIGN_FAILED, 0, false);
+            continue;
+        }
+        g_last_signed = *enc;
+        g_last_signed_valid = true;
+        if (rvt_nvs_ring_append_encounter(enc) != ESP_OK) {
+            ESP_LOGE(TAG, "CardWrite record: outbox append failed");
+            rvt_send_rec_status(RVT_REC_OUTBOX_FULL, 0, false);
+            continue;
+        }
+#if NFC_ENABLED
+        const uint8_t status = RVT_REC_OK;
+#else
+        const uint8_t status = RVT_REC_OK_NO_NFC; /* NFC dud: always 0x04 */
+#endif
+        if (!rvt_gatt_send_record(status, 0, false, enc->cbor,
+                                  (uint16_t)enc->cbor_len, enc->sig)) {
+            ESP_LOGW(TAG, "CardWrite record: TX queue failed; encounter "
+                     "stays in outbox for the supervisor/phone retry");
+        }
+    }
+}
+
 static void rvt_gatt_write_handler(uint16_t chr_uuid, const uint8_t *data, uint16_t len)
 {
+    (void)len; /* guaranteed == wire size by the GATT layer */
     switch (chr_uuid) {
-    case 0xFFE2: { /* TimeSync -> update UTC epoch base */
-        TimeSync_t ts;
-        memset(&ts, 0, sizeof(ts));
-        memcpy(&ts, data, len > sizeof(ts) ? sizeof(ts) : len);
-        g_rtc_epoch_base = (uint32_t)ts.utc_epoch;
+    case 0xFFE2: { /* TimeSync: unix_utc u64 LE */
+        uint64_t v = 0;
+        for (int i = 7; i >= 0; i--) v = (v << 8) | data[i];
+        g_rtc_epoch_base = (uint32_t)v;
+        g_rtc_base_uptime_us = esp_timer_get_time();
+        g_time_synced = true;
         ESP_LOGI(TAG, "TimeSync: UTC epoch base = %u", g_rtc_epoch_base);
         break;
     }
-    case 0xFFE5: { /* ManualInputs_t -> manual override encounter */
-        ManualInputs_t mi;
-        memset(&mi, 0, sizeof(mi));
-        memcpy(&mi, data, len > sizeof(mi) ? sizeof(mi) : len);
-        VitalsFrame_t v;
-        memset(&v, 0, sizeof(v));
-        v.systolic_bp = mi.systolic_bp;
-        v.diastolic_bp = mi.diastolic_bp;
-        v.rr_bpm = mi.rr_bpm;
-        v.supplemental_o2 = mi.supplemental_o2;
-        v.acvpu = mi.acvpu;
-        v.spo2_pct_x10 = g_last_vitals.spo2_pct_x10 ? g_last_vitals.spo2_pct_x10 : 960;
-        v.hr_bpm_x10 = g_last_vitals.hr_bpm_x10 ? g_last_vitals.hr_bpm_x10 : 720;
-        v.body_temp_c_x10 = g_last_vitals.body_temp_c_x10 ? g_last_vitals.body_temp_c_x10 : 366;
-        rvt_news2_result_t news2 = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10),
-            v.systolic_bp, v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
-            (int8_t)(v.hr_bpm_x10 / 10));
-        v.news2_total = news2.total_score;
-        v.triage_tier = (int8_t)news2.tier;
-        v.triggered_mask = news2.triggered_param_mask;
-        rvt_publish_manual_encounter(&v);
-        break;
-    }
-    case 0xFFEA: { /* Glucose input: int16 LE mg/dL */
-        if (len >= 2) {
-            g_last_glucose_mg_dl = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
-            ESP_LOGI(TAG, "Glucose override: %d mg/dL", g_last_glucose_mg_dl);
+    case 0xFFE3: { /* MeasureControl: 1=start, 2=lock, 0=reset */
+        uint8_t cmd = data[0];
+        if (cmd == 0x01) {
+            g_measuring = true;
+            ESP_LOGI(TAG, "MeasureControl: start");
+        } else if (cmd == 0x02) {
+            g_locked_vitals = g_last_vitals;
+            rvt_apply_pending_inputs(&g_locked_vitals);
+            g_locked_valid = true;
+            ESP_LOGI(TAG, "MeasureControl: locked (sqi=%u temp_x10=%d)",
+                     g_locked_vitals.signal_quality,
+                     g_locked_vitals.body_temp_c_x10);
+        } else if (cmd == 0x00) {
+            g_measuring = false;
+            g_locked_valid = false;
+            g_pend_manual_valid = false;
+            g_pend_glucose_valid = false;
+            g_pend_bp_extra_valid = false;
+            ESP_LOGI(TAG, "MeasureControl: reset");
+        } else {
+            ESP_LOGW(TAG, "MeasureControl: invalid cmd %u", cmd);
         }
         break;
     }
-    case 0xFFEB: { /* BP extra: sbp u16 LE, dbp u16 LE -> manual cuff entry */
-        if (len >= 4) {
-            VitalsFrame_t v;
-            memset(&v, 0, sizeof(v));
-            v.systolic_bp = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
-            v.diastolic_bp = (int16_t)((uint16_t)data[2] | ((uint16_t)data[3] << 8));
-            v.rr_bpm = g_last_vitals.rr_bpm ? g_last_vitals.rr_bpm : 16;
-            v.spo2_pct_x10 = g_last_vitals.spo2_pct_x10 ? g_last_vitals.spo2_pct_x10 : 960;
-            v.hr_bpm_x10 = g_last_vitals.hr_bpm_x10 ? g_last_vitals.hr_bpm_x10 : 720;
-            v.body_temp_c_x10 = g_last_vitals.body_temp_c_x10 ? g_last_vitals.body_temp_c_x10 : 366;
-            v.supplemental_o2 = g_last_vitals.supplemental_o2;
-            v.acvpu = g_last_vitals.acvpu ? g_last_vitals.acvpu : RVT_ACVPU_ALERT;
-            rvt_news2_result_t news2 = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10),
-                v.systolic_bp, v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
-                (int8_t)(v.hr_bpm_x10 / 10));
-            v.news2_total = news2.total_score;
-            v.triage_tier = (int8_t)news2.tier;
-            v.triggered_mask = news2.triggered_param_mask;
-            rvt_publish_manual_encounter(&v);
-        }
+    case 0xFFE5: { /* ManualInputs: rr, acvpu, o2, sbp, dbp */
+        memcpy(&g_pend_manual, data, sizeof(g_pend_manual));
+        g_pend_manual_valid = true;
+        ESP_LOGI(TAG, "ManualInputs: rr=%u acvpu=%u o2=%u sbp=%u dbp=%u",
+                 g_pend_manual.rr, g_pend_manual.acvpu, g_pend_manual.o2,
+                 g_pend_manual.sbp, g_pend_manual.dbp);
         break;
     }
-    case 0xFFEE: { /* Phone/tablet ACK: mark oldest pending synced */
-        if (len >= 1 && data[0] == 0x01) {
-            ActiveEncounter_t pend[1];
-            if (rvt_nvs_ring_read_pending(pend, 1) == 1) {
-                rvt_nvs_ring_mark_synced(&pend[0].encounter_id);
-                ESP_LOGI(TAG, "ACK received; encounter %02x%02x... marked synced",
-                         pend[0].encounter_id.bytes[0], pend[0].encounter_id.bytes[1]);
-            }
-        }
+    case 0xFFE7: /* CardWrite: pid[16] -> signed record transfer */
+        rvt_handle_card_write(data);
+        break;
+    case 0xFFEA: { /* Glucose: mg_dl u16, ctx, src */
+        memcpy(&g_pend_glucose, data, sizeof(g_pend_glucose));
+        g_pend_glucose_valid = true;
+        g_last_glucose_mg_dl = (int16_t)g_pend_glucose.mg_dl;
+        ESP_LOGI(TAG, "Glucose: %u mg/dL ctx=%u src=%u",
+                 g_pend_glucose.mg_dl, g_pend_glucose.ctx, g_pend_glucose.src);
+        break;
+    }
+    case 0xFFEB: { /* BpExtra: pulse, map, irr, src */
+        memcpy(&g_pend_bp_extra, data, sizeof(g_pend_bp_extra));
+        g_pend_bp_extra_valid = true;
+        ESP_LOGI(TAG, "BpExtra: pulse=%u map=%u irr=%u src=%u",
+                 g_pend_bp_extra.pulse, g_pend_bp_extra.map,
+                 g_pend_bp_extra.irr, g_pend_bp_extra.src);
+        break;
+    }
+    case 0xFFEF: { /* Ack: encounter_id[16] -> synced / out of outbox */
+        rvt_uuid_t id;
+        memcpy(id.bytes, data, RVT_UUID_LEN);
+        esp_err_t err = rvt_nvs_ring_mark_synced(&id);
+        char uuid[37];
+        rvt_format_uuid(&id, uuid, sizeof(uuid));
+        ESP_LOGI(TAG, "Ack: encounter %s %s", uuid,
+                 err == ESP_OK ? "marked synced" : "(not in outbox)");
+        break;
+    }
+    case 0xFFF0: { /* Context: patient/chw/facility/ruleset [16] each */
+        RvtWireContext_t ctx;
+        memcpy(&ctx, data, sizeof(ctx));
+        memcpy(g_ctx_patient.bytes, ctx.patient_id, RVT_UUID_LEN);
+        memcpy(g_ctx_chw.bytes, ctx.chw_user_id, RVT_UUID_LEN);
+        memcpy(g_ctx_facility.bytes, ctx.facility_id, RVT_UUID_LEN);
+        memcpy(g_ctx_ruleset.bytes, ctx.ruleset_id, RVT_UUID_LEN);
+        g_ctx_set = rvt_prov_write_blob(RVT_PROV_PATIENT, ctx.patient_id, RVT_UUID_LEN) &&
+                    rvt_prov_write_blob(RVT_PROV_CHW, ctx.chw_user_id, RVT_UUID_LEN) &&
+                    rvt_prov_write_blob(RVT_PROV_FACILITY, ctx.facility_id, RVT_UUID_LEN) &&
+                    rvt_prov_write_blob(RVT_PROV_RULESET, ctx.ruleset_id, RVT_UUID_LEN);
+        char pu[37], cu[37], fu[37], ru[37];
+        rvt_format_uuid(&g_ctx_patient, pu, sizeof(pu));
+        rvt_format_uuid(&g_ctx_chw, cu, sizeof(cu));
+        rvt_format_uuid(&g_ctx_facility, fu, sizeof(fu));
+        rvt_format_uuid(&g_ctx_ruleset, ru, sizeof(ru));
+        ESP_LOGI(TAG, "Context: patient=%s chw=%s facility=%s ruleset=%s persisted=%d",
+                 pu, cu, fu, ru, g_ctx_set ? 1 : 0);
         break;
     }
     default:
+        ESP_LOGW(TAG, "GATT write: unhandled chr 0x%04x", chr_uuid);
         break;
     }
 }
@@ -536,6 +760,8 @@ void app_main(void)
         ds3231_sample_t rtc;
         if (rvt_ds3231_read_time(&rtc) == ESP_OK) {
             g_rtc_epoch_base = rtc.unix_seconds;
+            g_rtc_base_uptime_us = esp_timer_get_time();
+            g_time_synced = true;
             ESP_LOGI(TAG, "RTC base loaded from DS3231: %u", g_rtc_epoch_base);
         }
     }
@@ -545,6 +771,7 @@ void app_main(void)
     mtx_nvs = xSemaphoreCreateMutexStatic(&mtx_nvs_cb);
     mtx_ble = xSemaphoreCreateMutexStatic(&mtx_ble_cb);
     mtx_enc = xSemaphoreCreateMutexStatic(&mtx_enc_cb);
+    sem_rec = xSemaphoreCreateBinaryStatic(&sem_rec_cb);
     eg_power = xEventGroupCreateStatic(&eg_power_cb);
 
     /* 5. Static queues */
@@ -582,7 +809,8 @@ void app_main(void)
     ESP_LOGI(TAG, "SJF scheduler initialized with SJF_CRITICAL_BYPASS=1");
 
     /* 9. ECDSA P-256 key init (PSA crypto, mbedTLS 3.x) */
-    if (!rvt_ecdsa_device_key_init()) {
+    g_ecdsa_key_ready = rvt_ecdsa_device_key_init();
+    if (!g_ecdsa_key_ready) {
         ESP_LOGE(TAG, "ECDSA key init failed; signing disabled");
     }
 
@@ -592,11 +820,14 @@ void app_main(void)
     /* 10. NVS ring buffer for offline journal + error log */
     rvt_nvs_ring_init();
 
-    /* 11. BLE GATT service 0xFFE0 (chars 0xFFE1-0xFFED) */
+    /* 11. BLE GATT service 0xFFE0 (chars 0xFFE1-0xFFF0). Single NimBLE
+     * init place: the service module (host task inside); advertising
+     * starts in its sync_cb. No second init in any task. */
+    rvt_gatt_set_write_callback(rvt_gatt_write_handler);
+    rvt_setup_static_gatt_chars();
     if (!rvt_gatt_triage_service_init()) {
         ESP_LOGE(TAG, "GATT service init failed; BLE disabled");
     }
-    rvt_gatt_set_write_callback(rvt_gatt_write_handler);
 
     /* 12. Pin tasks to cores. */
     g_sensor_task_handle = xTaskCreateStaticPinnedToCore(
@@ -612,8 +843,8 @@ void app_main(void)
         stack_triage, &tcb_triage, 0);
 
     xTaskCreateStaticPinnedToCore(
-        rvt_ble_task, "BLETask", RVT_STACK_SZ_BLE, NULL, 2,
-        stack_ble, &tcb_ble, 0);
+        rvt_record_task, "RecordTask", RVT_STACK_SZ_REC, NULL, 3,
+        stack_rec, &tcb_rec, 0);
 
     xTaskCreateStaticPinnedToCore(
         rvt_supervisor_task, "SupervisorTask", 6144, NULL, 6,
@@ -775,10 +1006,9 @@ void rvt_triage_task(void *pv)
                 triage.news2_total = enc->vitals.news2_total;
                 triage.triage_tier = enc->vitals.triage_tier;
                 triage.triggered_param_mask = enc->vitals.triggered_mask;
-                bool delivered = rvt_gatt_notify_triage_result(&triage);
-                if (delivered) {
-                    rvt_nvs_ring_mark_synced(&enc->encounter_id);
-                }
+                /* Notify only: records leave the outbox solely on the
+                 * phone Ack (0xFFEF), never on notification delivery. */
+                rvt_gatt_notify_triage_result(&triage);
                 xSemaphoreTake(mtx_enc, portMAX_DELAY);
                 rvt_enc_slot_release(enc);
                 xSemaphoreGive(mtx_enc);
@@ -832,6 +1062,7 @@ void rvt_supervisor_task(void *pv)
     ESP_LOGI(TAG, "SupervisorTask: outbox retry every %d ms", NET_RETRY_INTERVAL_MS);
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_RETRY_INTERVAL_MS));
+        rvt_gatt_set_self_test_mask(rvt_self_test_mask());
         ActiveEncounter_t pend[8];
         size_t n = rvt_nvs_ring_read_pending(pend, 8);
         if (n == 0) continue;
@@ -845,12 +1076,9 @@ void rvt_supervisor_task(void *pv)
             triage.news2_total = pend[i].vitals.news2_total;
             triage.triage_tier = pend[i].vitals.triage_tier;
             triage.triggered_param_mask = pend[i].vitals.triggered_mask;
-            bool ok = rvt_gatt_notify_triage_result(&triage);
-            if (ok) {
-                rvt_nvs_ring_mark_synced(&pend[i].encounter_id);
-            } else {
-                any_pending = true;
-            }
+            /* Re-notify only; synced solely via phone Ack (0xFFEF). */
+            rvt_gatt_notify_triage_result(&triage);
+            any_pending = true;
         }
 
         if (!rvt_gatt_is_connected()) {
@@ -858,11 +1086,8 @@ void rvt_supervisor_task(void *pv)
             ESP_LOGW(TAG, "Supervisor: BLE disconnected, %u pending, cursor=%08lx",
                      (unsigned)n, (unsigned long)cursor);
         } else if (any_pending) {
-            rvt_nvs_error_log_append(RVT_SUBSYS_BLE, RVT_ERR_NO_ACK, cursor);
-            ESP_LOGW(TAG, "Supervisor: %u records still unacked, cursor=%08lx",
+            ESP_LOGI(TAG, "Supervisor: %u records awaiting phone Ack/upload, cursor=%08lx",
                      (unsigned)n, (unsigned long)cursor);
-        } else {
-            ESP_LOGI(TAG, "Supervisor: all %u pending records synced", (unsigned)n);
         }
     }
 }

@@ -64,6 +64,8 @@ typedef int gpio_num_t;
 #define RVT_CHR_ECG_STATUS    0xFFEC
 #define RVT_CHR_AUX_ALERTS    0xFFED
 #define RVT_CHR_SELF_TEST     0xFFEE
+#define RVT_CHR_ACK           0xFFEF
+#define RVT_CHR_CONTEXT       0xFFF0
 
 /* BP source enum (matches backend vitals.bp_source enum). */
 #define RVT_BP_SOURCE_BLE_GATT   0  /* "BLE_GATT_0x1810" */
@@ -181,6 +183,112 @@ typedef struct {
     uint16_t     triggered_mask;
     uint8_t      pad[2];
 } __attribute__((packed)) VitalsFrame_t;
+
+/*--------------------------------------------------------------------------
+ * Wire structs <-> GATT characteristics (service 0xFFE0).
+ * These are the exact on-the-wire layouts of docs/PHONE_CONTRACT.md.
+ * All multi-byte fields are little-endian (packed, ESP32/host LE).
+ * Every GATT write must be exactly sizeof(wire struct) bytes.
+ *--------------------------------------------------------------------------*/
+typedef struct {           /* 0xFFE1 READ (19 B) */
+    uint8_t   dev_id[12];  /* first 12 bytes of device_id UUID */
+    uint8_t   fw_ver[4];   /* major, minor, patch, reserved */
+    uint16_t  rules_v;     /* NEWS2 ruleset version (1 = NEWS2-BD-1.0.0) */
+    uint8_t   batt;        /* percent 0..100, 0xFF = unknown */
+} __attribute__((packed)) RvtWireDeviceInfo_t;
+
+typedef struct {           /* 0xFFE2 WRITE (8 B) */
+    uint64_t  unix_utc;
+} __attribute__((packed)) RvtWireTimeSync_t;
+
+typedef struct {           /* 0xFFE3 WRITE (1 B): 1=start, 2=lock, 0=reset */
+    uint8_t   cmd;
+} __attribute__((packed)) RvtWireMeasureControl_t;
+
+typedef struct {           /* 0xFFE4 NOTIFY (5 B, no BP) */
+    uint8_t   spo2;        /* percent 0..100 */
+    uint8_t   hr;          /* bpm whole */
+    uint16_t  temp_x10;    /* deg C * 10 */
+    uint8_t   sqi;         /* signal quality 0..100 */
+} __attribute__((packed)) RvtWireLiveVitals_t;
+
+typedef struct {           /* 0xFFE5 WRITE (7 B) */
+    uint8_t   rr;          /* breaths/min */
+    uint8_t   acvpu;       /* RVT_ACVPU_* enum */
+    uint8_t   o2;          /* supplemental oxygen 0/1 */
+    uint16_t  sbp;
+    uint16_t  dbp;
+} __attribute__((packed)) RvtWireManualInputs_t;
+
+typedef struct {           /* 0xFFE6 NOTIFY/READ (4 B) */
+    uint8_t   score;       /* NEWS2 total */
+    uint8_t   tier;        /* ASCII 'G' | 'Y' | 'R' */
+    uint16_t  triggers;    /* triggered NEWS2 param bitmask (LE) */
+} __attribute__((packed)) RvtWireTriageResult_t;
+
+typedef struct {           /* 0xFFE9 NOTIFY (42 B, shell until F4) */
+    uint16_t  seq;
+    int16_t   samples[20];
+} __attribute__((packed)) RvtWireEcgStream_t;
+
+typedef struct {           /* 0xFFEA WRITE (4 B) */
+    uint16_t  mg_dl;
+    uint8_t   ctx;         /* 0 fasting, 1 pre-meal, 2 post-meal, 3 random */
+    uint8_t   src;         /* 0 manual, 1 BLE meter, 2 UART */
+} __attribute__((packed)) RvtWireGlucose_t;
+
+typedef struct {           /* 0xFFEB WRITE (4 B) */
+    uint8_t   pulse;       /* cuff pulse bpm */
+    uint8_t   map;         /* mean arterial pressure mmHg */
+    uint8_t   irr;         /* irregular heartbeat flag 0/1 */
+    uint8_t   src;         /* 0 manual, 1 bridge, 2 native */
+} __attribute__((packed)) RvtWireBpExtra_t;
+
+typedef struct {           /* 0xFFEC READ/NOTIFY (4 B) */
+    uint8_t   leads_off;
+    uint8_t   ecg_hr;      /* bpm whole */
+    uint8_t   rhythm;      /* 0 regular, 1 irregular, 2 noisy */
+    uint8_t   ecg_sqi;     /* 0..100 */
+} __attribute__((packed)) RvtWireEcgStatus_t;
+
+typedef struct {           /* 0xFFED READ/NOTIFY (2 B) */
+    uint16_t  alerts;
+} __attribute__((packed)) RvtWireAuxAlerts_t;
+
+typedef struct {           /* 0xFFEE READ (4 B) */
+    uint32_t  bitmask;     /* see docs/PHONE_CONTRACT.md self-test bits */
+} __attribute__((packed)) RvtWireSelfTest_t;
+
+typedef struct {           /* 0xFFEF WRITE (16 B) */
+    uint8_t   encounter_id[RVT_UUID_LEN];
+} __attribute__((packed)) RvtWireAck_t;
+
+typedef struct {           /* 0xFFF0 WRITE (64 B) */
+    uint8_t   patient_id[RVT_UUID_LEN];
+    uint8_t   chw_user_id[RVT_UUID_LEN];
+    uint8_t   facility_id[RVT_UUID_LEN];
+    uint8_t   ruleset_id[RVT_UUID_LEN];
+} __attribute__((packed)) RvtWireContext_t;
+
+#ifdef __cplusplus
+#define RVT_STATIC_ASSERT(expr_, msg_) static_assert(expr_, msg_)
+#else
+#define RVT_STATIC_ASSERT(expr_, msg_) _Static_assert(expr_, msg_)
+#endif
+RVT_STATIC_ASSERT(sizeof(RvtWireDeviceInfo_t) == 19, "DeviceInfo wire must be 19 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireTimeSync_t) == 8, "TimeSync wire must be 8 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireMeasureControl_t) == 1, "MeasureControl wire must be 1 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireLiveVitals_t) == 5, "LiveVitals wire must be 5 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireManualInputs_t) == 7, "ManualInputs wire must be 7 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireTriageResult_t) == 4, "TriageResult wire must be 4 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireEcgStream_t) == 42, "EcgStream wire must be 42 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireGlucose_t) == 4, "Glucose wire must be 4 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireBpExtra_t) == 4, "BpExtra wire must be 4 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireEcgStatus_t) == 4, "EcgStatus wire must be 4 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireAuxAlerts_t) == 2, "AuxAlerts wire must be 2 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireSelfTest_t) == 4, "SelfTest wire must be 4 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireAck_t) == 16, "Ack wire must be 16 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireContext_t) == 64, "Context wire must be 64 B");
 
 /*--------------------------------------------------------------------------
  * ActiveEncounter_t  (in-flight encounter state persisted to NVS ring)
