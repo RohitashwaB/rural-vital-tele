@@ -1,0 +1,196 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HCW Mobile — Personal &amp; Doctor Info</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[884px] antialiased" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="min-h-[884px] flex flex-col max-w-md mx-auto" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Green Top Bar + Two-Tab Switcher (Shell Parity) -->
+    <header class="bg-primary text-on-primary p-gutter-md flex flex-col gap-gutter-sm sticky top-0 z-30">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex flex-col">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-primary-container">Kodalkati CC · CHW Nasrin</span>
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-primary">HCW Workspace</h1>
+        </div>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-primary-container text-on-primary-container rounded-full font-mono text-mono-sm shrink-0">
+          Online · 0 Outbox
+        </span>
+      </div>
+
+      <nav aria-label="HCW Navigation" class="grid grid-cols-2 gap-gutter-sm">
+        <a href="#workspace" class="inline-flex items-center justify-center min-h-14 px-gutter-sm bg-secondary text-on-secondary rounded font-label text-label-md text-center">
+          Clinic Workspace
+        </a>
+        <a href="#profile" aria-current="page" class="inline-flex items-center justify-center min-h-14 px-gutter-sm bg-surface-lowest text-primary rounded font-label text-label-md text-center">
+          Personal &amp; Doctor
+        </a>
+      </nav>
+    </header>
+
+    <main class="flex-1 p-gutter-md flex flex-col gap-gutter-card">
+
+      <!-- 1. CHW / Nurse Identity & Shift -->
+      <section aria-labelledby="chw-id-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h2 id="chw-id-heading" data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Nasrin Akter</h2>
+          <span class="px-gutter-sm py-gutter-xs bg-primary-container text-on-primary-container rounded-full font-label text-label-md">CHW / Nurse</span>
+        </div>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">ID: RVT-CHW-0145 · Shift: 08:00–16:00</span>
+        <div class="grid grid-cols-2 gap-gutter-sm pt-gutter-xs border-t border-outline">
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Patients Routed</span>
+            <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-primary tabular-nums">14 Today</span>
+          </div>
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Rx / Reports</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">GET /prescriptions</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Clarified Doctor Handoff Mode -->
+      <section aria-labelledby="doctor-mode-heading" class="bg-primary-container border border-primary rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h2 id="doctor-mode-heading" data-design-text-token="title-md" class="font-title text-title-md text-on-primary-container">Doctor Handoff Mode</h2>
+          <span class="px-gutter-sm py-gutter-xs bg-surface-lowest text-primary border border-primary rounded-full font-label text-label-md">ROLE: DOCTOR</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-gutter-sm">
+          <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-14 px-gutter-md bg-primary text-on-primary rounded font-label text-label-lg hover:bg-secondary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">badge</span>
+            <span>Enter Doctor NFC Code</span>
+          </button>
+          <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-14 px-gutter-md bg-surface-lowest text-primary border border-primary rounded font-label text-label-lg hover:bg-secondary-container">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">list_alt</span>
+            <span>View Doctor Patient Roll</span>
+          </button>
+        </div>
+
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-primary-container">
+          GET /api/v1/referrals (RED → YELLOW → GREEN)
+        </span>
+      </section>
+
+      <!-- 3. Message to Admin -->
+      <section aria-labelledby="hcw-admin-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <h2 id="hcw-admin-heading" data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Message to Admin</h2>
+        <textarea rows="2" placeholder="Hardware / NFC kit or supply request..." class="p-gutter-sm bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md"></textarea>
+        <button type="button" class="w-full min-h-12 px-gutter-md bg-surface-container text-on-surface border border-outline rounded font-label text-label-md hover:bg-primary-container">
+          Send to Admin
+        </button>
+      </section>
+
+      <!-- 4. Logout -->
+      <button type="button" class="w-full inline-flex items-center justify-center min-h-14 px-gutter-md bg-danger-container text-on-danger-container border border-danger rounded font-label text-label-lg hover:bg-danger hover:text-on-danger">
+        Logout (POST /api/v1/auth/logout)
+      </button>
+
+    </main>
+  </div>
+
+
+</body></html>

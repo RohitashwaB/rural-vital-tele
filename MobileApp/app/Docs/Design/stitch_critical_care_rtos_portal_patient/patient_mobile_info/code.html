@@ -1,0 +1,213 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patient Mobile — Info</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[884px] antialiased" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="min-h-[884px] flex flex-col max-w-md mx-auto" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Green Top Bar (Shell Parity with Diagnosis) -->
+    <header class="bg-primary text-on-primary p-gutter-md flex flex-col gap-gutter-sm sticky top-0 z-30">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex flex-col">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-primary-container">Rural Vitals · Offline Ready</span>
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-primary">Hello, Rahima Begum</h1>
+        </div>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-primary-container text-on-primary-container rounded-full font-label text-label-md shrink-0">
+          <span class="material-symbols-outlined text-label-md" aria-hidden="true">verified</span>
+          <span>Verified</span>
+        </span>
+      </div>
+
+      <!-- Equal-Width Segmented Tab Bar (52px+) -->
+      <nav aria-label="Patient Tabs" class="grid grid-cols-2 gap-gutter-sm">
+        <a href="#diagnosis" class="inline-flex items-center justify-center min-h-14 bg-secondary text-on-secondary rounded font-label text-label-lg">
+          Diagnosis
+        </a>
+        <a href="#info" aria-current="page" class="inline-flex items-center justify-center min-h-14 bg-surface-lowest text-primary rounded font-label text-label-lg">
+          Info
+        </a>
+      </nav>
+    </header>
+
+    <!-- Main Info Content -->
+    <main class="flex-1 p-gutter-md flex flex-col gap-gutter-card">
+
+      <!-- 1. Patient Info Card -->
+      <section aria-labelledby="identity-heading" class="bg-surface-lowest border border-outline border-l-4 border-l-primary rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+        <h2 id="identity-heading" data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Rahima Begum</h2>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Age / Sex</span>
+            <span data-design-text-token="body-md" class="text-body-md text-on-surface">64 yrs · Female</span>
+          </div>
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Blood Group</span>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface">O+</span>
+          </div>
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Home Village</span>
+            <span data-design-text-token="body-md" class="text-body-md text-on-surface">Kodalkati, Rajibpur</span>
+          </div>
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Emergency Contact</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">+8801712994412</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Current State & Care Status -->
+      <section aria-labelledby="care-status-heading" class="bg-danger-container border border-danger rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h2 id="care-status-heading" data-design-text-token="title-md" class="font-title text-title-md text-on-danger-container">Current Care Status</h2>
+          <span class="px-gutter-sm py-gutter-xs bg-danger text-on-danger rounded-full font-mono text-mono-sm tabular-nums">RED · NEWS2: 9</span>
+        </div>
+        <p data-design-text-token="body-md" class="text-body-md text-on-danger-container">
+          Referred to Char Rajibpur UHC · Room 02 (Dr. T. Islam)
+        </p>
+      </section>
+
+      <!-- 3. Current Medications -->
+      <section aria-labelledby="meds-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h2 id="meds-heading" data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Current Medications</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary">RX-4829</span>
+        </div>
+
+        <article class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Azithromycin 500mg</span>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary tabular-nums">1+0+0</span>
+          </div>
+          <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">After Meal · 5 Days · Oral</span>
+        </article>
+
+        <article class="bg-surface-container border border-outline rounded p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Paracetamol 500mg</span>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-primary tabular-nums">1+1+1</span>
+          </div>
+          <span data-design-text-token="body-md" class="text-body-md text-on-surface-variant">After Meal · 5 Days · Oral</span>
+        </article>
+      </section>
+
+      <!-- 4. Smart Card & QR Status -->
+      <section aria-labelledby="card-qr-heading" class="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex items-center justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <h2 id="card-qr-heading" data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Smart Card &amp; QR</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">UID: 04:A8:21:9C:55:10</span>
+          <span class="self-start px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-label text-label-md">ACTIVE</span>
+        </div>
+        <div class="w-20 h-20 rounded bg-surface-container border border-outline flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-display-lg-mobile text-primary" aria-hidden="true">qr_code_2</span>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+
+</body></html>

@@ -1,35 +1,51 @@
 package org.ruralvitals.mobile.di
 
-import android.content.Context
-import androidx.hilt.HiltAndroidApp
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
-import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import org.ruralvitals.mobile.data.config.ServerConfigStore
 import okhttp3.logging.HttpLoggingInterceptor
+import org.ruralvitals.mobile.data.remote.AuthInterceptor
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
+import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    private const val BASE_URL = "http://10.0.2.2:4000/api/v1"
+    private const val BASE_URL = "http://10.0.2.2:4000/api/v1/"
 
     @Provides
-    @ApplicationContext
-    fun provideContext(app: org.ruralvitals.mobile.RuralVitalsApp): Context = app
-
-    @Provides
-    @SingletonComponentScoped
-    fun provideOkHttp(): OkHttpClient {
+    @Singleton
+    fun provideOkHttp(
+        serverConfigStore: ServerConfigStore,authInterceptor: AuthInterceptor): OkHttpClient {
         val logging = HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY)
         return OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val targetBase = serverConfigStore.baseUrl.value.toHttpUrlOrNull()
+                val updated = if (targetBase != null) {
+                    original.newBuilder()
+                        .url(
+                            original.url.newBuilder()
+                                .scheme(targetBase.scheme)
+                                .host(targetBase.host)
+                                .port(targetBase.port)
+                                .build()
+                        )
+                        .build()
+                } else original
+                chain.proceed(updated)
+            }
+            .addInterceptor(authInterceptor)
             .addInterceptor(logging)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -39,11 +55,11 @@ object NetworkModule {
     }
 
     @Provides
-    @SingletonComponentScoped
-    fun provideJson(): Json = Json { ignoreUnknownKeys = true; allowStructuralMapKeys = true }
+    @Singleton
+    fun provideJson(): Json = Json { ignoreUnknownKeys = true; allowStructuredMapKeys = true }
 
     @Provides
-    @SingletonComponentScoped
+    @Singleton
     fun provideRetrofit(
         client: OkHttpClient,
         json: Json
@@ -51,14 +67,12 @@ object NetworkModule {
         return Retrofit.Builder()
             .baseUrl(BASE_URL)
             .client(client)
-            .addConverterFactory(json.asConverterFactory())
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
     }
 
     @Provides
-    @SingletonComponentScoped
+    @Singleton
     fun provideApi(retrofit: Retrofit): RuralVitalsApi =
         retrofit.create(RuralVitalsApi::class.java)
 }
-
-annotation class SingletonComponentScoped

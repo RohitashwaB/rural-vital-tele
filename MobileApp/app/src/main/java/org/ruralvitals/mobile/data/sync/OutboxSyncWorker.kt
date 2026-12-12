@@ -1,62 +1,99 @@
 package org.ruralvitals.mobile.data.sync
 
 import android.content.Context
+import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
+import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
-import androidx.work.hilt.HiltWorker
-import org.ruralvitals.mobile.data.local.AppDatabase
-import org.ruralvitals.mobile.data.remote.RuralVitalsApi
-import org.ruralvitals.mobile.data.remote.SyncPushRequest
-import org.ruralvitals.mobile.data.remote.EncounterSyncItemInput
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
+import org.ruralvitals.mobile.data.local.AppDatabase
+import org.ruralvitals.mobile.data.remote.EncounterSyncItemInput
+import org.ruralvitals.mobile.data.remote.RuralVitalsApi
+import org.ruralvitals.mobile.data.remote.SyncPushRequest
+import org.ruralvitals.mobile.data.repository.OutboxRepository
+import org.ruralvitals.mobile.data.security.AndroidKeystoreDeviceSigner
+import org.ruralvitals.mobile.data.security.SessionTokenStore
 
 @HiltWorker
-class OutboxSyncWorker @Inject constructor(
-    context: Context,
-    workerParams: WorkerParameters,
+class OutboxSyncWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted workerParams: WorkerParameters,
     private val api: RuralVitalsApi,
-    private val db: AppDatabase
+    private val db: AppDatabase,
+    private val outboxRepository: OutboxRepository,
+    private val deviceSigner: AndroidKeystoreDeviceSigner,
+    private val tokenStore: SessionTokenStore
 ) : CoroutineWorker(context, workerParams) {
 
-    override suspend fun doWork(): androidx.work.Result {
+    override suspend fun doWork(): ListenableWorker.Result = withContext(Dispatchers.IO) {
         val pending = db.encounterDao().getPendingBatch(50)
-        if (pending.isEmpty()) return androidx.work.Result.success()
+        var needsRetry = false
 
-        val items = pending.map { enc ->
-            EncounterSyncItemInput(
-                encounterId = enc.encounterId,
-                uuid = enc.encounterId,
-                deviceId = enc.deviceId,
-                cborPayloadB64 = enc.cborPayloadB64,
-                cborB64 = enc.cborPayloadB64,
-                payloadSha256Hex = enc.payloadSha256Hex,
-                ecdsaSigRawHex = enc.ecdsaSigRawHex,
-                sigB64 = null,
-                sigHex = null,
-                recordedAtRtc = enc.recordedAtRtc,
-                rulesetId = enc.rulesetId
-            )
+        if (pending.isNotEmpty()) {
+            val items = pending.map { enc ->
+                EncounterSyncItemInput(
+                    encounterId = enc.encounterId,
+                    uuid = enc.encounterId,
+                    deviceId = enc.deviceId,
+                    cborPayloadB64 = enc.cborPayloadB64,
+                    cborB64 = enc.cborPayloadB64,
+                    payloadSha256Hex = enc.payloadSha256Hex,
+                    ecdsaSigRawHex = enc.ecdsaSigRawHex,
+                    sigB64 = null,
+                    sigHex = enc.ecdsaSigRawHex,
+                    recordedAtRtc = enc.recordedAtRtc,
+                    rulesetId = enc.rulesetId
+                )
+            }
+
+            val clientDeviceUuid = tokenStore.getEnrolledDeviceId() ?: deviceSigner.getHardwareSerial()
+            val response = runCatching {
+                api.syncPush(
+                    SyncPushRequest(
+                        clientDeviceUuid = clientDeviceUuid,
+                        encounters = items
+                    )
+                )
+            }.getOrNull() ?: return@withContext ListenableWorker.Result.retry()
+
+            if (!response.isSuccessful) {
+                return@withContext if (response.code() in 500..599 || response.code() == 429) {
+                    ListenableWorker.Result.retry()
+                } else {
+                    ListenableWorker.Result.failure()
+                }
+            }
+
+            val body = response.body()
+            val allResults = buildList {
+                body?.results?.let(::addAll)
+                body?.accepted?.let(::addAll)
+                body?.duplicate?.let(::addAll)
+                body?.retry?.let(::addAll)
+                body?.rejected?.let(::addAll)
+            }
+
+            allResults.forEach { result ->
+                val id = result.uuid ?: result.encounterId ?: return@forEach
+                when (result.status?.uppercase()) {
+                    "ACCEPTED" -> db.encounterDao().markSynced(id, null)
+                    "DUPLICATE" -> db.encounterDao().markDuplicate(id)
+                    "REJECTED" -> db.encounterDao().markRejected(id)
+                    "RETRY" -> needsRetry = true
+                }
+            }
         }
 
-        val response = api.syncPush(SyncPushRequest(clientDeviceUuid = "android-device", encounters = items))
+        // Pull updated rulesets, JWKS revocations, and referrals
+        outboxRepository.pullServerDeltas()
 
-        return withContext(Dispatchers.IO) {
-            if (response.isSuccessful) {
-                response.body()?.results?.forEach { result ->
-                    val id = result.uuid ?: result.encounterId ?: ""
-                    when (result.status) {
-                        "ACCEPTED" -> db.encounterDao().markSynced(id, result.syncSeq ?: "")
-                        "DUPLICATE" -> db.encounterDao().markDuplicate(id)
-                        "REJECTED" -> db.encounterDao().markRejected(id)
-                        "RETRY" -> {} // leave unsynced for retry with backoff
-                    }
-                }
-                androidx.work.Result.success()
-            } else {
-                androidx.work.Result.failure()
-            }
+        if (needsRetry || db.encounterDao().pendingCount() > 0) {
+            ListenableWorker.Result.retry()
+        } else {
+            ListenableWorker.Result.success()
         }
     }
 

@@ -33,6 +33,7 @@ data class EncounterEntity(
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "cached_jwks")
 data class CachedJwksEntity(
     @PrimaryKey val kid: String,
     val jwkJson: String,
@@ -41,6 +42,7 @@ data class CachedJwksEntity(
     val cachedAtMillis: Long
 )
 
+@Entity(tableName = "cached_ruleset")
 data class CachedRulesetEntity(
     @PrimaryKey val versionTag: String,
     val rulesetJson: String,
@@ -48,6 +50,7 @@ data class CachedRulesetEntity(
     val cachedAtMillis: Long
 )
 
+@Entity(tableName = "sync_cursor")
 data class SyncCursorEntity(
     @PrimaryKey val entityName: String,
     val cursor: String
@@ -80,6 +83,9 @@ interface EncounterDaoRoom {
 
     @Query("SELECT * FROM encounter_outbox WHERE synced = 0 ORDER BY createdAtMillis ASC LIMIT :limit")
     suspend fun getPendingBatch(limit: Int): List<EncounterEntity>
+
+    @Query("SELECT * FROM encounter_outbox WHERE synced = 0 ORDER BY createdAtMillis DESC")
+    fun observeUnsynced(): Flow<List<EncounterEntity>>
 
     @Transaction
     suspend fun markSynced(encounterId: String, syncSeq: String?) {

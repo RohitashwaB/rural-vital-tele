@@ -1,5 +1,7 @@
 package org.ruralvitals.mobile.domain.model
 
+import kotlinx.serialization.Serializable
+
 /** Result of a single sync push item. */
 @Serializable
 data class SyncPushResult(
