@@ -13,7 +13,7 @@ import {
   resolveSmsContent,
 } from '../../utils/smsGateway';
 import type { AuthenticatedUser } from '../../middleware/checkAuth';
-import { encounterPayloadSchema, type EncounterPayloadInput } from './sync.validation';
+import { encounterPayloadSchema, type EncounterPayloadInput, type ListAuditLogsQueryInput } from './sync.validation';
 import type {
   EncounterSyncItem,
   EncounterSyncItemInput,
@@ -881,5 +881,52 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
         }
       : null,
     drug_formulary: formulary,
+  };
+}
+
+export async function listAuditLogs(
+  query: ListAuditLogsQueryInput,
+): Promise<{
+  data: {
+    auditId: string;
+    actorUserId: string;
+    actorRole: string;
+    actionType: string;
+    targetSchema: string;
+    targetTable: string;
+    targetRecordId: string;
+    metadataJsonb: Record<string, unknown> | null;
+    occurredAt: Date;
+  }[];
+  meta: { total: number; page: number; limit: number };
+}> {
+  const where: Record<string, unknown> = {};
+  if (query.role) where.actor_role = query.role;
+  if (query.actionType) where.action_type = query.actionType;
+  if (query.targetTable) where.target_table = query.targetTable;
+
+  const [rows, total] = await prisma.$transaction([
+    prisma.clinicalAuditLog.findMany({
+      where,
+      orderBy: { occurred_at: 'desc' },
+      skip: (query.page - 1) * query.limit,
+      take: query.limit,
+    }),
+    prisma.clinicalAuditLog.count({ where }),
+  ]);
+
+  return {
+    data: rows.map((row) => ({
+      auditId: String(row.audit_id),
+      actorUserId: row.actor_user_id,
+      actorRole: row.actor_role,
+      actionType: row.action_type,
+      targetSchema: row.target_schema,
+      targetTable: row.target_table,
+      targetRecordId: row.target_record_id,
+      metadataJsonb: (row.metadata_jsonb ?? null) as Record<string, unknown> | null,
+      occurredAt: row.occurred_at,
+    })),
+    meta: { total, page: query.page, limit: query.limit },
   };
 }

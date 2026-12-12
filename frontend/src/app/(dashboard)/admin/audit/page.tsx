@@ -7,8 +7,11 @@ import { useAuditLogsQuery } from '@/hooks/admin.hooks';
 import type { AuditLog } from '@/types';
 
 export default function AdminAuditPage() {
-  const { data: auditData } = useAuditLogsQuery();
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'DOCTOR' | 'ADMIN' | 'CAREGIVER'>('ALL');
+
+  const { data: auditData } = useAuditLogsQuery({
+    role: roleFilter === 'ALL' ? undefined : roleFilter,
+  });
 
   const logs = auditData?.data || [];
 
