@@ -4,6 +4,7 @@ import { validateRequest } from '../../middleware/validateRequest';
 import * as syncController from './sync.controller';
 import {
   createEncounterValidation,
+  listAuditLogsValidation,
   pullValidation,
   syncPushValidation,
 } from './sync.validation';
@@ -29,6 +30,13 @@ router.get(
   checkAuth('CAREGIVER', 'DOCTOR', 'ADMIN'),
   validateRequest(pullValidation),
   syncController.pull,
+);
+
+router.get(
+  '/audit/logs',
+  checkAuth('ADMIN'),
+  validateRequest(listAuditLogsValidation),
+  syncController.listAuditLogs,
 );
 
 export const syncRouter = router;

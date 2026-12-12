@@ -3,6 +3,7 @@ import { requireUser } from '../../middleware/checkAuth';
 import { catchAsync } from '../../utils/catchAsync';
 import { sendResponse } from '../../utils/sendResponse';
 import * as syncService from './sync.service';
+import type { ListAuditLogsQueryInput } from './sync.validation';
 
 export const push = catchAsync(async (req: Request, res: Response) => {
   const actor = requireUser(req);
@@ -65,4 +66,14 @@ export const pull = catchAsync(async (req: Request, res: Response) => {
   );
 
   sendResponse(res, { statusCode: 200, message: 'Delta pull completed', data: result });
+});
+
+export const listAuditLogs = catchAsync(async (req: Request, res: Response) => {
+  const query = req.query as unknown as ListAuditLogsQueryInput;
+  const result = await syncService.listAuditLogs(query);
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Audit logs retrieved',
+    data: result,
+  });
 });

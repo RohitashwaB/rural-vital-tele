@@ -87,8 +87,7 @@ export const pullValidation = {
 };
 
 export const encounterPayloadSchema = z
-  .object({
-    encounter_id: z.string().uuid(),
+    .object({
     patient_id: z.string().uuid(),
     card_id: z.string().uuid().nullish(),
     device_id: z.string().uuid(),
@@ -118,3 +117,17 @@ export const encounterPayloadSchema = z
   .passthrough();
 
 export type EncounterPayloadInput = z.infer<typeof encounterPayloadSchema>;
+
+const auditRoleEnum = z.enum(['ADMIN', 'DOCTOR', 'CAREGIVER', 'PATIENT']);
+
+export const listAuditLogsValidation = {
+  query: z.object({
+    role: auditRoleEnum.optional(),
+    actionType: z.string().trim().min(1).max(64).optional(),
+    targetTable: z.string().trim().min(1).max(64).optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  }),
+};
+
+export type ListAuditLogsQueryInput = z.infer<typeof listAuditLogsValidation.query>;
