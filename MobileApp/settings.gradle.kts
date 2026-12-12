@@ -12,3 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "RuralVitalsMobile"
+include(":app")

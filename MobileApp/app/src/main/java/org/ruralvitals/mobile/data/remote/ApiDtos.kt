@@ -1,6 +1,7 @@
 package org.ruralvitals.mobile.data.remote
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /** Generic backend response envelope. */
 @Serializable
@@ -9,7 +10,7 @@ data class ApiEnvelope<T>(
     val statusCode: Int,
     val message: String,
     val data: T?,
-    val meta: Any?
+    val meta: JsonElement?
 )
 
 @Serializable
@@ -107,7 +108,7 @@ data class Jwk(
 data class RulesetView(
     val rulesetId: String?,
     val versionTag: String,
-    val thresholds: Map<String, Any>?,
+    val thresholds: Map<String, JsonElement>?,
     val sha256Digest: String?,
     val adminSignatureB64: String?,
     val isActive: Boolean?,
@@ -178,7 +179,7 @@ data class CardView(
 @Serializable
 data class PatientListResponse(
     val data: List<PatientView>,
-    val meta: Any?
+    val meta: JsonElement?
 )
 
 /** Sync push request envelope (max 50 encounters). */
@@ -267,7 +268,7 @@ data class EncounterPullRow(
     val receivedAtServer: String?,
     val news2TotalScore: Int?,
     val triageTier: String?,
-    val triggeredParams: Any?,
+    val triggeredParams: JsonElement?,
     val payloadSha256Hex: String?,
     val signatureVerified: Boolean?,
     val syncSeq: String?
@@ -278,9 +279,9 @@ data class ReferralView(
     val referralId: String?,
     val encounterId: String?,
     val patientId: String?,
-    val patient: Any?,
-    val fromFacility: Any?,
-    val toFacility: Any?,
+    val patient: JsonElement?,
+    val fromFacility: JsonElement?,
+    val toFacility: JsonElement?,
     val assignedDoctorId: String?,
     val assignedDoctorName: String?,
     val initialTier: String?,
@@ -297,7 +298,7 @@ data class ReferralView(
 @Serializable
 data class ReferralListResponse(
     val data: List<ReferralView>,
-    val meta: Any?
+    val meta: JsonElement?
 )
 
 @Serializable
@@ -319,8 +320,8 @@ data class PrescriptionView(
     val doctorNotes: String?,
     val issuedAt: String?,
     val validUntil: String?,
-    val diagnosis: Any?,
-    val items: List<Any>?,
+    val diagnosis: JsonElement?,
+    val items: List<JsonElement>?,
     val syncSeq: String?
 )
 

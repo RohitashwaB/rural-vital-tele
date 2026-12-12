@@ -1,70 +1,100 @@
 package org.ruralvitals.mobile.data.hardware
 
 import android.content.Context
-import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.annotation.OptIn
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
-import androidx.camera.core.cameraSelector
-import androidx.camera.core.useCases
-import androidx.camera.core.bindToLifecycle
-import com.google.mlkit.vision.barcode.BarcodeScanner
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import com.google.mlkit.vision.barcode.Barcode
-import com.google.mlkit.vision.barcode.BarcodeFormat
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
 
-/** CameraX + ML Kit Base45 QR -> raw CBOR fallback scanner. */
-class QrFallbackScanner private constructor(context: Context) {
-
+@Singleton
+class QrFallbackScanner @Inject constructor(
+    @ApplicationContext private val appContext: Context
+) {
     private val _scanResult = MutableStateFlow<String?>(null)
     val scanResult: StateFlow<String?> = _scanResult.asStateFlow()
 
     private var scanner: BarcodeScanner? = null
 
-    fun initializeScanner() {
-        val options = BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(BarcodeFormat.QR_CODE)
-            .build()
-        scanner = BarcodeScanning.getClient(options)
+    private fun getOrCreateScanner(): BarcodeScanner {
+        return scanner ?: BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+        ).also { scanner = it }
     }
 
-    suspend fun analyzeImage(image: android.media.Image): String? = withContext(Dispatchers.Default) {
-        val inputImage = InputImage.fromMediaImage(image, 0)
-        scanner?.process(inputImage)?.addOnSuccessListener { barcodes ->
-            barcodes.firstOrNull()?.rawValue?.let { value ->
-                _scanResult.value = value
-                return@addOnSuccessListener value
+    fun bindCamera(
+        cameraProvider: ProcessCameraProvider,
+        lifecycleOwner: LifecycleOwner,
+        surfaceProvider: Preview.SurfaceProvider? = null,
+        onQrDecoded: (String) -> Unit
+    ) {
+        val preview = Preview.Builder().build().also {
+            if (surfaceProvider != null) {
+                it.setSurfaceProvider(surfaceProvider)
             }
         }
-        null
+        val analysis = ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+
+        analysis.setAnalyzer(ContextCompat.getMainExecutor(appContext)) { proxy ->
+            processImageProxy(proxy, onQrDecoded)
+        }
+
+        cameraProvider.unbindAll()
+        cameraProvider.bindToLifecycle(
+            lifecycleOwner,
+            CameraSelector.DEFAULT_BACK_CAMERA,
+            preview,
+            analysis
+        )
     }
 
-    fun bindCamera(cameraProvider: ProcessCameraProvider, lifecycleOwner: androidx.lifecycle.LifecycleOwner) {
-        val preview = Preview.Builder().build().also {
-            it.setSurfaceProvider(/* surfaceProvider */ null)
+    @OptIn(ExperimentalGetImage::class)
+    fun processImageProxy(imageProxy: ImageProxy, onQrDecoded: (String) -> Unit) {
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) {
+            imageProxy.close()
+            return
         }
-        val analysis = ImageAnalysis.Builder().build()
-        analysis.setAnalyzer(androidx.camera.core.ImageAnalysis.Builder().build().executor as java.util.concurrent.Executor) { image ->
-            // ImageAnalysis.Analyzer stub
-            image.close()
-        }
-        cameraProvider.bindToLifecycle(lifecycleOwner, androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+        val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+        getOrCreateScanner().process(inputImage)
+            .addOnSuccessListener { barcodes ->
+                val raw = barcodes.firstOrNull()?.rawValue
+                if (!raw.isNullOrBlank() && raw != _scanResult.value) {
+                    _scanResult.value = raw
+                    onQrDecoded(raw)
+                }
+            }
+            .addOnCompleteListener {
+                imageProxy.close()
+            }
+    }
+
+    fun clearResult() {
+        _scanResult.value = null
     }
 
     fun stop() {
         _scanResult.value = null
+        runCatching { scanner?.close() }
         scanner = null
-    }
-
-    companion object {
-        @Volatile private var instance: QrFallbackScanner? = null
-        fun get(context: Context): QrFallbackScanner =
-            instance ?: synchronized(this) { instance ?: QrFallbackScanner(context.applicationContext).also { instance = it } }
     }
 }

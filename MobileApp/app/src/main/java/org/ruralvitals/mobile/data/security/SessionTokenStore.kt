@@ -1,0 +1,152 @@
+package org.ruralvitals.mobile.data.security
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class ClinicalRole {
+    CAREGIVER,
+    DOCTOR;
+
+    companion object {
+        fun fromBackend(raw: String?): ClinicalRole = when (raw?.uppercase()) {
+            "DOCTOR", "PHYSICIAN", "MEDICAL_OFFICER" -> DOCTOR
+            else -> CAREGIVER
+        }
+    }
+}
+
+data class UserSession(
+    val userId: String,
+    val username: String,
+    val fullName: String,
+    val role: ClinicalRole,
+    val facilityId: String?,
+    val facilityName: String?,
+    val bmdcRegNo: String?,
+    val accessToken: String,
+    val refreshToken: String,
+    val lastAuthenticatedAtMillis: Long,
+    val enrolledDeviceId: String?
+)
+
+@Singleton
+class SessionTokenStore @Inject constructor(
+    @ApplicationContext context: Context
+) {
+    companion object {
+        private const val PREFS_NAME = "rural_vitals_secure_session"
+        const val OFFLINE_GRACE_MILLIS = 72L * 60L * 60L * 1000L // 72-hour offline grace window
+
+        private const val KEY_ACCESS_TOKEN = "access_token"
+        private const val KEY_REFRESH_TOKEN = "refresh_token"
+        private const val KEY_USER_ID = "user_id"
+        private const val KEY_USERNAME = "username"
+        private const val KEY_FULL_NAME = "full_name"
+        private const val KEY_ROLE = "role"
+        private const val KEY_FACILITY_ID = "facility_id"
+        private const val KEY_FACILITY_NAME = "facility_name"
+        private const val KEY_BMDC = "bmdc_reg_no"
+        private const val KEY_AUTH_TS = "last_auth_ts"
+        private const val KEY_DEVICE_ID = "enrolled_device_id"
+    }
+
+    private val prefs: SharedPreferences = runCatching {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }.getOrElse {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private val _sessionFlow = MutableStateFlow(readSessionFromPrefs())
+    val sessionFlow: StateFlow<UserSession?> = _sessionFlow.asStateFlow()
+
+    fun getCurrentSession(): UserSession? = _sessionFlow.value
+
+    fun getAccessToken(): String? = prefs.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun getRefreshToken(): String? = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun getEnrolledDeviceId(): String? = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun hasValidOfflineSession(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val session = _sessionFlow.value ?: return false
+        if (session.accessToken.isBlank()) return false
+        return (nowMillis - session.lastAuthenticatedAtMillis) <= OFFLINE_GRACE_MILLIS
+    }
+
+    fun saveSession(session: UserSession) {
+        prefs.edit()
+            .putString(KEY_ACCESS_TOKEN, session.accessToken)
+            .putString(KEY_REFRESH_TOKEN, session.refreshToken)
+            .putString(KEY_USER_ID, session.userId)
+            .putString(KEY_USERNAME, session.username)
+            .putString(KEY_FULL_NAME, session.fullName)
+            .putString(KEY_ROLE, session.role.name)
+            .putString(KEY_FACILITY_ID, session.facilityId)
+            .putString(KEY_FACILITY_NAME, session.facilityName)
+            .putString(KEY_BMDC, session.bmdcRegNo)
+            .putLong(KEY_AUTH_TS, session.lastAuthenticatedAtMillis)
+            .apply()
+        if (!session.enrolledDeviceId.isNullOrBlank()) {
+            prefs.edit().putString(KEY_DEVICE_ID, session.enrolledDeviceId).apply()
+        }
+        _sessionFlow.value = readSessionFromPrefs()
+    }
+
+    fun updateTokens(accessToken: String, refreshToken: String) {
+        prefs.edit()
+            .putString(KEY_ACCESS_TOKEN, accessToken)
+            .putString(KEY_REFRESH_TOKEN, refreshToken)
+            .putLong(KEY_AUTH_TS, System.currentTimeMillis())
+            .apply()
+        _sessionFlow.value = readSessionFromPrefs()
+    }
+
+    fun saveEnrolledDeviceId(deviceId: String) {
+        prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
+        _sessionFlow.value = readSessionFromPrefs()
+    }
+
+    fun clearSession() {
+        val preservedDeviceId = getEnrolledDeviceId()
+        prefs.edit().clear().apply()
+        if (!preservedDeviceId.isNullOrBlank()) {
+            prefs.edit().putString(KEY_DEVICE_ID, preservedDeviceId).apply()
+        }
+        _sessionFlow.value = null
+    }
+
+    private fun readSessionFromPrefs(): UserSession? {
+        val access = prefs.getString(KEY_ACCESS_TOKEN, null) ?: return null
+        val userId = prefs.getString(KEY_USER_ID, null) ?: return null
+        return UserSession(
+            userId = userId,
+            username = prefs.getString(KEY_USERNAME, "") ?: "",
+            fullName = prefs.getString(KEY_FULL_NAME, "") ?: "",
+            role = ClinicalRole.fromBackend(prefs.getString(KEY_ROLE, null)),
+            facilityId = prefs.getString(KEY_FACILITY_ID, null),
+            facilityName = prefs.getString(KEY_FACILITY_NAME, null),
+            bmdcRegNo = prefs.getString(KEY_BMDC, null),
+            accessToken = access,
+            refreshToken = prefs.getString(KEY_REFRESH_TOKEN, "") ?: "",
+            lastAuthenticatedAtMillis = prefs.getLong(KEY_AUTH_TS, 0L),
+            enrolledDeviceId = prefs.getString(KEY_DEVICE_ID, null)
+        )
+    }
+}

@@ -24,7 +24,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@theme/Theme.RuralVitalsMobile"
+        android:theme="@style/Theme.RuralVitalsMobile"
         android:networkSecurityConfig="@xml/network_security_config">
 
         <activity

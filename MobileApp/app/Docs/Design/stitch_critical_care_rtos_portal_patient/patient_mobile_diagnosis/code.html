@@ -1,0 +1,227 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patient Mobile — Diagnosis</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#15803D',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#DCFCE7',
+        'on-primary-container': '#00210A',
+        'secondary': '#436648',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E8F4E5',
+        'on-secondary-container': '#14371D',
+        'surface': '#F6FAF7',
+        'on-surface': '#0F172A',
+        'surface-lowest': '#FFFFFF',
+        'on-surface-lowest': '#0F172A',
+        'surface-container': '#EFF5F0',
+        'on-surface-container': '#0F172A',
+        'surface-variant': '#E2E8F0',
+        'on-surface-variant': '#475569',
+        'outline': '#CBD5E1',
+        'outline-strong': '#94A3B8',
+        'danger': '#DC2626',
+        'on-danger': '#FFFFFF',
+        'danger-container': '#FFEDEA',
+        'on-danger-container': '#93000B',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-accent': '#D97706',
+        'warning-container': '#FFEDE3',
+        'on-warning-container': '#4D2600',
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#00210A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-card': '20px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Archivo"', 'sans-serif'],
+        'headline': ['"Archivo"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Commissioner:wght@400;600;700&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[884px] antialiased" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="min-h-[884px] flex flex-col max-w-md mx-auto" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Green Top Bar -->
+    <header class="bg-primary text-on-primary p-gutter-md flex flex-col gap-gutter-sm sticky top-0 z-30">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex flex-col">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-primary-container">Rural Vitals · Offline Ready</span>
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-on-primary">Hello, Rahima Begum</h1>
+        </div>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-primary-container text-on-primary-container rounded-full font-label text-label-md shrink-0">
+          <span class="material-symbols-outlined text-label-md" aria-hidden="true">verified</span>
+          <span>Verified</span>
+        </span>
+      </div>
+
+      <!-- Equal-Width Segmented Tab Bar (52px+) -->
+      <nav aria-label="Patient Tabs" class="grid grid-cols-2 gap-gutter-sm">
+        <a href="#diagnosis" aria-current="page" class="inline-flex items-center justify-center min-h-14 bg-surface-lowest text-primary rounded font-label text-label-lg">
+          Diagnosis
+        </a>
+        <a href="#info" class="inline-flex items-center justify-center min-h-14 bg-secondary text-on-secondary rounded font-label text-label-lg">
+          Info
+        </a>
+      </nav>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-gutter-md flex flex-col gap-gutter-card">
+
+      <!-- 1. Get Care Now -->
+      <section aria-labelledby="care-now-heading" class="bg-primary-container border border-primary rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-primary-container">NEAREST HEALTHCARE PROVIDER</span>
+          <h2 id="care-now-heading" data-design-text-token="title-lg" class="font-title text-title-lg text-on-primary-container">Char Rajibpur UHC</h2>
+          <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-primary-container tabular-nums">1.8 km · Emergency Open 24/7</p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-gutter-sm">
+          <a href="tel:+8801700000911" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-14 px-gutter-lg bg-primary text-on-primary rounded font-label text-label-lg hover:bg-secondary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">call</span>
+            <span data-design-text-token="label-lg" class="text-label-lg">Call Now</span>
+          </a>
+
+          <button id="home-care-btn" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-14 px-gutter-lg bg-surface-lowest text-primary border border-primary rounded font-label text-label-lg hover:bg-secondary-container">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">home_health</span>
+            <span data-design-text-token="label-lg" class="text-label-lg">Get Care at Home</span>
+          </button>
+        </div>
+
+        <div id="home-care-status" class="hidden bg-surface-lowest border border-primary rounded p-gutter-sm items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">check_circle</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">CHW home visit requested for Kodalkati.</span>
+        </div>
+      </section>
+
+      <!-- 2. History & Triage Records -->
+      <section aria-labelledby="history-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h2 id="history-heading" data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Triage History</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">GET /patients/RVT-88412</span>
+        </div>
+
+        <!-- Encounter 1: RED -->
+        <article class="bg-surface-lowest border border-outline border-l-8 border-l-danger rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">05 Dec 2026</span>
+            <span class="px-gutter-sm py-gutter-xs bg-danger text-on-danger rounded-full font-mono text-mono-sm tabular-nums">RED · NEWS2: 9</span>
+          </header>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-danger tabular-nums">SpO₂ 88% · Temp 39.2°C · BP 96/62</p>
+          <div class="border-t border-outline pt-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="text-body-md text-on-surface">Dx: Pneumonia (J18.9)</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">RX-4829</span>
+          </div>
+        </article>
+
+        <!-- Encounter 2: YELLOW -->
+        <article class="bg-surface-lowest border border-outline border-l-8 border-l-warning-accent rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">14 Oct 2026</span>
+            <span class="px-gutter-sm py-gutter-xs bg-warning-container text-on-warning-container border border-warning-accent rounded-full font-mono text-mono-sm tabular-nums">YELLOW · NEWS2: 5</span>
+          </header>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-warning tabular-nums">SpO₂ 92% · Temp 38.1°C · BP 118/76</p>
+          <div class="border-t border-outline pt-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="text-body-md text-on-surface">Dx: COPD Exacerbation</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-primary tabular-nums">RX-4102</span>
+          </div>
+        </article>
+
+        <!-- Encounter 3: GREEN -->
+        <article class="bg-surface-lowest border border-outline border-l-8 border-l-primary rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">02 Aug 2026</span>
+            <span class="px-gutter-sm py-gutter-xs bg-success-container text-on-success-container border border-primary rounded-full font-mono text-mono-sm tabular-nums">GREEN · NEWS2: 1</span>
+          </header>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant tabular-nums">SpO₂ 97% · Temp 36.8°C · BP 120/78</p>
+          <div class="border-t border-outline pt-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="text-body-md text-on-surface">Routine Checkup</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">No Rx</span>
+          </div>
+        </article>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const btn = document.getElementById('home-care-btn');
+      const status = document.getElementById('home-care-status');
+      btn.addEventListener('click', () => {
+        status.classList.remove('hidden');
+        status.classList.add('flex');
+      });
+    })();
+  </script>
+
+
+</body></html>
