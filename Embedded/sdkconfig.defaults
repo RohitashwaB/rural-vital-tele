@@ -51,3 +51,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 # Route BT controller through standard interrupt level (prevents flash cache panic)
 CONFIG_BTDM_CTRL_HLI=n
+
+# Reduce RF calibration/TX current spike to prevent 3.3V brownout
+CONFIG_ESP_PHY_REDUCE_TX_POWER=y
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
