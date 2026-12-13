@@ -34,8 +34,8 @@ static const char *TAG = "app_main";
  * Stack sizes.
  *--------------------------------------------------------------------------*/
 #define RVT_STACK_SZ_SENSOR   4096
-#define RVT_STACK_SZ_NFC      4096
-#define RVT_STACK_SZ_TRIAGE   6144   /* Stage 3: 6 KB for sign + CBOR path */
+#define RVT_STACK_SZ_NFC      2048
+#define RVT_STACK_SZ_TRIAGE   7168   /* Stage 3: 6 KB for sign + CBOR path */
 #define RVT_STACK_SZ_BLE      4096
 #define RVT_STACK_SZ_REC      8192   /* F2: RecordTask CBOR+sign path */
 #define RVT_STACK_SZ_CLI      4096

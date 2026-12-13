@@ -589,7 +589,12 @@ bool rvt_gatt_triage_service_init(void)
     ble_hs_cfg.gatts_register_cb = gatt_svr_register_cb;
 
     ble_svc_gap_init();
-    int rc = ble_gatts_add_svcs(gatt_svr_svcs);
+    int rc = ble_gatts_count_cfg(gatt_svr_svcs);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_count_cfg failed: %d", rc);
+        return false;
+    }
+    rc = ble_gatts_add_svcs(gatt_svr_svcs);
     if (rc != 0) {
         ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
         return false;

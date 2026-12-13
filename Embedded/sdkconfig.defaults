@@ -49,3 +49,5 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # Logging level (production = Warn)
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+# Route BT controller through standard interrupt level (prevents flash cache panic)
+CONFIG_BTDM_CTRL_HLI=n
