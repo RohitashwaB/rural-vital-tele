@@ -13,6 +13,7 @@ typedef int esp_err_t;
 #else
 #include "esp_log.h"
 #include "esp_err.h"
+#include <stdio.h>
 #endif
 
 #include <string.h>
@@ -120,11 +121,33 @@ int rvt_cbor_append_array_header(uint8_t *buf, size_t *pos, size_t len, uint8_t 
 }
 
 /*--------------------------------------------------------------------------
- * UUID bytes helper (16 bytes -> bstr).
+ * UUID text helper (16 bytes -> 36-char hyphenated lowercase UUID tstr).
+ * Matches backend encounterPayloadSchema (z.string().uuid()).
  *--------------------------------------------------------------------------*/
 static int cbor_put_uuid(uint8_t *buf, size_t *pos, size_t len, const rvt_uuid_t *u)
 {
-    return rvt_cbor_append_bytes(buf, pos, len, u->bytes, RVT_UUID_LEN);
+    const uint8_t *b = u->bytes;
+    char text[37];
+    snprintf(text, sizeof(text),
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+             "%02x%02x%02x%02x%02x%02x",
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    return rvt_cbor_append_text(buf, pos, len, text);
+}
+
+/* CBOR float32: major 7, ai=27 (0xFA) + IEEE-754 BE bytes. */
+static int cbor_put_float32(uint8_t *buf, size_t *pos, size_t len, float v)
+{
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    if (*pos + 5 > len) return -1;
+    buf[(*pos)++] = 0xFA;
+    buf[(*pos)++] = (uint8_t)(bits >> 24);
+    buf[(*pos)++] = (uint8_t)(bits >> 16);
+    buf[(*pos)++] = (uint8_t)(bits >> 8);
+    buf[(*pos)++] = (uint8_t)(bits & 0xFF);
+    return 0;
 }
 
 /*--------------------------------------------------------------------------
@@ -199,7 +222,7 @@ int rvt_cbor_encode_encounter(const ActiveEncounter_t *enc,
         for (int i = 0; i < RVT_UUID_LEN; i++) if (enc->card_id.bytes[i] != 0) { all_zero = false; break; }
         if (all_zero) {
             if (pos + 1 > out_len) return -1;
-            out[pos++] = 0xF0; /* null */
+            out[pos++] = 0xF6; /* CBOR simple(22) = null */
         } else if (cbor_put_uuid(out, &pos, out_len, &enc->card_id) != 0) return -1;
     }
     /* 3. device_id */
@@ -248,7 +271,7 @@ int rvt_cbor_encode_encounter(const ActiveEncounter_t *enc,
         if (rvt_cbor_append_text(out, &pos, out_len, "heart_rate_bpm") != 0) return -1;
         if (rvt_cbor_append_int(out, &pos, out_len, v->hr_bpm_x10 / 10) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "body_temp_c") != 0) return -1;
-        if (rvt_cbor_append_int(out, &pos, out_len, v->body_temp_c_x10 / 10) != 0) return -1;
+        if (cbor_put_float32(out, &pos, out_len, v->body_temp_c_x10 / 10.0f) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "systolic_bp_mmhg") != 0) return -1;
         if (rvt_cbor_append_int(out, &pos, out_len, v->systolic_bp) != 0) return -1;
         if (rvt_cbor_append_text(out, &pos, out_len, "diastolic_bp_mmhg") != 0) return -1;

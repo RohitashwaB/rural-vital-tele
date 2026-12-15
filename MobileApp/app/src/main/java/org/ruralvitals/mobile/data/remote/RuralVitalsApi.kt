@@ -40,7 +40,7 @@ interface RuralVitalsApi {
 
     // Module 6: Sync
     @POST("sync/push")
-    suspend fun syncPush(@Body body: SyncPushRequest): Response<SyncPushResponse>
+    suspend fun syncPush(@Body body: SyncPushRequest): Response<ApiEnvelope<SyncPushResponse>>
 
     @GET("sync/pull")
     suspend fun syncPull(
@@ -51,7 +51,7 @@ interface RuralVitalsApi {
         @Query("since_encounters") sinceEncounters: String?,
         @Query("since_referrals") sinceReferrals: String?,
         @Query("since_prescriptions") sincePrescriptions: String?
-    ): Response<SyncPullResponse>
+    ): Response<ApiEnvelope<SyncPullResponse>>
 
     // Module 7: Referrals
     @POST("referrals")

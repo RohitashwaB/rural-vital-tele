@@ -70,8 +70,20 @@ fun BleScannerDialog(
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val addr = result.device?.address ?: return
                 val devName = result.device?.name ?: result.scanRecord?.deviceName ?: "BLE Medical Sensor"
-                if (devices.none { it.address == addr }) {
-                    devices.add(DiscoveredBleSensor(devName, addr, result.rssi))
+                val isPriority = addr.equals("B0:3F:D3:5C:43:1A", ignoreCase = true) ||
+                    devName.contains("RVT", ignoreCase = true) ||
+                    devName.contains("Omron", ignoreCase = true) ||
+                    devName.contains("BP", ignoreCase = true)
+                val displayName = if (addr.equals("B0:3F:D3:5C:43:1A", ignoreCase = true) && devName == "BLE Medical Sensor") "RVT-Edge (ESP32 Hub)" else devName
+                val existingIdx = devices.indexOfFirst { it.address == addr }
+                if (existingIdx >= 0) {
+                    if (devices[existingIdx].name == "BLE Medical Sensor" && displayName != "BLE Medical Sensor") {
+                        devices[existingIdx] = DiscoveredBleSensor(displayName, addr, result.rssi)
+                    }
+                } else if (isPriority) {
+                    devices.add(0, DiscoveredBleSensor(displayName, addr, result.rssi))
+                } else if (devices.size < 4) {
+                    devices.add(DiscoveredBleSensor(displayName, addr, result.rssi))
                 }
             }
 

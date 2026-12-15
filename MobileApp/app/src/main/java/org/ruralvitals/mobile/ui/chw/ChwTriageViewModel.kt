@@ -63,6 +63,7 @@ data class ChwTriageUiState(
     val pendingOutboxCount: Int = 0,
     val isSyncing: Boolean = false,
     val isSubmitting: Boolean = false,
+    val isFetchingEsp32: Boolean = false,
     val statusBanner: String? = null,
     val lastCardWriteStatus: String? = null
 )
@@ -371,6 +372,45 @@ class ChwTriageViewModel @Inject constructor(
                     isSubmitting = false,
                     statusBanner = "Signed & routed to $routedDocName [$routedDocId] • ${result.evaluation.tier.name} (${result.entity.encounterId.take(8)})"
                 )
+            }
+        }
+    }
+
+    fun fetchEsp32SignedRecord() {
+        val current = _uiState.value
+        if (current.isFetchingEsp32) return
+        val patientId = current.patientId
+        if (patientId.isNullOrBlank() || runCatching { java.util.UUID.fromString(patientId) }.isFailure) {
+            _uiState.update {
+                it.copy(statusBanner = "ESP32 fetch needs a linked patient UUID (lookup by card first; walk-in PT- ids are not UUIDs)")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingEsp32 = true, statusBanner = "Fetching signed record from ESP32 (0xFFE7)...") }
+            try {
+                val session = tokenStore.getCurrentSession()
+                val rulesetId = outboxRepository.getActiveRulesetId()
+                    ?: runCatching { api.getRuleset().body()?.data?.rulesetId }.getOrNull()
+                val entity = bleManager.fetchEsp32SignedRecord(
+                    patientId = patientId,
+                    chwUserId = session?.userId,
+                    facilityId = session?.facilityId,
+                    rulesetId = rulesetId,
+                    inputs = current.news2Inputs,
+                    systolicBpMmHg = current.vitals.systolicBpMmHg,
+                    diastolicBpMmHg = current.vitals.diastolicBpMmHg
+                )
+                _uiState.update {
+                    it.copy(
+                        isFetchingEsp32 = false,
+                        statusBanner = "ESP32 signed encounter ${entity.encounterId.take(8)} queued in outbox; will upload + Ack (0xFFEF) on backend acceptance"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isFetchingEsp32 = false, statusBanner = "ESP32 fetch failed: ${e.message}")
+                }
             }
         }
     }

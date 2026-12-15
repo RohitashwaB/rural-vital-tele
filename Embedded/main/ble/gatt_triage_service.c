@@ -1,4 +1,6 @@
 #include "ble/gatt_triage_service.h"
+#include "ble/omron_bp_client.h"
+void ble_store_config_init(void);
 #include "ble/record_chunker.h"
 #include "esp_log.h"
 #include "host/ble_hs.h"
@@ -377,6 +379,7 @@ static void on_sync(void)
     }
     rc = adv_start();
     if (rc == 0) ESP_LOGI(TAG, "BLE advertising started (name=%s)", RVT_DEVICE_NAME);
+    rvt_omron_bp_on_ble_sync(g_own_addr_type);
 }
 
 static void on_reset(int reason)
@@ -384,6 +387,7 @@ static void on_reset(int reason)
     ESP_LOGE(TAG, "NimBLE host reset (reason=%d)", reason);
     g_conn_handle = 0xFFFF;
     g_mtu = RVT_REC_DEFAULT_MTU;
+    rvt_omron_bp_on_ble_reset();
 }
 
 static void host_task(void *pv)
@@ -587,6 +591,13 @@ bool rvt_gatt_triage_service_init(void)
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.gatts_register_cb = gatt_svr_register_cb;
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_store_config_init();
 
     ble_svc_gap_init();
     int rc = ble_gatts_count_cfg(gatt_svr_svcs);

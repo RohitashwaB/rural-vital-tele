@@ -86,12 +86,93 @@ static esp_err_t rvt_bus_probe(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
     return err;
 }
 
-static __attribute__((unused)) esp_err_t rvt_i2c_read_reg(i2c_master_bus_handle_t bus, uint8_t addr, uint8_t reg,
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+static i2c_master_bus_handle_t s_max_bus = NULL;
+static i2c_master_dev_handle_t s_max_dev = NULL;
+
+static esp_err_t rvt_i2c_write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val)
+{
+    uint8_t buf[2] = { reg, val };
+    return i2c_master_transmit(dev, buf, sizeof(buf), 50);
+}
+
+static esp_err_t rvt_max_read_reg(i2c_master_dev_handle_t dev, uint8_t reg,
                                   uint8_t *data, size_t len)
 {
-    (void)bus; (void)addr; (void)reg; (void)data; (void)len;
-    return ESP_ERR_INVALID_STATE;
+    return i2c_master_transmit_receive(dev, &reg, 1, data, len, 50);
 }
+
+static esp_err_t rvt_i2c_read_reg(i2c_master_bus_handle_t bus, uint8_t addr, uint8_t reg,
+                                  uint8_t *data, size_t len)
+{
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr,
+        .scl_speed_hz = 100000,
+    };
+    i2c_master_dev_handle_t dev = NULL;
+    esp_err_t err = i2c_master_bus_add_device(bus, &dev_cfg, &dev);
+    if (err != ESP_OK) return err;
+    err = i2c_master_transmit_receive(dev, &reg, 1, data, len, 50);
+    i2c_master_bus_rm_device(dev);
+    return err;
+}
+
+static esp_err_t rvt_max30102_setup_bus(i2c_port_t port, gpio_num_t sda, gpio_num_t scl)
+{
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = port,
+        .sda_io_num = sda,
+        .scl_io_num = scl,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .trans_queue_depth = 0,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus = NULL;
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    if (err != ESP_OK) return err;
+
+    err = i2c_master_probe(bus, RVT_ADDR_MAX30102, 50);
+    if (err != ESP_OK) {
+        i2c_del_master_bus(bus);
+        return err;
+    }
+
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = RVT_ADDR_MAX30102,
+        .scl_speed_hz = 100000,
+    };
+    i2c_master_dev_handle_t dev = NULL;
+    err = i2c_master_bus_add_device(bus, &dev_cfg, &dev);
+    if (err != ESP_OK) {
+        i2c_del_master_bus(bus);
+        return err;
+    }
+
+    uint8_t part_id = 0;
+    rvt_max_read_reg(dev, 0xFF, &part_id, 1);
+
+    /* Reset and configure MAX30102 for SpO2 (Red + IR LEDs active at 50 Hz, 18-bit) */
+    rvt_i2c_write_reg(dev, 0x09, 0x40); /* MODE_CONFIG: RESET */
+    vTaskDelay(pdMS_TO_TICKS(10));
+    rvt_i2c_write_reg(dev, 0x04, 0x00); /* FIFO_WR_PTR */
+    rvt_i2c_write_reg(dev, 0x05, 0x00); /* OVF_COUNTER */
+    rvt_i2c_write_reg(dev, 0x06, 0x00); /* FIFO_RD_PTR */
+    rvt_i2c_write_reg(dev, 0x08, 0x2F); /* FIFO_CONFIG: avg=2, rollover=1 */
+    rvt_i2c_write_reg(dev, 0x09, 0x03); /* MODE_CONFIG: SpO2 mode (Red + IR) */
+    rvt_i2c_write_reg(dev, 0x0A, 0x23); /* SPO2_CONFIG: 4096nA, 50Hz, 411us (18-bit) */
+    rvt_i2c_write_reg(dev, 0x0C, 0x24); /* LED1_PA (Red ~7mA) */
+    rvt_i2c_write_reg(dev, 0x0D, 0x24); /* LED2_PA (IR  ~7mA) */
+
+    s_max_bus = bus;
+    s_max_dev = dev;
+    ESP_LOGI(TAG, "MAX30102 initialized on I2C%d (SDA=%d SCL=%d) part_id=0x%02X",
+             (int)port, (int)sda, (int)scl, part_id);
+    return ESP_OK;
+}
+#endif
 
 /*--------------------------------------------------------------------------
  * DS18B20 CRC8 (Dallas/Maxim 1-Wire polynomial x^8 + x^5 + x^4 + 1 = 0x31).
@@ -430,9 +511,16 @@ esp_err_t rvt_i2c_sensors_init(void)
 
     i2c_mutex = xSemaphoreCreateMutex();
 
-    /* Probe both buses independently; a missing bus never hangs the system. */
+    /* Probe both buses independently; check 25/26 first then 21/22 for MAX30102. */
     rvt_bus_probe(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22, RVT_ADDR_DS3231, &g_have_ds3231);
-    rvt_bus_probe(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26, RVT_ADDR_MAX30102, &g_have_max30102);
+    if (rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26) == ESP_OK ||
+        rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_26, GPIO_NUM_25) == ESP_OK ||
+        rvt_max30102_setup_bus(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22) == ESP_OK) {
+        g_have_max30102 = true;
+    } else {
+        g_have_max30102 = false;
+        ESP_LOGW(TAG, "MAX30102 (0x57) not found on GPIO 25/26 or GPIO 21/22 (SIM fallback)");
+    }
 
     g_have_ds18b20 = rvt_ds18b20_probe();
     if (g_have_ds18b20) {
@@ -585,30 +673,136 @@ void rvt_sim_force_scenario(int scenario) { g_sim_forced = scenario; }
  *--------------------------------------------------------------------------*/
 #if !defined(SIM_SENSORS) || SIM_SENSORS == 0
 
+static float   s_dc_ir = 0.0f;
+static float   s_dc_red = 0.0f;
+static float   s_prev_ac_ir = 0.0f;
+static float   s_ac_ir_max = 0.0f;
+static float   s_ac_ir_min = 0.0f;
+static float   s_ac_red_max = 0.0f;
+static float   s_ac_red_min = 0.0f;
+static int64_t s_last_beat_us = 0;
+static int16_t s_hr_bpm_x10 = 0;
+static int16_t s_spo2_pct_x10 = 0;
+static uint32_t s_sample_idx = 0;
+static uint32_t s_last_ir_raw = 0;
+static uint32_t s_last_red_raw = 0;
+
+static void rvt_max30102_process_fifo_sample(uint32_t red_raw, uint32_t ir_raw)
+{
+    s_last_red_raw = red_raw;
+    s_last_ir_raw = ir_raw;
+    s_sample_idx++;
+
+    if (ir_raw < 20000U) {
+        s_dc_ir = 0.0f;
+        s_dc_red = 0.0f;
+        s_prev_ac_ir = 0.0f;
+        s_ac_ir_max = s_ac_ir_min = 0.0f;
+        s_ac_red_max = s_ac_red_min = 0.0f;
+        s_last_beat_us = 0;
+        s_hr_bpm_x10 = 0;
+        s_spo2_pct_x10 = 0;
+        return;
+    }
+
+    if (s_dc_ir <= 1.0f) {
+        s_dc_ir = (float)ir_raw;
+        s_dc_red = (float)red_raw;
+    } else {
+        s_dc_ir = 0.92f * s_dc_ir + 0.08f * (float)ir_raw;
+        s_dc_red = 0.92f * s_dc_red + 0.08f * (float)red_raw;
+    }
+
+    float ac_ir = (float)ir_raw - s_dc_ir;
+    float ac_red = (float)red_raw - s_dc_red;
+
+    if (ac_ir > s_ac_ir_max) s_ac_ir_max = ac_ir;
+    if (ac_ir < s_ac_ir_min) s_ac_ir_min = ac_ir;
+    if (ac_red > s_ac_red_max) s_ac_red_max = ac_red;
+    if (ac_red < s_ac_red_min) s_ac_red_min = ac_red;
+
+    /* Detect rising zero-crossing of AC pulse wave (~25 Hz effective sample rate) */
+    int64_t now_us = (int64_t)s_sample_idx * 40000LL;
+    float pp_ir = s_ac_ir_max - s_ac_ir_min;
+    if (s_prev_ac_ir <= 0.0f && ac_ir > 0.0f && pp_ir > 60.0f) {
+        if (s_last_beat_us > 0) {
+            int64_t dt_us = now_us - s_last_beat_us;
+            if (dt_us >= 300000LL && dt_us <= 1500000LL) {
+                int16_t inst_hr_x10 = (int16_t)(600000000LL / dt_us);
+                s_hr_bpm_x10 = (s_hr_bpm_x10 == 0)
+                    ? inst_hr_x10
+                    : (int16_t)((s_hr_bpm_x10 * 3 + inst_hr_x10) / 4);
+
+                float pp_red = s_ac_red_max - s_ac_red_min;
+                if (pp_red > 10.0f && s_dc_red > 1000.0f && s_dc_ir > 1000.0f) {
+                    float r = (pp_red / s_dc_red) / (pp_ir / s_dc_ir);
+                    float spo2 = 110.0f - 25.0f * r;
+                    if (spo2 > 99.5f) spo2 = 99.5f;
+                    if (spo2 < 85.0f) spo2 = 85.0f;
+                    int16_t inst_spo2_x10 = (int16_t)(spo2 * 10.0f);
+                    s_spo2_pct_x10 = (s_spo2_pct_x10 == 0)
+                        ? inst_spo2_x10
+                        : (int16_t)((s_spo2_pct_x10 * 3 + inst_spo2_x10) / 4);
+                }
+            }
+        }
+        s_last_beat_us = now_us;
+        s_ac_ir_max *= 0.5f;
+        s_ac_ir_min *= 0.5f;
+        s_ac_red_max *= 0.5f;
+        s_ac_red_min *= 0.5f;
+    }
+    s_prev_ac_ir = ac_ir;
+}
+
+esp_err_t rvt_max30102_get_vitals(int16_t *hr_bpm_x10, int16_t *spo2_pct_x10,
+                                  uint8_t *sqi, bool *finger_present)
+{
+    if (!g_have_max30102 || !s_max_dev) return ESP_ERR_NOT_FOUND;
+
+    uint8_t ptrs[3] = {0};
+    esp_err_t err = rvt_max_read_reg(s_max_dev, 0x04, ptrs, 3);
+    if (err != ESP_OK) return err;
+
+    uint8_t wr_ptr = ptrs[0] & 0x1F;
+    uint8_t rd_ptr = ptrs[2] & 0x1F;
+    uint8_t count = (uint8_t)((wr_ptr - rd_ptr) & 0x1F);
+    if (count == 0) count = 1;
+
+    uint8_t fifo[32 * 6] = {0};
+    err = rvt_max_read_reg(s_max_dev, 0x07, fifo, (size_t)count * 6U);
+    if (err != ESP_OK) return err;
+
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t *p = &fifo[i * 6U];
+        uint32_t red_raw = (((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2]) & 0x3FFFFU;
+        uint32_t ir_raw  = (((uint32_t)p[3] << 16) | ((uint32_t)p[4] << 8) | p[5]) & 0x3FFFFU;
+        rvt_max30102_process_fifo_sample(red_raw, ir_raw);
+    }
+
+    bool finger = (s_last_ir_raw >= 20000U);
+    if (finger_present) *finger_present = finger;
+    if (hr_bpm_x10) *hr_bpm_x10 = s_hr_bpm_x10;
+    if (spo2_pct_x10) *spo2_pct_x10 = s_spo2_pct_x10;
+    if (sqi) {
+        if (!finger) *sqi = 20;
+        else if (s_hr_bpm_x10 > 0) *sqi = 90;
+        else *sqi = 60;
+    }
+    return ESP_OK;
+}
+
 esp_err_t rvt_max30102_read_sample(max30102_sample_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
-    if (!g_have_max30102) return ESP_ERR_NOT_FOUND;
-    i2c_master_bus_handle_t bus = NULL;
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = I2C_NUM_1,
-        .sda_io_num = GPIO_NUM_25,
-        .scl_io_num = GPIO_NUM_26,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .trans_queue_depth = 0,
-        .flags.enable_internal_pullup = true,
-    };
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    uint8_t sqi = 0;
+    bool finger = false;
+    esp_err_t err = rvt_max30102_get_vitals(NULL, NULL, &sqi, &finger);
     if (err != ESP_OK) return err;
-    uint8_t fifo[6] = {0};
-    err = rvt_i2c_read_reg(bus, RVT_ADDR_MAX30102, 0x07, fifo, 6);
-    i2c_del_master_bus(bus);
-    if (err != ESP_OK) return err;
-    out->red  = (int16_t)((fifo[0] << 8) | fifo[1]);
-    out->ir   = (int16_t)((fifo[2] << 8) | fifo[3]);
-    out->sqi  = (fifo[4] & 0x7F);
-    out->finger_present = (out->ir > 2000);
+    out->red = (int16_t)(s_last_red_raw >> 3);
+    out->ir  = (int16_t)(s_last_ir_raw >> 3);
+    out->sqi = sqi;
+    out->finger_present = finger;
     return ESP_OK;
 }
 
@@ -676,6 +870,8 @@ esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify)
 
 esp_err_t rvt_i2c_sensors_deinit(void)
 {
+    if (s_max_dev) { i2c_master_bus_rm_device(s_max_dev); s_max_dev = NULL; }
+    if (s_max_bus) { i2c_del_master_bus(s_max_bus); s_max_bus = NULL; }
     if (i2c_mutex) { vSemaphoreDelete(i2c_mutex); i2c_mutex = NULL; }
     return ESP_OK;
 }
@@ -689,3 +885,83 @@ esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
     return ESP_ERR_NOT_FOUND;
 }
 #endif
+
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+static void rvt_scan_one_pair(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
+                              void (*print_fn)(const char *))
+{
+    char buf[160];
+    gpio_reset_pin(sda);
+    gpio_reset_pin(scl);
+    gpio_set_direction(sda, GPIO_MODE_INPUT);
+    gpio_set_pull_mode(sda, GPIO_PULLUP_ONLY);
+    gpio_set_direction(scl, GPIO_MODE_INPUT);
+    gpio_set_pull_mode(scl, GPIO_PULLUP_ONLY);
+    esp_rom_delay_us(50);
+    int sda_lvl = gpio_get_level(sda);
+    int scl_lvl = gpio_get_level(scl);
+
+    snprintf(buf, sizeof(buf), "Bus I2C%d (SDA=GPIO%d, SCL=GPIO%d): idle SDA=%d SCL=%d",
+             (int)port, (int)sda, (int)scl, sda_lvl, scl_lvl);
+    print_fn(buf);
+
+    if (sda_lvl == 0 || scl_lvl == 0) {
+        print_fn("  -> Line held LOW (check power/GND or short circuit)");
+        return;
+    }
+
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = port,
+        .sda_io_num = sda,
+        .scl_io_num = scl,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .trans_queue_depth = 0,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus = NULL;
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    if (err != ESP_OK) {
+        snprintf(buf, sizeof(buf), "  -> bus init failed: %s", esp_err_to_name(err));
+        print_fn(buf);
+        return;
+    }
+
+    esp_err_t p57 = i2c_master_probe(bus, RVT_ADDR_MAX30102, 50);
+    snprintf(buf, sizeof(buf), "  -> probe 0x57 (MAX30102): %s", esp_err_to_name(p57));
+    print_fn(buf);
+
+    for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+        if (i2c_master_probe(bus, addr, 20) == ESP_OK) {
+            snprintf(buf, sizeof(buf), "  -> ACK at 0x%02X", addr);
+            print_fn(buf);
+        }
+    }
+    i2c_del_master_bus(bus);
+}
+#endif
+
+void rvt_i2c_scan_cli(void (*print_fn)(const char *s))
+{
+    if (!print_fn) return;
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+    if (s_max_dev) { i2c_master_bus_rm_device(s_max_dev); s_max_dev = NULL; }
+    if (s_max_bus) { i2c_del_master_bus(s_max_bus); s_max_bus = NULL; }
+    g_have_max30102 = false;
+
+    rvt_scan_one_pair(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26, print_fn);
+    rvt_scan_one_pair(I2C_NUM_1, GPIO_NUM_26, GPIO_NUM_25, print_fn);
+    rvt_scan_one_pair(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22, print_fn);
+
+    if (rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26) == ESP_OK ||
+        rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_26, GPIO_NUM_25) == ESP_OK ||
+        rvt_max30102_setup_bus(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22) == ESP_OK) {
+        g_have_max30102 = true;
+        print_fn("MAX30102 initialized -> status is now REAL!");
+    } else {
+        print_fn("MAX30102 not found on any tested pin pair (still SIM).");
+    }
+#else
+    print_fn("SIM_SENSORS=1 build; I2C scan skipped.");
+#endif
+}

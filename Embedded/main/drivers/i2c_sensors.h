@@ -58,6 +58,8 @@ esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals);
 
 /* Read one MAX30102 FIFO sample (blocking, < 2 ms at 400 kHz). */
 esp_err_t rvt_max30102_read_sample(max30102_sample_t *out);
+esp_err_t rvt_max30102_get_vitals(int16_t *hr_bpm_x10, int16_t *spo2_pct_x10,
+                                  uint8_t *sqi, bool *finger_present);
 
 /* Read DS3231 RTC and convert to Unix seconds. */
 esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out);
@@ -67,6 +69,7 @@ esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify);
 
 /* Deinitialize I2C bus. */
 esp_err_t rvt_i2c_sensors_deinit(void);
+void rvt_i2c_scan_cli(void (*print_fn)(const char *s));
 
 /*--------------------------------------------------------------------------
  * SIM vital simulation (SIM_SENSORS=1 only).

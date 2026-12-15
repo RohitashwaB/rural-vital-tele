@@ -727,6 +727,18 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     )
                 }
 
+                OutlinedButton(
+                    onClick = viewModel::fetchEsp32SignedRecord,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isFetchingEsp32 && state.esp32State == org.ruralvitals.mobile.data.hardware.BleLinkState.READY
+                ) {
+                    Text(
+                        text = if (state.isFetchingEsp32) "Fetching ESP32 signed record..." else "Fetch Signed Record from ESP32 (0xFFE7)",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }

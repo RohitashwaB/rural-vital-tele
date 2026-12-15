@@ -9,6 +9,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ruralvitals.mobile.data.hardware.DualBleGattManager
 import org.ruralvitals.mobile.data.local.AppDatabase
 import org.ruralvitals.mobile.data.remote.EncounterSyncItemInput
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
@@ -25,7 +26,8 @@ class OutboxSyncWorker @AssistedInject constructor(
     private val db: AppDatabase,
     private val outboxRepository: OutboxRepository,
     private val deviceSigner: AndroidKeystoreDeviceSigner,
-    private val tokenStore: SessionTokenStore
+    private val tokenStore: SessionTokenStore,
+    private val bleManager: DualBleGattManager
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): ListenableWorker.Result = withContext(Dispatchers.IO) {
@@ -67,7 +69,7 @@ class OutboxSyncWorker @AssistedInject constructor(
                 }
             }
 
-            val body = response.body()
+            val body = response.body()?.data
             val allResults = buildList {
                 body?.results?.let(::addAll)
                 body?.accepted?.let(::addAll)
@@ -79,8 +81,14 @@ class OutboxSyncWorker @AssistedInject constructor(
             allResults.forEach { result ->
                 val id = result.uuid ?: result.encounterId ?: return@forEach
                 when (result.status?.uppercase()) {
-                    "ACCEPTED" -> db.encounterDao().markSynced(id, null)
-                    "DUPLICATE" -> db.encounterDao().markDuplicate(id)
+                    "ACCEPTED" -> {
+                        db.encounterDao().markSynced(id, null)
+                        bleManager.sendRecordAck(id)
+                    }
+                    "DUPLICATE" -> {
+                        db.encounterDao().markDuplicate(id)
+                        bleManager.sendRecordAck(id)
+                    }
                     "REJECTED" -> db.encounterDao().markRejected(id)
                     "RETRY" -> needsRetry = true
                 }

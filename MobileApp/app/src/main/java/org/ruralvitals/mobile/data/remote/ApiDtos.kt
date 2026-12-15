@@ -1,5 +1,6 @@
 package org.ruralvitals.mobile.data.remote
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -182,26 +183,26 @@ data class PatientListResponse(
     val meta: JsonElement?
 )
 
-/** Sync push request envelope (max 50 encounters). */
+/** Sync push request envelope (max 50 encounters). Wire names match backend sync.validation.ts. */
 @Serializable
 data class SyncPushRequest(
-    val clientDeviceUuid: String?,
+    @SerialName("client_device_uuid") val clientDeviceUuid: String?,
     val encounters: List<EncounterSyncItemInput>
 )
 
 @Serializable
 data class EncounterSyncItemInput(
-    val encounterId: String?,
+    @SerialName("encounter_id") val encounterId: String?,
     val uuid: String?,
-    val deviceId: String?,
-    val cborPayloadB64: String?,
-    val cborB64: String?,
-    val payloadSha256Hex: String?,
-    val ecdsaSigRawHex: String?,
-    val sigB64: String?,
-    val sigHex: String?,
-    val recordedAtRtc: String?,
-    val rulesetId: String?
+    @SerialName("device_id") val deviceId: String?,
+    @SerialName("cbor_payload_b64") val cborPayloadB64: String?,
+    @SerialName("cbor_b64") val cborB64: String?,
+    @SerialName("payload_sha256_hex") val payloadSha256Hex: String?,
+    @SerialName("ecdsa_sig_raw_hex") val ecdsaSigRawHex: String?,
+    @SerialName("sig_b64") val sigB64: String?,
+    @SerialName("sig_hex") val sigHex: String?,
+    @SerialName("recorded_at_rtc") val recordedAtRtc: String?,
+    @SerialName("ruleset_id") val rulesetId: String?
 )
 
 @Serializable
@@ -241,7 +242,7 @@ data class SyncItemResult(
 @Serializable
 data class SyncPullResponse(
     val cursor: String?,
-    val nextCursor: String?,
+    @SerialName("next_cursor") val nextCursor: String?,
     val cursors: Map<String, String>?,
     val since: String?,
     val hasMore: Boolean?,
@@ -250,9 +251,9 @@ data class SyncPullResponse(
     val encounters: List<EncounterPullRow>?,
     val referrals: List<ReferralView>?,
     val prescriptions: List<PrescriptionView>?,
-    val revokedDevices: List<RevokedDevice>?,
-    val latestRuleset: LatestRuleset?,
-    val drugFormulary: List<DrugFormularyView>?
+    @SerialName("revoked_devices") val revokedDevices: List<RevokedDevice>?,
+    @SerialName("latest_ruleset") val latestRuleset: LatestRuleset?,
+    @SerialName("drug_formulary") val drugFormulary: List<DrugFormularyView>?
 )
 
 @Serializable

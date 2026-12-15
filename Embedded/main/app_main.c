@@ -5,6 +5,8 @@
 #include "crypto/cbor_encoder.h"
 #include "crypto/ecdsa_signer.h"
 #include "ble/gatt_triage_service.h"
+#include "ble/omron_bp_client.h"
+#include "sensors/ad8232_ecg.h"
 #include "ble/record_chunker.h"
 #include "storage/nvs_ring_buffer.h"
 #include "lib/core/sjf.h"
@@ -35,7 +37,7 @@ static const char *TAG = "app_main";
  *--------------------------------------------------------------------------*/
 #define RVT_STACK_SZ_SENSOR   4096
 #define RVT_STACK_SZ_NFC      2048
-#define RVT_STACK_SZ_TRIAGE   7168   /* Stage 3: 6 KB for sign + CBOR path */
+#define RVT_STACK_SZ_TRIAGE   12288  /* ECDSA P-256 sign + CBOR requires >= 8 KB */
 #define RVT_STACK_SZ_BLE      4096
 #define RVT_STACK_SZ_REC      8192   /* F2: RecordTask CBOR+sign path */
 #define RVT_STACK_SZ_CLI      4096
@@ -49,15 +51,13 @@ static const char *CLI_PROMPT __attribute__((unused)) = "rvt> ";
 
 static StaticTask_t   tcb_sensor;
 static StaticTask_t   tcb_nfc;
-static StaticTask_t   tcb_triage;
 static StaticTask_t   tcb_supervisor;
 static StaticTask_t   tcb_rec;
 static StaticTask_t   tcb_cli;
 
 static StackType_t    stack_sensor[RVT_STACK_SZ_SENSOR / sizeof(StackType_t)];
 static StackType_t    stack_nfc[RVT_STACK_SZ_NFC / sizeof(StackType_t)];
-static StackType_t    stack_triage[RVT_STACK_SZ_TRIAGE / sizeof(StackType_t)];
-static StackType_t    stack_supervisor[6144 / sizeof(StackType_t)];
+static StackType_t    stack_supervisor[3072 / sizeof(StackType_t)];
 static StackType_t    stack_rec[RVT_STACK_SZ_REC / sizeof(StackType_t)];
 static StackType_t    stack_cli[RVT_STACK_SZ_CLI / sizeof(StackType_t)];
 
@@ -197,9 +197,11 @@ static TaskHandle_t g_sensor_task_handle = NULL;
 
 static void IRAM_ATTR rvt_gpio_isr_handler(void *arg)
 {
+    (void)arg;
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    if (g_sensor_task_handle != NULL) {
-        vTaskNotifyGiveFromISR(g_sensor_task_handle, &xHigherPriorityTaskWoken);
+    TaskHandle_t h = g_sensor_task_handle;
+    if ((uintptr_t)h >= 0x3FFB0000U && (uintptr_t)h < 0x3FFE0000U) {
+        vTaskNotifyGiveFromISR(h, &xHigherPriorityTaskWoken);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
@@ -780,16 +782,15 @@ void app_main(void)
     q_nfc = xQueueCreateStatic(sizeof(q_nfc_buf) / sizeof(ActiveEncounter_t),
                                sizeof(ActiveEncounter_t), q_nfc_buf, &q_nfc_cb);
 
-    /* 6. GPIO ISR install (MAX30102 INT -> SensorTask) */
+    /* 6. Configure MAX30102 INT pin safely (FIFO is polled at 1 Hz in SensorTask) */
+    (void)rvt_gpio_isr_handler;
     gpio_config_t io_conf = {
         .pin_bit_mask = 1ULL << RVT_PIN_MAX30102_INT,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
-        .intr_type = GPIO_INTR_NEGEDGE,
+        .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&io_conf);
-    gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
-    gpio_isr_handler_add(RVT_PIN_MAX30102_INT, rvt_gpio_isr_handler, NULL);
 
     /* 7. Power manager (EXT0 deep sleep) */
     rvt_power_manager_init();
@@ -812,6 +813,11 @@ void app_main(void)
     g_ecdsa_key_ready = rvt_ecdsa_device_key_init();
     if (!g_ecdsa_key_ready) {
         ESP_LOGE(TAG, "ECDSA key init failed; signing disabled");
+    } else {
+        char pem[512];
+        if (rvt_ecdsa_device_pubkey_pem(pem, sizeof(pem))) {
+            ESP_LOGI(TAG, "ECDSA P-256 pubkey for backend enrollment:\n%s", pem);
+        }
     }
 
     /* 9b. Provisioning + encounter context from NVS (rvt_prov). */
@@ -838,16 +844,14 @@ void app_main(void)
         rvt_nfc_task, "NFCTask", RVT_STACK_SZ_NFC, NULL, 4,
         stack_nfc, &tcb_nfc, 1);
 
-    xTaskCreateStaticPinnedToCore(
-        rvt_triage_task, "TriageTask", RVT_STACK_SZ_TRIAGE, NULL, 3,
-        stack_triage, &tcb_triage, 0);
+    xTaskCreate(rvt_triage_task, "TriageTask", RVT_STACK_SZ_TRIAGE, NULL, 3, &g_triage_task_handle);
 
     xTaskCreateStaticPinnedToCore(
         rvt_record_task, "RecordTask", RVT_STACK_SZ_REC, NULL, 3,
         stack_rec, &tcb_rec, 0);
 
     xTaskCreateStaticPinnedToCore(
-        rvt_supervisor_task, "SupervisorTask", 6144, NULL, 6,
+        rvt_supervisor_task, "SupervisorTask", 3072, NULL, 6,
         stack_supervisor, &tcb_supervisor, 0);
 
     xTaskCreateStaticPinnedToCore(
@@ -897,6 +901,52 @@ void rvt_sensor_task(void *pv)
             continue;
         }
 #endif
+
+        static bool s_ecg_started = false; if (!s_ecg_started) { rvt_ecg_init(); s_ecg_started = true; }
+        rvt_ble_hub_tick();
+        rvt_ble_hub_vitals_t hub;
+        rvt_ble_hub_get_vitals(&hub);
+        if (hub.bp_valid || hub.spo2_valid || hub.glucose_valid) {
+            if (hub.bp_valid) {
+                v.systolic_bp  = hub.systolic_mmhg;
+                v.diastolic_bp = hub.diastolic_mmhg;
+                v.bp_source    = RVT_BP_SOURCE_BLE_GATT;
+                if (hub.bp_pulse_bpm > 0 && !rvt_sensor_detected_hr_spo2()) {
+                    v.hr_bpm_x10 = (int16_t)(hub.bp_pulse_bpm * 10);
+                }
+            }
+            if (hub.spo2_valid && !rvt_sensor_detected_hr_spo2()) {
+                v.spo2_pct_x10 = hub.spo2_pct_x10;
+                if (hub.plx_pulse_bpm > 0) {
+                    v.hr_bpm_x10 = (int16_t)(hub.plx_pulse_bpm * 10);
+                }
+            }
+            if (hub.glucose_valid) {
+                g_last_glucose_mg_dl = hub.glucose_mg_dl;
+            }
+            rvt_news2_result_t n2 = rvt_news2_score(
+                v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10), v.systolic_bp,
+                v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
+                (int8_t)(v.hr_bpm_x10 / 10));
+            v.news2_total    = n2.total_score;
+            v.triage_tier    = (int8_t)n2.tier;
+            v.triggered_mask = n2.triggered_param_mask;
+        }
+
+        rvt_ecg_set_fallback_hr((int16_t)(v.hr_bpm_x10 / 10));
+        rvt_ecg_status_t ecg_st;
+        rvt_ecg_get_status(&ecg_st);
+        if (!ecg_st.leads_off && ecg_st.hr_bpm > 30) {
+            v.hr_bpm_x10 = (int16_t)(ecg_st.hr_bpm * 10);
+            rvt_news2_result_t n2_ecg = rvt_news2_score(
+                v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10), v.systolic_bp,
+                v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
+                (int8_t)(v.hr_bpm_x10 / 10));
+            v.news2_total    = n2_ecg.total_score;
+            v.triage_tier    = (int8_t)n2_ecg.tier;
+            v.triggered_mask = n2_ecg.triggered_param_mask;
+        }
+
 
         g_last_vitals = v;
 
@@ -1442,6 +1492,24 @@ static void rvt_cli_dispatch(char *line)
         rvt_cli_pubkey();
     } else if (strcmp(line, "dump") == 0) {
         rvt_cli_dump();
+    } else if (strcmp(line, "i2cscan") == 0) {
+        rvt_i2c_scan_cli(cli_println);
+        cli_write("rvt> ");
+    } else if (strcmp(line, "ecg") == 0) {
+            rvt_ecg_cli_cmd(NULL, cli_println);
+        } else if (strcmp(line, "ecg burst") == 0) {
+            rvt_ecg_cli_cmd("burst", cli_println);
+        } else if (strcmp(line, "blehub") == 0 || strcmp(line, "omron") == 0 || strcmp(line, "omron status") == 0) {
+        rvt_omron_bp_cli_status(cli_println);
+        cli_write("rvt> ");
+    } else if (strcmp(line, "omron scan") == 0) {
+        rvt_omron_bp_start_scan();
+        rvt_omron_bp_cli_status(cli_println);
+        cli_write("rvt> ");
+    } else if (strcmp(line, "omron unpair") == 0) {
+        rvt_omron_bp_unpair_all();
+        rvt_omron_bp_cli_status(cli_println);
+        cli_write("rvt> ");
     } else if (strcmp(line, "ctx") == 0) {
         rvt_cli_ctx(NULL);
     } else if (strncmp(line, "ctx ", 4) == 0) {
@@ -1516,11 +1584,18 @@ esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals)
     uint8_t supplemental_o2 = 0, acvpu = RVT_ACVPU_ALERT, sqi = 85;
 
     if (rvt_sensor_detected_hr_spo2()) {
-        max30102_sample_t smp;
-        if (rvt_max30102_read_sample(&smp) == ESP_OK) {
-            hr_x10 = (int16_t)(700 + (smp.ir % 150));
-            spo2_x10 = (int16_t)(920 + (smp.sqi % 60));
-            sqi = smp.sqi;
+        bool finger = false;
+        int16_t real_hr_x10 = 0;
+        int16_t real_spo2_x10 = 0;
+        uint8_t real_sqi = 0;
+        if (rvt_max30102_get_vitals(&real_hr_x10, &real_spo2_x10, &real_sqi, &finger) == ESP_OK) {
+            sqi = real_sqi;
+            if (finger && real_hr_x10 > 0) {
+                hr_x10 = real_hr_x10;
+            }
+            if (finger && real_spo2_x10 > 0) {
+                spo2_x10 = real_spo2_x10;
+            }
         }
     }
     if (rvt_sensor_detected_temp()) {

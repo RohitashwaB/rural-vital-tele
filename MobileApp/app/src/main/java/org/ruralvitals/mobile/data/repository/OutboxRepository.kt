@@ -1,6 +1,7 @@
 package org.ruralvitals.mobile.data.repository
 
 import android.content.Context
+import android.util.Base64
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -73,7 +74,7 @@ class OutboxRepository @Inject constructor(
         val encounterId = UUID.randomUUID().toString()
         val recordedAt = Instant.now().toString()
         val deviceId = session?.enrolledDeviceId ?: deviceSigner.getHardwareSerial()
-        val activeRulesetId = db.rulesetDao().getActive()?.versionTag
+        val activeRulesetId = getActiveRulesetId()
 
         val signed = cborSigner.encodeAndSign(
             encounterId = encounterId,
@@ -119,6 +120,58 @@ class OutboxRepository @Inject constructor(
         )
     }
 
+    /** Active ruleset UUID parsed from the cached LatestRuleset JSON (not its version tag). */
+    suspend fun getActiveRulesetId(): String? {
+        val jsonText = db.rulesetDao().getActive()?.rulesetJson ?: return null
+        val match = Regex(""""rulesetId"\s*:\s*"([^"]+)"""").find(jsonText)
+            ?: Regex(""""ruleset_id"\s*:\s*"([^"]+)"""").find(jsonText)
+        return match?.groupValues?.get(1)
+    }
+
+    /**
+     * Enqueues an ESP32-signed encounter relayed verbatim over BLE 0xFFE7.
+     * The CBOR bytes and raw ECDSA signature are stored as received from the
+     * ESP32 (device_id = ESP32 enrolled device); the phone does NOT re-sign.
+     */
+    suspend fun enqueueRelayedEsp32Encounter(
+        encounterId: String,
+        patientId: String?,
+        cardId: String?,
+        deviceId: String,
+        facilityId: String?,
+        chwUserId: String?,
+        rulesetId: String?,
+        recordedAtRtc: String,
+        vitalsJson: String,
+        news2InputsJson: String,
+        news2TotalScore: Int,
+        triageTier: String,
+        cborBytes: ByteArray,
+        sigRaw: ByteArray
+    ): EncounterEntity {
+        val entity = EncounterEntity(
+            encounterId = encounterId,
+            patientId = patientId,
+            cardId = cardId,
+            deviceId = deviceId,
+            facilityId = facilityId,
+            chwUserId = chwUserId,
+            rulesetId = rulesetId,
+            recordedAtRtc = recordedAtRtc,
+            vitalsJson = vitalsJson,
+            news2InputsJson = news2InputsJson,
+            news2TotalScore = news2TotalScore,
+            triageTier = triageTier,
+            cborPayloadB64 = Base64.encodeToString(cborBytes, Base64.NO_WRAP),
+            payloadSha256Hex = deviceSigner.sha256Hex(cborBytes),
+            ecdsaSigRawHex = sigRaw.joinToString("") { "%02x".format(it) },
+            synced = false
+        )
+        db.encounterDao().insertPending(entity)
+        enqueueImmediateSync()
+        return entity
+    }
+
     fun enqueueImmediateSync() {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -152,7 +205,7 @@ class OutboxRepository @Inject constructor(
         }.getOrNull() ?: return
 
         if (pullRes.isSuccessful) {
-            val body = pullRes.body() ?: return
+            val body = pullRes.body()?.data ?: return
             body.nextCursor?.let { next ->
                 db.syncCursorDao().upsert(SyncCursorEntity(entityName = CURSOR_GLOBAL, cursor = next))
             }
