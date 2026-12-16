@@ -58,7 +58,7 @@ interface RuralVitalsApi {
     suspend fun createReferral(@Body body: CreateReferralRequest): Response<ApiEnvelope<ReferralView>>
 
     @GET("referrals")
-    suspend fun listReferrals(@Query("status") status: String?): Response<ApiEnvelope<ReferralListResponse>>
+    suspend fun listReferrals(@Query("status") status: String?): Response<ApiEnvelope<List<ReferralView>>>
 
     // Module 10: Health
     @GET("healthz")
