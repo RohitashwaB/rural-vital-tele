@@ -82,7 +82,10 @@ class OutboxRepository @Inject constructor(
         patientId: String?,
         cardId: String?,
         vitals: VitalsFrame,
-        inputs: News2Inputs
+        inputs: News2Inputs,
+        patientName: String? = null,
+        patientPhone: String? = null,
+        patientSex: String? = null
     ): EnqueuedEncounterResult {
         val evaluation = news2Engine.evaluate(vitals, inputs)
         val session = tokenStore.getCurrentSession()
@@ -108,7 +111,10 @@ class OutboxRepository @Inject constructor(
             vitals = vitals,
             inputs = inputs,
             news2TotalScore = evaluation.score.totalScore,
-            triageTier = evaluation.tier
+            triageTier = evaluation.tier,
+            patientName = patientName,
+            patientPhone = patientPhone,
+            patientSex = patientSex
         )
 
         val entity = EncounterEntity(
@@ -262,7 +268,17 @@ class OutboxRepository @Inject constructor(
         }
 
         if (!response.isSuccessful) {
-            val hint = if (response.code() == 401) " — sign in on Login screen" else ""
+            val errBody = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+            val detail = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").findAll(errBody)
+                .map { it.groupValues[1] }
+                .distinct()
+                .joinToString("; ")
+                .ifBlank { errBody.take(180) }
+            val hint = when {
+                response.code() == 401 -> " - sign in on Login screen"
+                detail.isNotBlank() -> ": $detail"
+                else -> ""
+            }
             return@withContext "Sync failed: HTTP ${response.code()}$hint"
         }
 

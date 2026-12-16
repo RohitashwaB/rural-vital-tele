@@ -325,10 +325,61 @@ async function verifyAndPersist(
           throw new SyncRejection('STALE_RULESET', 'Encounter was scored with a non-active ruleset', device.device_id);
         })();
 
-  let patient = await prisma.patient.findUnique({ where: { patient_id: payload.patient_id } });
+      const rawPayload = decoded.value as Record<string, unknown>;
+  const pickText = (...keys: string[]): string => {
+    for (const key of keys) {
+      const v = rawPayload[key];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+
+  const SEED_PATIENT_ID = '11111111-1111-4111-8111-111111111111';
+  const walkInName = pickText('patient_name', 'full_name', 'name');
+  const walkInPhoneRaw = pickText('patient_phone', 'phone_e164', 'phone');
+  const normalizedPhone = walkInPhoneRaw.startsWith('01')
+    ? `+88${walkInPhoneRaw}`
+    : walkInPhoneRaw;
+  const hasValidPhone = /^\+8801[3-9]\d{8}$/.test(normalizedPhone);
+  const hasWalkInDetails = Boolean(walkInName || hasValidPhone);
+
+  let patient =
+    payload.patient_id !== SEED_PATIENT_ID || !hasWalkInDetails
+      ? await prisma.patient.findUnique({ where: { patient_id: payload.patient_id } })
+      : null;
+
+  if (!patient && hasValidPhone) {
+    patient = await prisma.patient.findFirst({ where: { phone_e164: normalizedPhone } });
+  }
+
   if (!patient && !config.isProduction) {
-    patient = await prisma.patient.findUnique({
-      where: { patient_id: '11111111-1111-4111-8111-111111111111' },
+    const facilityInfo = await prisma.facility.findUnique({
+      where: { facility_id: payload.facility_id },
+      select: { upazila: true },
+    });
+    const rawSex = pickText('patient_sex', 'sex').toUpperCase();
+    const walkInSex = rawSex === 'MALE' || rawSex === 'FEMALE' ? rawSex : 'UNKNOWN';
+    const walkInVillage = pickText('village_name', 'village') || 'Char Rajibpur';
+    const targetPatientId =
+      payload.patient_id && payload.patient_id !== SEED_PATIENT_ID
+        ? payload.patient_id
+        : crypto.randomUUID();
+    const fallbackPhone = `+88017${Math.floor(10000000 + Math.random() * 89999999)}`;
+
+    patient = await prisma.patient.create({
+      data: {
+        patient_id: targetPatientId,
+        full_name: walkInName || `Walk-In (${targetPatientId.slice(0, 6)})`,
+        date_of_birth: new Date('1990-01-01T00:00:00.000Z'),
+        sex: walkInSex as never,
+        phone_e164: hasValidPhone ? normalizedPhone : fallbackPhone,
+        village_name: walkInVillage,
+        upazila: facilityInfo?.upazila ?? 'Char Rajibpur',
+        phone_ownership: 'PERSONAL',
+        sms_consent: false,
+        registered_by_user_id: payload.chw_user_id,
+        registered_facility_id: payload.facility_id,
+      },
     });
   }
   if (!patient) {
@@ -449,7 +500,7 @@ async function verifyAndPersist(
     if (news2.tier === 'RED') {
       const smsLog = await tx.smsDispatchLog.create({
         data: {
-          patient_id: payload.patient_id,
+          patient_id: patient.patient_id,
           encounter_id: encounter.encounter_id,
           triggered_by_user_id: actor.userId,
           template_code: 'REFERRAL_URGENT',

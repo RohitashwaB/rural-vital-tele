@@ -41,6 +41,9 @@ data class ChwTriageUiState(
     val boundCardUid: String = "",
     val patientId: String? = null,
     val patientName: String = "Walk-in Patient",
+    val walkInFullName: String? = null,
+    val walkInPhone: String? = null,
+    val walkInSex: String? = null,
     val availableDoctors: List<DoctorDirectoryEntry> = emptyList(),
     val selectedDoctorId: String = "POOL-ALL",
     val doctorIdLookupInput: String = "",
@@ -223,7 +226,7 @@ class ChwTriageViewModel @Inject constructor(
     fun reconnectEsp32() {
         val fallback = _uiState.value.esp32MacInput.trim()
         if (!bleManager.reconnectEsp32(fallback)) {
-            _uiState.update { it.copy(statusBanner = "No ESP32 MAC configured — tap Pair BLE") }
+            _uiState.update { it.copy(statusBanner = "No ESP32 MAC configured ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â tap Pair BLE") }
         }
     }
 
@@ -284,27 +287,35 @@ class ChwTriageViewModel @Inject constructor(
     fun onRegAgeSexChanged(v: String) { _uiState.update { it.copy(regAgeSex = v) } }
     fun onRegVillagePhoneChanged(v: String) { _uiState.update { it.copy(regVillagePhone = v) } }
 
-    fun saveWalkInPatient() {
+        fun saveWalkInPatient() {
         val name = _uiState.value.regFullName.trim()
         if (name.isEmpty()) return
         val demo = _uiState.value.regAgeSex.trim()
         val contact = _uiState.value.regVillagePhone.trim()
+        val parsedSex = when {
+            demo.endsWith("F", ignoreCase = true) || demo.contains("FEMALE", ignoreCase = true) -> "FEMALE"
+            demo.endsWith("M", ignoreCase = true) || demo.contains("MALE", ignoreCase = true) -> "MALE"
+            else -> "UNKNOWN"
+        }
         val label = listOfNotNull(
             name,
             demo.takeIf { it.isNotEmpty() },
             contact.takeIf { it.isNotEmpty() }
-        ).joinToString(" • ")
-        val generatedId = "PT-" + (System.currentTimeMillis() % 100000).toString().padStart(5, '0')
+        ).joinToString(" | ")
+        val generatedId = java.util.UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 patientId = generatedId,
                 patientName = label,
-                boundCardUid = contact.ifEmpty { generatedId },
+                walkInFullName = name,
+                walkInPhone = contact.takeIf { it.isNotEmpty() },
+                walkInSex = parsedSex,
+                boundCardUid = "",
                 isRegisteringPatient = false,
                 regFullName = "",
                 regAgeSex = "",
                 regVillagePhone = "",
-                statusBanner = "Bound walk-in patient: $label ($generatedId)"
+                statusBanner = "Bound walk-in patient: $label"
             )
         }
     }
@@ -339,12 +350,18 @@ class ChwTriageViewModel @Inject constructor(
         _uiState.update { it.copy(boundCardUid = uid.uppercase()) }
     }
 
-    fun lookupPatientByCardUid() {
-        val uid = _uiState.value.boundCardUid.trim()
-        if (uid.isEmpty()) return
+        fun lookupPatientByCardUid() {
+        val query = _uiState.value.boundCardUid.trim()
+        if (query.isEmpty()) return
         viewModelScope.launch {
-            val res = runCatching { api.listPatients(cardUid = uid) }.getOrNull()
-            val match = res?.body()?.data?.data?.firstOrNull()
+            val allRes = runCatching { api.listPatients(cardUid = null) }.getOrNull()
+            val allPatients = allRes?.body()?.data?.data.orEmpty()
+            val normalizedPhone = if (query.startsWith("01")) "+88$query" else query
+            val match = allPatients.firstOrNull { p ->
+                p.patientId.equals(query, ignoreCase = true) ||
+                    p.phoneE164.equals(normalizedPhone, ignoreCase = true)
+            } ?: runCatching { api.listPatients(cardUid = query) }.getOrNull()?.body()?.data?.data?.firstOrNull()
+
             if (match != null) {
                 _uiState.update {
                     it.copy(
@@ -353,12 +370,21 @@ class ChwTriageViewModel @Inject constructor(
                         statusBanner = "Linked patient: ${match.fullName}"
                     )
                 }
-            } else {
+            } else if (runCatching { java.util.UUID.fromString(query) }.isSuccess) {
                 _uiState.update {
                     it.copy(
-                        patientId = null,
-                        patientName = "Offline Card ($uid)",
-                        statusBanner = "Offline mode: Encounter will bind to card UID $uid"
+                        patientId = query,
+                        patientName = "Patient (${query.take(6)})",
+                        statusBanner = "Bound patient UUID: $query"
+                    )
+                }
+            } else {
+                val generatedUuid = java.util.UUID.nameUUIDFromBytes("rvt:$normalizedPhone".toByteArray()).toString()
+                _uiState.update {
+                    it.copy(
+                        patientId = generatedUuid,
+                        patientName = "Walk-In ($query)",
+                        statusBanner = "Bound new patient ID for $query"
                     )
                 }
             }
@@ -370,7 +396,7 @@ class ChwTriageViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 boundCardUid = uid,
-                statusBanner = "NFC card detected ($uid) • ${event.payloadBytes.size}B NDEF read"
+                statusBanner = "NFC card detected ($uid) ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ ${event.payloadBytes.size}B NDEF read"
             )
         }
         lookupPatientByCardUid()
@@ -437,7 +463,10 @@ class ChwTriageViewModel @Inject constructor(
                 patientId = current.patientId,
                 cardId = current.boundCardUid.takeIf { it.isNotBlank() },
                 vitals = current.vitals,
-                inputs = current.news2Inputs
+                inputs = current.news2Inputs,
+                patientName = current.walkInFullName,
+                patientPhone = current.walkInPhone,
+                patientSex = current.walkInSex
             )
 
             val docEntry = current.availableDoctors.find { it.doctorId == current.selectedDoctorId }
@@ -457,7 +486,7 @@ class ChwTriageViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isSubmitting = false,
-                    statusBanner = "Signed & routed to $routedDocName [$routedDocId] • ${result.evaluation.tier.name} (${result.entity.encounterId.take(8)})"
+                    statusBanner = "Signed & routed to $routedDocName [$routedDocId] ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ ${result.evaluation.tier.name} (${result.entity.encounterId.take(8)})"
                 )
             }
         }
@@ -534,7 +563,7 @@ class ChwTriageViewModel @Inject constructor(
     }
 
     fun updateGlucoseMgDl(mgDl: Int?) {
-        _uiState.update { it.copy(glucoseMgDl = mgDl?.coerceIn(20, 900)) }
+        _uiState.update { it.copy(glucoseMgDl = mgDl?.takeIf { it in 20..900 }) }
     }
 
     fun retryQuarantinedSync() {
@@ -548,7 +577,7 @@ class ChwTriageViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isSyncing = false,
-                    statusBanner = "Requeued $requeued • $summary"
+                    statusBanner = "Requeued $requeued ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ $summary"
                 )
             }
         }

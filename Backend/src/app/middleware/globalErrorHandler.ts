@@ -46,7 +46,7 @@ export const globalErrorHandler: ErrorRequestHandler = (error, _req, res, _next)
       details = error.meta?.target ?? null;
     } else if (error.code === 'P2003') {
       statusCode = 409;
-      message = 'Related record constraint failed';
+      message = error.meta?.field_name ? `Related record constraint failed (${String(error.meta.field_name)})` : 'Related record constraint failed';
       details = error.meta?.field_name ?? null;
     } else if (error.code === 'P2025') {
       statusCode = 404;

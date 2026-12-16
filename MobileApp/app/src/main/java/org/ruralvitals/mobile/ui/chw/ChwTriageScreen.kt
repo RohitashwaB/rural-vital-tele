@@ -1,5 +1,7 @@
 package org.ruralvitals.mobile.ui.chw
 
+import androidx.compose.ui.focus.onFocusChanged
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -678,6 +680,15 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                         // Blood Glucose (Accu-Chek 0x1808 / Manual Entry)
                         val glucMg = state.glucoseMgDl
                         val glucMmol = glucMg?.let { String.format(java.util.Locale.US, "%.1f", it / 18.018) }
+                        var glucoseText by remember { mutableStateOf(glucMg?.toString() ?: "") }
+                        val parsedInput = glucoseText.toIntOrNull()
+                        val isGlucoseOutOfRange = glucoseText.isNotEmpty() && (parsedInput == null || parsedInput !in 20..900)
+                        val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+                        androidx.compose.runtime.LaunchedEffect(glucMg) {
+                            if (glucMg != null && glucMg.toString() != glucoseText) {
+                                glucoseText = glucMg.toString()
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -686,19 +697,30 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                             VitalMetricCard(
                                 label = "Blood Glucose",
                                 value = glucMg?.toString() ?: "--",
-                                unit = if (glucMmol != null) "mg/dL ($glucMmol mmol/L)" else "mg/dL",
+                                unit = if (glucMmol != null) "mg/dL · $glucMmol mmol" else "mg/dL",
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
-                                value = glucMg?.toString() ?: "",
+                                value = glucoseText,
                                 onValueChange = { raw ->
-                                    val trimmed = raw.filter { it.isDigit() }
+                                    val trimmed = raw.filter { it.isDigit() }.take(3)
+                                    glucoseText = trimmed
                                     viewModel.updateGlucoseMgDl(trimmed.toIntOrNull())
                                 },
                                 modifier = Modifier.weight(0.9f),
                                 label = { Text("Glucose (mg/dL)") },
+                                isError = isGlucoseOutOfRange,
+                                supportingText = if (isGlucoseOutOfRange) {
+                                    { Text("20–900 mg/dL") }
+                                } else null,
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onDone = { focusManager.clearFocus() }
+                                )
                             )
                         }
 

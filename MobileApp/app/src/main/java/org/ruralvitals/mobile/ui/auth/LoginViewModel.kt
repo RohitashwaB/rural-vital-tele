@@ -42,37 +42,63 @@ class LoginViewModel @Inject constructor(
         _uiState.update { it.copy(password = value, errorMessage = null) }
     }
 
-    fun launchRoleWorkspace(role: ClinicalRole) {
-        val session = when (role) {
-            ClinicalRole.CAREGIVER -> UserSession(
-                userId = "chw-local-01",
-                username = "chw.clinic",
-                fullName = "Community Health Worker",
-                role = ClinicalRole.CAREGIVER,
-                facilityId = "fac-community-01",
-                facilityName = "Upazila Community Clinic",
-                bmdcRegNo = null,
-                accessToken = "offline-local-session",
-                refreshToken = "",
-                lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-            )
-            ClinicalRole.DOCTOR -> UserSession(
-                userId = "doc-local-01",
-                username = "dr.rahman",
-                fullName = "A. Rahman",
-                role = ClinicalRole.DOCTOR,
-                facilityId = "fac-upazila-01",
-                facilityName = "Upazila Health Complex",
-                bmdcRegNo = "BMDC-A48291",
-                accessToken = "offline-local-session",
-                refreshToken = "",
-                lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-            )
+        fun launchRoleWorkspace(role: ClinicalRole) {
+        val (autoUser, autoPass) = when (role) {
+            ClinicalRole.CAREGIVER -> "chw.hasina" to "change_me_seed_chw_password"
+            ClinicalRole.DOCTOR -> "dr.rahman" to "change_me_seed_doctor_password"
         }
-        tokenStore.saveSession(session)
-        _uiState.update { it.copy(authenticatedSession = session, errorMessage = null) }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val outcome = authRepository.login(autoUser, autoPass)) {
+                is AuthOutcome.Authenticated -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            authenticatedSession = outcome.session,
+                            errorMessage = null
+                        )
+                    }
+                }
+                is AuthOutcome.Error -> {
+                    val fallbackSession = when (role) {
+                        ClinicalRole.CAREGIVER -> UserSession(
+                            userId = "chw-local-01",
+                            username = "chw.hasina",
+                            fullName = "Hasina Begum (CHW)",
+                            role = ClinicalRole.CAREGIVER,
+                            facilityId = "fac-community-01",
+                            facilityName = "Char Rajibpur Village Community Clinic",
+                            bmdcRegNo = null,
+                            accessToken = "offline-local-session",
+                            refreshToken = "",
+                            lastAuthenticatedAtMillis = System.currentTimeMillis(),
+                            enrolledDeviceId = tokenStore.getEnrolledDeviceId()
+                        )
+                        ClinicalRole.DOCTOR -> UserSession(
+                            userId = "doc-local-01",
+                            username = "dr.rahman",
+                            fullName = "A. Rahman",
+                            role = ClinicalRole.DOCTOR,
+                            facilityId = "fac-upazila-01",
+                            facilityName = "Char Rajibpur Upazila Health Complex",
+                            bmdcRegNo = "BMDC-A-54321",
+                            accessToken = "offline-local-session",
+                            refreshToken = "",
+                            lastAuthenticatedAtMillis = System.currentTimeMillis(),
+                            enrolledDeviceId = tokenStore.getEnrolledDeviceId()
+                        )
+                    }
+                    tokenStore.saveSession(fallbackSession)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            authenticatedSession = fallbackSession,
+                            errorMessage = null
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun submitLogin() {

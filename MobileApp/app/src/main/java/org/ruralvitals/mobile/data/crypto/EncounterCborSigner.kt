@@ -45,7 +45,10 @@ data class CanonicalEncounterCbor(
     @SerialName("vitals") val vitals: CanonicalVitalsCbor,
     @SerialName("news2_inputs") val news2Inputs: CanonicalNews2InputsCbor,
     @SerialName("news2_total_score") val news2TotalScore: Int,
-    @SerialName("triage_tier") val triageTier: String
+    @SerialName("triage_tier") val triageTier: String,
+    @SerialName("patient_name") val patientName: String? = null,
+    @SerialName("patient_phone") val patientPhone: String? = null,
+    @SerialName("patient_sex") val patientSex: String? = null
 ) {
     val spo2Pct: Int get() = vitals.spo2Pct
     val heartRateBpm: Int get() = vitals.heartRateBpm
@@ -98,7 +101,10 @@ class EncounterCborSigner @Inject constructor(
         vitals: VitalsFrame,
         inputs: News2Inputs,
         news2TotalScore: Int,
-        triageTier: TriageTier
+        triageTier: TriageTier,
+        patientName: String? = null,
+        patientPhone: String? = null,
+        patientSex: String? = null
     ): SignedEncounterArtifacts {
         val canonical = CanonicalEncounterCbor(
             encounterId = encounterId,
@@ -125,7 +131,10 @@ class EncounterCborSigner @Inject constructor(
                 consciousnessAcvpu = normalizeAcvpu(inputs.consciousnessAcvpu)
             ),
             news2TotalScore = news2TotalScore,
-            triageTier = triageTier.name
+            triageTier = triageTier.name,
+            patientName = patientName,
+            patientPhone = patientPhone,
+            patientSex = patientSex
         )
         val cborBytes = cbor.encodeToByteArray(canonical)
         val cborB64 = Base64.encodeToString(cborBytes, Base64.NO_WRAP)

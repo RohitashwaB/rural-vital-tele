@@ -909,7 +909,7 @@ public class LibrariesForLibsInPluginsBlock extends AbstractExternalDependencyFa
             public Provider<String> getKotlin() { return getVersion("kotlin"); }
 
             /**
-             * Returns the version associated to this alias: ksp (1.9.22-1.0.13)
+             * Returns the version associated to this alias: ksp (1.9.22-1.0.16)
              * If the version is a rich version and that its not expressible as a
              * single version string, then an empty string is returned.
              * This version was declared in catalog libs.versions.toml
@@ -941,7 +941,7 @@ public class LibrariesForLibsInPluginsBlock extends AbstractExternalDependencyFa
             public Provider<String> getOkhttp() { return getVersion("okhttp"); }
 
             /**
-             * Returns the version associated to this alias: retrofit (9.0.0)
+             * Returns the version associated to this alias: retrofit (2.11.0)
              * If the version is a rich version and that its not expressible as a
              * single version string, then an empty string is returned.
              * This version was declared in catalog libs.versions.toml
