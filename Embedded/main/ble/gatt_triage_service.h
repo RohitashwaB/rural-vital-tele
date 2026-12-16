@@ -17,7 +17,7 @@
  * Call exactly once, from app_main. Advertising begins in sync_cb. */
 bool rvt_gatt_triage_service_init(void);
 
-/* Push a LiveVitals notification (0xFFE4, wire 5 B). */
+/* Push a LiveVitals notification (0xFFE4, wire 10 B: 5 B vitals + 5 B BP). */
 bool rvt_gatt_notify_live_vitals(const LiveVitals_t *vitals);
 
 /* Push a TriageResult notification (0xFFE6, wire 4 B). */

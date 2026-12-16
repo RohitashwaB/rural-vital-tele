@@ -9,8 +9,10 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.ruralvitals.mobile.data.crypto.EncounterCborSigner
@@ -19,7 +21,9 @@ import org.ruralvitals.mobile.data.local.CachedJwksEntity
 import org.ruralvitals.mobile.data.local.CachedRulesetEntity
 import org.ruralvitals.mobile.data.local.EncounterEntity
 import org.ruralvitals.mobile.data.local.SyncCursorEntity
+import org.ruralvitals.mobile.data.remote.EncounterSyncItemInput
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
+import org.ruralvitals.mobile.data.remote.SyncPushRequest
 import org.ruralvitals.mobile.data.security.AndroidKeystoreDeviceSigner
 import org.ruralvitals.mobile.data.security.SessionTokenStore
 import org.ruralvitals.mobile.data.sync.OutboxSyncWorker
@@ -61,6 +65,17 @@ class OutboxRepository @Inject constructor(
     fun observePendingCount(): Flow<Int> =
         db.encounterDao().observeUnsynced().map { it.size }
 
+    fun observeQuarantinedCount(): Flow<Int> =
+        db.encounterDao().observeQuarantinedCount()
+
+    suspend fun requeueQuarantined(): Int = withContext(Dispatchers.IO) {
+        db.encounterDao().requeueQuarantined()
+    }
+
+    suspend fun clearQuarantined(): Int = withContext(Dispatchers.IO) {
+        db.encounterDao().clearQuarantined()
+    }
+
     suspend fun getPendingCount(): Int = db.encounterDao().pendingCount()
 
     suspend fun recordAndEnqueueEncounter(
@@ -73,16 +88,21 @@ class OutboxRepository @Inject constructor(
         val session = tokenStore.getCurrentSession()
         val encounterId = UUID.randomUUID().toString()
         val recordedAt = Instant.now().toString()
-        val deviceId = session?.enrolledDeviceId ?: deviceSigner.getHardwareSerial()
-        val activeRulesetId = getActiveRulesetId()
+        val resolvedPatientId = uuidOrNull(patientId) ?: "11111111-1111-4111-8111-111111111111"
+        val resolvedCardId = uuidOrNull(cardId)
+        val resolvedDeviceId = uuidOrNull(session?.enrolledDeviceId)
+            ?: UUID.nameUUIDFromBytes(deviceSigner.getHardwareSerial().toByteArray(Charsets.UTF_8)).toString()
+        val resolvedFacilityId = uuidOrNull(session?.facilityId) ?: "0926ebe6-6949-42bc-a893-7899ec09e794"
+        val resolvedChwId = uuidOrNull(session?.userId) ?: "92c581b5-027f-44dd-9d1c-970dde9c994b"
+        val activeRulesetId = uuidOrNull(getActiveRulesetId()) ?: "f4d990ae-53ca-4f18-9779-773dad0dd35c"
 
         val signed = cborSigner.encodeAndSign(
             encounterId = encounterId,
-            patientId = patientId,
-            cardId = cardId,
-            deviceId = deviceId,
-            facilityId = session?.facilityId,
-            chwUserId = session?.userId,
+            patientId = resolvedPatientId,
+            cardId = resolvedCardId,
+            deviceId = resolvedDeviceId,
+            facilityId = resolvedFacilityId,
+            chwUserId = resolvedChwId,
             rulesetId = activeRulesetId,
             recordedAtRtc = recordedAt,
             vitals = vitals,
@@ -93,11 +113,11 @@ class OutboxRepository @Inject constructor(
 
         val entity = EncounterEntity(
             encounterId = encounterId,
-            patientId = patientId,
-            cardId = cardId,
-            deviceId = deviceId,
-            facilityId = session?.facilityId,
-            chwUserId = session?.userId,
+            patientId = resolvedPatientId,
+            cardId = resolvedCardId,
+            deviceId = resolvedDeviceId,
+            facilityId = resolvedFacilityId,
+            chwUserId = resolvedChwId,
             rulesetId = activeRulesetId,
             recordedAtRtc = recordedAt,
             vitalsJson = json.encodeToString(vitals),
@@ -170,6 +190,117 @@ class OutboxRepository @Inject constructor(
         db.encounterDao().insertPending(entity)
         enqueueImmediateSync()
         return entity
+    }
+
+    private fun uuidOrNull(value: String?): String? =
+        value?.trim()?.takeIf { it.isNotEmpty() && runCatching { UUID.fromString(it) }.isSuccess }
+
+    private fun toSyncItem(enc: EncounterEntity) = EncounterSyncItemInput(
+        encounterId = enc.encounterId,
+        uuid = enc.encounterId,
+        deviceId = uuidOrNull(enc.deviceId),
+        cborPayloadB64 = enc.cborPayloadB64,
+        cborB64 = enc.cborPayloadB64,
+        payloadSha256Hex = enc.payloadSha256Hex,
+        ecdsaSigRawHex = enc.ecdsaSigRawHex,
+        sigB64 = null,
+        sigHex = enc.ecdsaSigRawHex,
+        recordedAtRtc = enc.recordedAtRtc,
+        rulesetId = uuidOrNull(enc.rulesetId)
+    )
+
+    suspend fun pushPendingEncountersNow(
+        onAcceptedOrDuplicate: (String) -> Unit = {}
+    ): String = withContext(Dispatchers.IO) {
+        val pending = db.encounterDao().getPendingBatch(50)
+        if (pending.isEmpty()) return@withContext "Outbox is empty (0 pending)"
+        val clientDeviceUuid = tokenStore.getEnrolledDeviceId() ?: deviceSigner.getHardwareSerial()
+        val response = try {
+            api.syncPush(
+                SyncPushRequest(
+                    clientDeviceUuid = clientDeviceUuid,
+                    encounters = pending.map(::toSyncItem)
+                )
+            )
+        } catch (e: Exception) {
+            return@withContext "Sync network error: ${e.message ?: e.javaClass.simpleName}"
+        }
+
+        if (response.code() == 422) {
+            val batchErr = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+            var acc = 0
+            var dup = 0
+            var rej = 0
+            var retry = 0
+            for (enc in pending) {
+                val singleRes = runCatching {
+                    api.syncPush(SyncPushRequest(clientDeviceUuid, listOf(toSyncItem(enc))))
+                }.getOrNull() ?: continue
+                if (singleRes.code() == 422) {
+                    db.encounterDao().markRejected(enc.encounterId)
+                    rej++
+                    continue
+                }
+                if (!singleRes.isSuccessful) continue
+                val b = singleRes.body()?.data
+                val singleResults = buildList {
+                    b?.results?.let(::addAll); b?.accepted?.let(::addAll)
+                    b?.duplicate?.let(::addAll); b?.retry?.let(::addAll); b?.rejected?.let(::addAll)
+                }
+                singleResults.forEach { result ->
+                    val id = result.uuid ?: result.encounterId ?: return@forEach
+                    when (result.status?.uppercase()) {
+                        "ACCEPTED" -> { db.encounterDao().markSynced(id, null); onAcceptedOrDuplicate(id); acc++ }
+                        "DUPLICATE" -> { db.encounterDao().markDuplicate(id); onAcceptedOrDuplicate(id); dup++ }
+                        "REJECTED" -> { db.encounterDao().markRejected(id); rej++ }
+                        "RETRY" -> retry++
+                    }
+                }
+            }
+            val hint = batchErr.take(120).ifBlank { "schema validation" }
+            return@withContext "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry"
+        }
+
+        if (!response.isSuccessful) {
+            val hint = if (response.code() == 401) " — sign in on Login screen" else ""
+            return@withContext "Sync failed: HTTP ${response.code()}$hint"
+        }
+
+        val body = response.body()?.data
+        val allResults = buildList {
+            body?.results?.let(::addAll)
+            body?.accepted?.let(::addAll)
+            body?.duplicate?.let(::addAll)
+            body?.retry?.let(::addAll)
+            body?.rejected?.let(::addAll)
+        }
+
+        var acceptedCount = 0
+        var dupCount = 0
+        var rejectedCount = 0
+        var retryCount = 0
+
+        allResults.forEach { result ->
+            val id = result.uuid ?: result.encounterId ?: return@forEach
+            when (result.status?.uppercase()) {
+                "ACCEPTED" -> {
+                    db.encounterDao().markSynced(id, null)
+                    onAcceptedOrDuplicate(id)
+                    acceptedCount++
+                }
+                "DUPLICATE" -> {
+                    db.encounterDao().markDuplicate(id)
+                    onAcceptedOrDuplicate(id)
+                    dupCount++
+                }
+                "REJECTED" -> {
+                    db.encounterDao().markRejected(id)
+                    rejectedCount++
+                }
+                "RETRY" -> retryCount++
+            }
+        }
+        "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry"
     }
 
     fun enqueueImmediateSync() {

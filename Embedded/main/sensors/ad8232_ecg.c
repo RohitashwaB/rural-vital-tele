@@ -186,6 +186,17 @@ void rvt_ecg_get_status(rvt_ecg_status_t *out)
     if (out) *out = g_st;
 }
 
+void rvt_ecg_copy_latest(int16_t *out, size_t count)
+{
+    if (!out || count == 0) return;
+    if (count > ECG_SCOPE_LEN) count = ECG_SCOPE_LEN;
+    uint8_t wr = g_scope_wr;
+    uint8_t start = (uint8_t)((wr + ECG_SCOPE_LEN - count) % ECG_SCOPE_LEN);
+    for (size_t i = 0; i < count; i++) {
+        out[i] = g_scope[(start + i) % ECG_SCOPE_LEN];
+    }
+}
+
 void rvt_ecg_cli_cmd(const char *arg, void (*print_fn)(const char *s))
 {
     if (arg != NULL && strcmp(arg, "burst") == 0) {

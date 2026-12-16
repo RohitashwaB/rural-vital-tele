@@ -4,6 +4,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -54,9 +55,14 @@ object NetworkModule {
             .build()
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     @Provides
     @Singleton
-    fun provideJson(): Json = Json { ignoreUnknownKeys = true; allowStructuredMapKeys = true }
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        allowStructuredMapKeys = true
+        explicitNulls = false
+    }
 
     @Provides
     @Singleton

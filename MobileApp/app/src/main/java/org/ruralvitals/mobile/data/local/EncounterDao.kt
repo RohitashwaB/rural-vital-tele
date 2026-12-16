@@ -11,4 +11,6 @@ interface EncounterDao {
     suspend fun markDuplicate(encounterId: String)
     suspend fun markRejected(encounterId: String)
     suspend fun pendingCount(): Int
+    suspend fun requeueQuarantined(): Int
+    suspend fun clearQuarantined(): Int
 }

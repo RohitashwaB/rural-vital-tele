@@ -46,6 +46,7 @@ app.use(express.json({ limit: jsonLimitBytes }));
 app.use(express.urlencoded({ extended: false, limit: jsonLimitBytes }));
 
 app.get('/.well-known/jwks.json', jwks);
+app.get('/api/v1/.well-known/jwks.json', jwks);
 
 app.get(
   '/api/v1/healthz',

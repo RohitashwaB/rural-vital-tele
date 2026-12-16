@@ -1,9 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Wifi, WifiOff, RefreshCw, Database, AlertTriangle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { getAccessToken } from '@/lib/apiClient';
+import { deviceApi } from '@/api/device.api';
+import { prescriptionApi } from '@/api/prescription.api';
 import { getCachedJWKS, getCachedFormulary } from '@/lib/offlineJwksCache';
 
 export function OfflineStatusBanner() {
@@ -13,55 +16,66 @@ export function OfflineStatusBanner() {
   const [syncing, setSyncing] = useState(false);
   const [lastSync, setLastSync] = useState<Date | null>(null);
 
+  const checkCacheStatus = useCallback(async () => {
+    const jwks = await getCachedJWKS();
+    const formulary = await getCachedFormulary();
+
+    const nextJwks: 'FRESH' | 'STALE' | 'EXPIRED' | 'MISSING' = !jwks
+      ? 'MISSING'
+      : Date.now() - jwks.fetchedAt < 24 * 60 * 60 * 1000
+        ? 'FRESH'
+        : Date.now() - jwks.fetchedAt < 7 * 24 * 60 * 60 * 1000
+          ? 'STALE'
+          : 'EXPIRED';
+
+    const nextFormulary: 'FRESH' | 'STALE' | 'EXPIRED' | 'MISSING' =
+      formulary && formulary.length > 0 ? 'FRESH' : 'MISSING';
+
+    setJwksStatus(nextJwks);
+    setFormularyStatus(nextFormulary);
+    return { nextJwks, nextFormulary };
+  }, []);
+
+  const handleSync = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    setSyncing(true);
+    try {
+      const tasks: Promise<unknown>[] = [
+        deviceApi.getJWKS().catch((e) => console.warn('[cache] JWKS refresh failed:', e)),
+      ];
+      if (getAccessToken()) {
+        tasks.push(
+          prescriptionApi.getFormulary().catch((e) => console.warn('[cache] Formulary refresh failed:', e)),
+        );
+      }
+      await Promise.all(tasks);
+      setLastSync(new Date());
+      await checkCacheStatus();
+    } finally {
+      setSyncing(false);
+    }
+  }, [checkCacheStatus]);
+
   useEffect(() => {
-    const handleOnline = () => setOnline(true);
+    const handleOnline = () => {
+      setOnline(true);
+      void handleSync();
+    };
     const handleOffline = () => setOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     setOnline(navigator.onLine);
-    void checkCacheStatus();
+    void (async () => {
+      const { nextJwks, nextFormulary } = await checkCacheStatus();
+      if (navigator.onLine && (nextJwks !== 'FRESH' || nextFormulary !== 'FRESH')) {
+        await handleSync();
+      }
+    })();
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
-
-  const checkCacheStatus = async () => {
-    const jwks = await getCachedJWKS();
-    const formulary = await getCachedFormulary();
-
-    if (!jwks) {
-      setJwksStatus('MISSING');
-    } else {
-      const age = Date.now() - jwks.fetchedAt;
-      if (age < 24 * 60 * 60 * 1000) setJwksStatus('FRESH');
-      else if (age < 7 * 24 * 60 * 60 * 1000) setJwksStatus('STALE');
-      else setJwksStatus('EXPIRED');
-    }
-
-    if (!formulary) {
-      setFormularyStatus('MISSING');
-    } else {
-      // Formulary doesn't have timestamp in current implementation
-      setFormularyStatus('FRESH');
-    }
-  };
-
-  const handleSync = async () => {
-    setSyncing(true);
-    try {
-      // Trigger delta sync
-      const response = await fetch('/api/sync/pull?since=' + (lastSync?.getTime() || Date.now() - 24 * 60 * 60 * 1000));
-      if (response.ok) {
-        setLastSync(new Date());
-        await checkCacheStatus();
-      }
-    } catch (e) {
-      console.error('Sync failed:', e);
-    } finally {
-      setSyncing(false);
-    }
-  };
+  }, [checkCacheStatus, handleSync]);
 
   const statusConfig = {
     FRESH: { label: 'Fresh', color: 'news2-green' as const, icon: <Database className="h-3 w-3" /> },

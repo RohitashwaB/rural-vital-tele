@@ -205,11 +205,14 @@ typedef struct {           /* 0xFFE3 WRITE (1 B): 1=start, 2=lock, 0=reset */
     uint8_t   cmd;
 } __attribute__((packed)) RvtWireMeasureControl_t;
 
-typedef struct {           /* 0xFFE4 NOTIFY (5 B, no BP) */
+typedef struct {           /* 0xFFE4 READ/NOTIFY (10 B: 5 B vitals + 5 B live BP) */
     uint8_t   spo2;        /* percent 0..100 */
     uint8_t   hr;          /* bpm whole */
     uint16_t  temp_x10;    /* deg C * 10 */
     uint8_t   sqi;         /* signal quality 0..100 */
+    uint16_t  sbp;         /* systolic BP mmHg (0 = unavailable) */
+    uint16_t  dbp;         /* diastolic BP mmHg (0 = unavailable) */
+    uint8_t   bp_source;   /* 0 = BLE_GATT_0x1810, 1 = MANUAL_CUFF_ENTRY */
 } __attribute__((packed)) RvtWireLiveVitals_t;
 
 typedef struct {           /* 0xFFE5 WRITE (7 B) */
@@ -278,7 +281,7 @@ typedef struct {           /* 0xFFF0 WRITE (64 B) */
 RVT_STATIC_ASSERT(sizeof(RvtWireDeviceInfo_t) == 19, "DeviceInfo wire must be 19 B");
 RVT_STATIC_ASSERT(sizeof(RvtWireTimeSync_t) == 8, "TimeSync wire must be 8 B");
 RVT_STATIC_ASSERT(sizeof(RvtWireMeasureControl_t) == 1, "MeasureControl wire must be 1 B");
-RVT_STATIC_ASSERT(sizeof(RvtWireLiveVitals_t) == 5, "LiveVitals wire must be 5 B");
+RVT_STATIC_ASSERT(sizeof(RvtWireLiveVitals_t) == 10, "LiveVitals wire must be 10 B");
 RVT_STATIC_ASSERT(sizeof(RvtWireManualInputs_t) == 7, "ManualInputs wire must be 7 B");
 RVT_STATIC_ASSERT(sizeof(RvtWireTriageResult_t) == 4, "TriageResult wire must be 4 B");
 RVT_STATIC_ASSERT(sizeof(RvtWireEcgStream_t) == 42, "EcgStream wire must be 42 B");

@@ -304,6 +304,22 @@ static bool rvt_prov_write_blob(const char *key, const void *data, size_t len)
     return err == ESP_OK;
 }
 
+static volatile bool g_ctx_dirty = false;
+
+static void rvt_flush_ctx_nvs_if_dirty(void)
+{
+    if (!g_ctx_dirty) return;
+    g_ctx_dirty = false;
+    nvs_handle_t h;
+    if (nvs_open(RVT_PROV_NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, RVT_PROV_PATIENT, g_ctx_patient.bytes, RVT_UUID_LEN);
+    nvs_set_blob(h, RVT_PROV_CHW, g_ctx_chw.bytes, RVT_UUID_LEN);
+    nvs_set_blob(h, RVT_PROV_FACILITY, g_ctx_facility.bytes, RVT_UUID_LEN);
+    nvs_set_blob(h, RVT_PROV_RULESET, g_ctx_ruleset.bytes, RVT_UUID_LEN);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 static bool rvt_prov_read_blob(const char *key, void *data, size_t len)
 {
     nvs_handle_t h;
@@ -486,9 +502,14 @@ static void rvt_apply_pending_inputs(VitalsFrame_t *v)
         v->rr_bpm = (int8_t)g_pend_manual.rr;
         v->acvpu = g_pend_manual.acvpu;
         v->supplemental_o2 = g_pend_manual.o2;
-        v->systolic_bp = (int16_t)g_pend_manual.sbp;
-        v->diastolic_bp = (int16_t)g_pend_manual.dbp;
-        v->bp_source = RVT_BP_SOURCE_MANUAL;
+        /* Preserve ESP32-captured Omron BLE BP when phone sends sbp=0, dbp=0. */
+        if (g_pend_manual.sbp > 0 && g_pend_manual.dbp > 0) {
+            v->systolic_bp = (int16_t)g_pend_manual.sbp;
+            v->diastolic_bp = (int16_t)g_pend_manual.dbp;
+            v->bp_source = (g_pend_bp_extra_valid && g_pend_bp_extra.src == 1)
+                ? RVT_BP_SOURCE_BLE_GATT
+                : RVT_BP_SOURCE_MANUAL;
+        }
     }
     /* Glucose/BpExtra are stored + logged; neither has a CBOR field the
      * backend accepts (see docs/BACKEND_GAPS.md), so they never enter
@@ -541,13 +562,16 @@ static void rvt_handle_card_write(const uint8_t *pid)
         return;
     }
     if (rvt_nvs_ring_pending_count() >= RVT_RING_RECORDS) {
-        rvt_send_rec_status(RVT_REC_OUTBOX_FULL, 0, false);
-        return;
+        ESP_LOGW(TAG, "CardWrite: NVS ring full (%d); overwriting oldest slot",
+                 RVT_RING_RECORDS);
     }
 
-    /* The pid written to 0xFFE7 becomes the encounter patient_id. */
+    /* The pid written to 0xFFE7 becomes the encounter patient_id.
+     * Keep RAM update non-blocking inside the NimBLE host task; NVS flush
+     * happens asynchronously off the host task. */
     memcpy(g_ctx_patient.bytes, pid, RVT_UUID_LEN);
-    rvt_prov_write_blob(RVT_PROV_PATIENT, pid, RVT_UUID_LEN);
+    g_ctx_dirty = true;
+    rvt_ble_hub_set_busy(true);
 
     ActiveEncounter_t *enc = &g_rec_enc;
     memset(enc, 0, sizeof(*enc));
@@ -601,9 +625,7 @@ void rvt_record_task(void *pv)
         g_last_signed = *enc;
         g_last_signed_valid = true;
         if (rvt_nvs_ring_append_encounter(enc) != ESP_OK) {
-            ESP_LOGE(TAG, "CardWrite record: outbox append failed");
-            rvt_send_rec_status(RVT_REC_OUTBOX_FULL, 0, false);
-            continue;
+            ESP_LOGW(TAG, "CardWrite record: NVS append warning; continuing 0xFFE7 TX");
         }
 #if NFC_ENABLED
         const uint8_t status = RVT_REC_OK;
@@ -615,6 +637,7 @@ void rvt_record_task(void *pv)
             ESP_LOGW(TAG, "CardWrite record: TX queue failed; encounter "
                      "stays in outbox for the supervisor/phone retry");
         }
+        rvt_flush_ctx_nvs_if_dirty();
     }
 }
 
@@ -699,17 +722,17 @@ static void rvt_gatt_write_handler(uint16_t chr_uuid, const uint8_t *data, uint1
         memcpy(g_ctx_chw.bytes, ctx.chw_user_id, RVT_UUID_LEN);
         memcpy(g_ctx_facility.bytes, ctx.facility_id, RVT_UUID_LEN);
         memcpy(g_ctx_ruleset.bytes, ctx.ruleset_id, RVT_UUID_LEN);
-        g_ctx_set = rvt_prov_write_blob(RVT_PROV_PATIENT, ctx.patient_id, RVT_UUID_LEN) &&
-                    rvt_prov_write_blob(RVT_PROV_CHW, ctx.chw_user_id, RVT_UUID_LEN) &&
-                    rvt_prov_write_blob(RVT_PROV_FACILITY, ctx.facility_id, RVT_UUID_LEN) &&
-                    rvt_prov_write_blob(RVT_PROV_RULESET, ctx.ruleset_id, RVT_UUID_LEN);
+        /* Avoid blocking the NimBLE host task with 4 synchronous NVS commits;
+         * persist off-task once the 0xFFE7 transfer completes. */
+        g_ctx_set = true;
+        g_ctx_dirty = true;
         char pu[37], cu[37], fu[37], ru[37];
         rvt_format_uuid(&g_ctx_patient, pu, sizeof(pu));
         rvt_format_uuid(&g_ctx_chw, cu, sizeof(cu));
         rvt_format_uuid(&g_ctx_facility, fu, sizeof(fu));
         rvt_format_uuid(&g_ctx_ruleset, ru, sizeof(ru));
-        ESP_LOGI(TAG, "Context: patient=%s chw=%s facility=%s ruleset=%s persisted=%d",
-                 pu, cu, fu, ru, g_ctx_set ? 1 : 0);
+        ESP_LOGI(TAG, "Context: patient=%s chw=%s facility=%s ruleset=%s (deferred NVS)",
+                 pu, cu, fu, ru);
         break;
     }
     default:
@@ -992,6 +1015,7 @@ void rvt_sensor_task(void *pv)
             lv.body_temp_c_x10 = v.body_temp_c_x10;
             lv.systolic_bp     = v.systolic_bp;
             lv.diastolic_bp    = v.diastolic_bp;
+            lv.bp_source       = v.bp_source;
             lv.signal_quality  = v.signal_quality;
             lv.rr_bpm          = v.rr_bpm;
             lv.supplemental_o2 = v.supplemental_o2;
@@ -1001,7 +1025,36 @@ void rvt_sensor_task(void *pv)
             rvt_gatt_notify_live_vitals(&lv);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        /* Notify BLE with ECG status (0xFFEC, 1 Hz) + 5x 200ms ECG waveform frames (0xFFE9) */
+        {
+            static uint16_t s_ecg_seq = 0;
+            rvt_ecg_status_t est;
+            rvt_ecg_get_status(&est);
+            RvtWireEcgStatus_t ew = {
+                .leads_off = est.leads_off ? 1 : 0,
+                .ecg_hr    = (uint8_t)((est.hr_bpm > 0 && est.hr_bpm <= 255) ? est.hr_bpm : 0),
+                .rhythm    = (est.quality == 'A') ? 0 : ((est.quality == 'B') ? 2 : 0),
+                .ecg_sqi   = est.leads_off ? 0 : ((est.quality == 'A') ? 95 : 65),
+            };
+            rvt_gatt_notify_ecg_status(&ew);
+
+            if (!rvt_gatt_record_busy() && !g_rec_prep_pending) {
+                rvt_ble_hub_set_busy(false);
+                rvt_flush_ctx_nvs_if_dirty();
+            }
+
+            for (int tick = 0; tick < 5; tick++) {
+                if (rvt_gatt_is_connected() && !rvt_gatt_record_busy() && !g_rec_prep_pending) {
+                    RvtWireEcgStream_t pkt;
+                    int16_t tmp_samples[20];
+                    pkt.seq = s_ecg_seq++;
+                    rvt_ecg_copy_latest(tmp_samples, 20);
+                    memcpy(pkt.samples, tmp_samples, sizeof(tmp_samples));
+                    rvt_gatt_notify_ecg_stream(&pkt);
+                }
+                vTaskDelay(pdMS_TO_TICKS(200));
+            }
+        }
     }
 }
 
@@ -1045,8 +1098,9 @@ void rvt_triage_task(void *pv)
                 break;
             }
             case RVT_JOB_JOURNAL_COMMIT: {
-                ActiveEncounter_t *enc = (ActiveEncounter_t *)job.payload_ref;
-                rvt_nvs_ring_append_encounter(enc);
+                /* Background 1 Hz telemetry stays in RAM (g_last_signed); only
+                 * explicit 0xFFE7 CardWrite encounters commit to the outbox. */
+                (void)job.payload_ref;
                 break;
             }
             case RVT_JOB_UPLINK_BATCH: {

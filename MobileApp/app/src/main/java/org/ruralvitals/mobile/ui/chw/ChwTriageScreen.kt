@@ -1,6 +1,9 @@
 package org.ruralvitals.mobile.ui.chw
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,12 +13,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +42,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
+import org.ruralvitals.mobile.data.hardware.BleLinkState
 import org.ruralvitals.mobile.ui.components.BleScannerDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,15 +66,17 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
     val state by viewModel.uiState.collectAsState()
     var showDoctorPortal by remember { mutableStateOf(false) }
     var showBleDialog by remember { mutableStateOf(false) }
-    var pairedSensorLabel by remember { mutableStateOf<String?>(null) }
+    var showSimulatorControls by remember { mutableStateOf(false) }
+    var showDoctorDropdown by remember { mutableStateOf(false) }
+    var showCustomDoctorInput by remember { mutableStateOf(false) }
     val triageColors = LocalTriageColors.current
     val (tierSolid, tierContainer, onTierContainer) = triageColors.colorsFor(state.liveEvaluation.tier)
 
     if (showBleDialog) {
         BleScannerDialog(
             onDismiss = { showBleDialog = false },
-            onSelectSensor = { name, mac ->
-                pairedSensorLabel = "$name ($mac)"
+            onSelectSensor = { name, mac, role ->
+                viewModel.connectSensor(name, mac, role)
                 showBleDialog = false
             }
         )
@@ -116,7 +132,32 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                         singleLine = true
                     )
 
-                    Button(
+                    if (state.quarantinedCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = viewModel::retryQuarantinedSync,
+                            modifier = Modifier.weight(1f),
+                            enabled = !state.isSyncing
+                        ) {
+                            Text(
+                                text = "Retry Quarantined (${state.quarantinedCount})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::clearQuarantinedRecords,
+                            enabled = !state.isSyncing
+                        ) {
+                            Text("Clear", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Button(
                         onClick = {
                             if (state.doctorIdLookupInput.isNotBlank()) {
                                 viewModel.switchDoctorById()
@@ -190,7 +231,9 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                 isSyncing = state.isSyncing,
                 onSyncNowClick = viewModel::triggerManualSync,
                 doctorChipLabel = state.selectedDoctorId,
-                onDoctorChipClick = { showDoctorPortal = true }
+                onDoctorChipClick = { showDoctorPortal = true },
+                triageTier = state.liveEvaluation.tier,
+                news2Score = state.liveEvaluation.score.totalScore
             )
 
             Column(
@@ -198,8 +241,8 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     .fillMaxSize()
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // 1. Live NEWS2 Triage Verdict Banner
                 Surface(
@@ -258,8 +301,8 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     tonalElevation = 0.dp
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -317,7 +360,32 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                                     singleLine = true
                                 )
                             }
-                            Button(
+                            if (state.quarantinedCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = viewModel::retryQuarantinedSync,
+                            modifier = Modifier.weight(1f),
+                            enabled = !state.isSyncing
+                        ) {
+                            Text(
+                                text = "Retry Quarantined (${state.quarantinedCount})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::clearQuarantinedRecords,
+                            enabled = !state.isSyncing
+                        ) {
+                            Text("Clear", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Button(
                                 onClick = viewModel::saveWalkInPatient,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp)
@@ -347,133 +415,136 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     }
                 }
 
-                // 2b. 1-Nurse-to-Many-Doctors Routing & Doctor ID Switcher
+                // 2b. Compact Assigned Doctor Routing Selector
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                 ) {
                     val activeDoc = state.availableDoctors.find { it.doctorId == state.selectedDoctorId }
+                    val activeDocLabel = "${activeDoc?.doctorId ?: state.selectedDoctorId} • ${activeDoc?.fullName ?: "Shared Pool"}"
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Assigned Doctor Routing",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "${activeDoc?.fullName ?: "Shared Pool"} • ID: ${activeDoc?.doctorId ?: "POOL-ALL"}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            Box(modifier = Modifier.weight(1f)) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showDoctorDropdown = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Assigned Doctor Routing",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = activeDocLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showDoctorDropdown,
+                                    onDismissRequest = { showDoctorDropdown = false }
+                                ) {
+                                    state.availableDoctors.forEach { doc ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(
+                                                        text = "${doc.doctorId} • ${doc.fullName}",
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = "${doc.specialty} • ${doc.facilityName}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                viewModel.selectTargetDoctor(doc.doctorId)
+                                                showDoctorDropdown = false
+                                            }
+                                        )
+                                    }
+                                }
                             }
                             OutlinedButton(
-                                onClick = viewModel::toggleDoctorDirectory,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                onClick = { showCustomDoctorInput = !showCustomDoctorInput },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Text(
-                                    text = if (state.showDoctorDirectory) "Hide Roster" else "Check Doctors (${state.availableDoctors.size})",
+                                    text = if (showCustomDoctorInput) "Hide ID" else "Custom ID",
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
 
-                        // Switch Doctor directly by Doctor ID
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = state.doctorIdLookupInput,
-                                onValueChange = viewModel::onDoctorIdLookupChanged,
-                                modifier = Modifier.weight(1f),
-                                label = { Text("Enter Doctor ID (e.g. DOC-101)") },
-                                singleLine = true
-                            )
-                            Button(
-                                onClick = viewModel::switchDoctorById,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                                shape = RoundedCornerShape(10.dp)
+                        if (showCustomDoctorInput) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Switch ID", maxLines = 1, softWrap = false)
-                            }
-                        }
-
-                        // Quick Horizontal Doctor Chips
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            state.availableDoctors.forEach { doc ->
-                                FilterChip(
-                                    selected = state.selectedDoctorId == doc.doctorId,
-                                    onClick = { viewModel.selectTargetDoctor(doc.doctorId) },
-                                    label = {
-                                        Text(
-                                            text = "[${doc.doctorId}] ${doc.fullName}",
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
+                                OutlinedTextField(
+                                    value = state.doctorIdLookupInput,
+                                    onValueChange = viewModel::onDoctorIdLookupChanged,
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text("Enter Doctor ID (e.g. DOC-101)") },
+                                    singleLine = true
                                 )
-                            }
+                                if (state.quarantinedCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = viewModel::retryQuarantinedSync,
+                            modifier = Modifier.weight(1f),
+                            enabled = !state.isSyncing
+                        ) {
+                            Text(
+                                text = "Retry Quarantined (${state.quarantinedCount})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
+                        OutlinedButton(
+                            onClick = viewModel::clearQuarantinedRecords,
+                            enabled = !state.isSyncing
+                        ) {
+                            Text("Clear", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
 
-                        // Expandable Full Doctor Roster Directory
-                        if (state.showDoctorDirectory) {
-                            HorizontalDivider()
-                            state.availableDoctors.forEach { doc ->
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (state.selectedDoctorId == doc.doctorId) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.background
-                                    }
+                Button(
+                                    onClick = {
+                                        viewModel.switchDoctorById()
+                                        showCustomDoctorInput = false
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${doc.fullName} (${doc.doctorId})",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = "${doc.specialty} • ${doc.facilityName}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = { viewModel.selectTargetDoctor(doc.doctorId) },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = if (state.selectedDoctorId == doc.doctorId) "Selected" else "Select",
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
+                                    Text("Apply", maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -488,7 +559,7 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     tonalElevation = 0.dp
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
@@ -500,15 +571,69 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                                 text = "Sensor Telemetry",
                                 style = MaterialTheme.typography.titleMedium
                             )
-                            OutlinedButton(
-                                onClick = { showBleDialog = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (state.esp32State == BleLinkState.DISCONNECTED && state.esp32MacInput.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = viewModel::reconnectEsp32,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Reconnect",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                if (state.esp32State != BleLinkState.DISCONNECTED || state.bpCuffState != BleLinkState.DISCONNECTED) {
+                                    OutlinedButton(
+                                        onClick = viewModel::disconnectPeripherals,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Disconnect",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { showBleDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Pair BLE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = pairedSensorLabel ?: "Pair BLE (${state.esp32State.name})",
+                                    text = "ESP32: ${state.esp32State.name}" +
+                                        (state.esp32DeviceLabel?.let { " ($it)" } ?: "") +
+                                        "  •  BP Cuff: ${state.bpCuffState.name}" +
+                                        (state.bpCuffDeviceLabel?.let { " ($it)" } ?: ""),
                                     style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "BP Source: ${state.vitals.bpSource}" +
+                                        (state.bleStatusDetail?.let { " • $it" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -550,53 +675,101 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                             )
                         }
 
-                        // 2x2 Grid for Vital Adjustments (prevents text wrapping on narrow screens)
+                        // Blood Glucose (Accu-Chek 0x1808 / Manual Entry)
+                        val glucMg = state.glucoseMgDl
+                        val glucMmol = glucMg?.let { String.format(java.util.Locale.US, "%.1f", it / 18.018) }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = { viewModel.updateSpo2(-2) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("SpO₂ -2%", maxLines = 1, softWrap = false) }
-                            OutlinedButton(
-                                onClick = { viewModel.updateSpo2(+2) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("SpO₂ +2%", maxLines = 1, softWrap = false) }
+                            VitalMetricCard(
+                                label = "Blood Glucose",
+                                value = glucMg?.toString() ?: "--",
+                                unit = if (glucMmol != null) "mg/dL ($glucMmol mmol/L)" else "mg/dL",
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = glucMg?.toString() ?: "",
+                                onValueChange = { raw ->
+                                    val trimmed = raw.filter { it.isDigit() }
+                                    viewModel.updateGlucoseMgDl(trimmed.toIntOrNull())
+                                },
+                                modifier = Modifier.weight(0.9f),
+                                label = { Text("Glucose (mg/dL)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
                         }
+
+                        // Live Chest ECG Trace (AD8232 0xFFE9 + 0xFFEC)
+                        ChestEcgWaveformCard(
+                            samples = state.ecgSamples,
+                            ecgHrBpm = state.ecgStatus?.ecgHrBpm ?: state.vitals.heartRateBpm,
+                            leadsOff = state.ecgStatus?.leadsOff ?: true
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = { viewModel.updateSystolicBp(-10) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("SBP -10", maxLines = 1, softWrap = false) }
-                            OutlinedButton(
-                                onClick = { viewModel.updateSystolicBp(+10) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("SBP +10", maxLines = 1, softWrap = false) }
+                            FilterChip(
+                                selected = showSimulatorControls,
+                                onClick = { showSimulatorControls = !showSimulatorControls },
+                                label = { Text("Simulate Vitals", maxLines = 1, softWrap = false) }
+                            )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { viewModel.applyClinicalPreset(criticalRed = false) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("Preset: Normal", maxLines = 1, softWrap = false) }
-                            OutlinedButton(
-                                onClick = { viewModel.applyClinicalPreset(criticalRed = true) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("Preset: Critical RED", maxLines = 1, softWrap = false) }
+                        if (showSimulatorControls) {
+                            // 2x2 Grid for Vital Adjustments (collapsed by default)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.updateSpo2(-2) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) { Text("SpO₂ -2%", maxLines = 1, softWrap = false) }
+                                OutlinedButton(
+                                    onClick = { viewModel.updateSpo2(+2) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) { Text("SpO₂ +2%", maxLines = 1, softWrap = false) }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.updateSystolicBp(-10) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) { Text("SBP -10", maxLines = 1, softWrap = false) }
+                                OutlinedButton(
+                                    onClick = { viewModel.updateSystolicBp(+10) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) { Text("SBP +10", maxLines = 1, softWrap = false) }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.applyClinicalPreset(criticalRed = false) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) { Text("Preset: Normal", maxLines = 1, softWrap = false) }
+                                OutlinedButton(
+                                    onClick = { viewModel.applyClinicalPreset(criticalRed = true) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) { Text("Preset: Critical RED", maxLines = 1, softWrap = false) }
+                            }
                         }
                     }
                 }
@@ -609,7 +782,7 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     tonalElevation = 0.dp
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
@@ -708,6 +881,31 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     }
                 }
 
+                if (state.quarantinedCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = viewModel::retryQuarantinedSync,
+                            modifier = Modifier.weight(1f),
+                            enabled = !state.isSyncing
+                        ) {
+                            Text(
+                                text = "Retry Quarantined (${state.quarantinedCount})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::clearQuarantinedRecords,
+                            enabled = !state.isSyncing
+                        ) {
+                            Text("Clear", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
                 Button(
                     onClick = viewModel::recordAndEnqueueEncounter,
                     modifier = Modifier
@@ -730,16 +928,120 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                 OutlinedButton(
                     onClick = viewModel::fetchEsp32SignedRecord,
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.isFetchingEsp32 && state.esp32State == org.ruralvitals.mobile.data.hardware.BleLinkState.READY
+                    enabled = !state.isFetchingEsp32 && (state.esp32State == BleLinkState.READY || state.esp32MacInput.isNotBlank())
                 ) {
                     Text(
-                        text = if (state.isFetchingEsp32) "Fetching ESP32 signed record..." else "Fetch Signed Record from ESP32 (0xFFE7)",
+                        text = when {
+                            state.isFetchingEsp32 -> "Fetching ESP32 signed record..."
+                            state.esp32State == BleLinkState.READY -> "Fetch Signed Record from ESP32 (0xFFE7)"
+                            else -> "Reconnect & Fetch ESP32 Record (0xFFE7)"
+                        },
                         maxLines = 1,
                         softWrap = false
                     )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChestEcgWaveformCard(
+    samples: List<Int>,
+    ecgHrBpm: Int,
+    leadsOff: Boolean
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF0C1814)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Chest ECG Trace (AD8232)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFD6F5E3)
+                    )
+                    Text(
+                        text = if (leadsOff) "Leads Off — Attach Chest Pads (Sim PQRST)" else "Live Lead-I Signal • HR $ecgHrBpm bpm",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (leadsOff) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (leadsOff) Color(0xFF422006) else Color(0xFF052E16)
+                ) {
+                    Text(
+                        text = if (leadsOff) "LEADS OFF" else "HR $ecgHrBpm",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (leadsOff) Color(0xFFFCD34D) else Color(0xFF4ADE80),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .background(Color(0xFF07110D), RoundedCornerShape(6.dp))
+            ) {
+                val w = size.width
+                val h = size.height
+                val gridColor = Color(0xFF143326)
+                val cols = 12
+                val rows = 4
+                for (c in 1 until cols) {
+                    val x = w * c / cols
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                }
+                for (r in 1 until rows) {
+                    val y = h * r / rows
+                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                }
+
+                if (samples.size >= 2) {
+                    val minVal = samples.minOrNull()?.toFloat() ?: -50f
+                    val maxVal = samples.maxOrNull()?.toFloat() ?: 100f
+                    val span = (maxVal - minVal).coerceAtLeast(40f)
+                    val padY = h * 0.14f
+                    val usableH = (h - padY * 2f).coerceAtLeast(10f)
+                    val path = Path()
+                    samples.forEachIndexed { idx, v ->
+                        val x = if (samples.size == 1) 0f else w * idx / (samples.size - 1).toFloat()
+                        val norm = (v.toFloat() - minVal) / span
+                        val y = (h - padY) - (norm * usableH)
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        color = Color(0xFF22C55E),
+                        style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                } else {
+                    drawLine(
+                        color = Color(0xFF166534),
+                        start = Offset(0f, h / 2f),
+                        end = Offset(w, h / 2f),
+                        strokeWidth = 2f
+                    )
+                }
             }
         }
     }

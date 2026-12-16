@@ -236,7 +236,7 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
             { .uuid = BLE_UUID16_DECLARE(0xFFE3), .access_cb = gatt_access_cb,
               .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE3)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE4), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE4)] },
+              .flags = BLE_GATT_CHR_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE4)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE5), .access_cb = gatt_access_cb,
               .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE5)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE6), .access_cb = gatt_access_cb,
@@ -326,13 +326,15 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg)
          * negotiates with when the central runs MTU exchange (the
          * negotiated value arrives via BLE_GAP_EVENT_MTU). */
         ble_att_set_preferred_mtu(REC_TARGET_MTU);
-        /* Request a 7.5-15 ms connection interval (units of 1.25 ms). */
+        /* Tolerant connection parameters (30-50 ms interval, latency 4,
+         * 5.0s supervision timeout) prevent Android GATT status 8 drops
+         * during NVS commits, ECDSA signing, and dual-role Omron scans. */
         struct ble_gap_upd_params upd;
         memset(&upd, 0, sizeof(upd));
-        upd.itvl_min = 6;  /* 7.5 ms */
-        upd.itvl_max = 12; /* 15 ms */
-        upd.latency = 0;
-        upd.supervision_timeout = BLE_GAP_SUPERVISION_TIMEOUT_MS(1000);
+        upd.itvl_min = 24; /* 30 ms */
+        upd.itvl_max = 40; /* 50 ms */
+        upd.latency = 4;
+        upd.supervision_timeout = 500; /* 500 * 10 ms = 5.0 s (>= 400) */
         ble_gap_update_params(g_conn_handle, &upd);
         break;
 
@@ -340,6 +342,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE disconnected (reason=%d)", event->disconnect.reason);
         g_conn_handle = 0xFFFF;
         g_mtu = RVT_REC_DEFAULT_MTU;
+        rvt_ble_hub_set_busy(false);
         adv_start();
         break;
 
@@ -637,13 +640,17 @@ bool rvt_gatt_triage_service_init(void)
 
 bool rvt_gatt_notify_live_vitals(const LiveVitals_t *vitals)
 {
-    if (!vitals || g_conn_handle == 0xFFFF) return false;
+    if (!vitals) return false;
     memset(&g_live_vitals, 0, sizeof(g_live_vitals));
     g_live_vitals.spo2 = clamp_u8(vitals->spo2_pct_x10 / 10);
     g_live_vitals.hr = clamp_u8(vitals->hr_bpm_x10 / 10);
     g_live_vitals.temp_x10 = (uint16_t)vitals->body_temp_c_x10;
     g_live_vitals.sqi = vitals->signal_quality;
+    g_live_vitals.sbp = vitals->systolic_bp > 0 ? (uint16_t)vitals->systolic_bp : 0;
+    g_live_vitals.dbp = vitals->diastolic_bp > 0 ? (uint16_t)vitals->diastolic_bp : 0;
+    g_live_vitals.bp_source = vitals->bp_source;
     memcpy(g_val_live_vitals, &g_live_vitals, sizeof(g_live_vitals));
+    if (g_conn_handle == 0xFFFF) return false;
     struct os_mbuf *om = ble_hs_mbuf_from_flat(g_val_live_vitals,
                                                sizeof(g_val_live_vitals));
     if (!om) return false;

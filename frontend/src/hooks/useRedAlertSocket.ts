@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getAccessToken } from '@/lib/apiClient';
 import type { ReferralSummary, WSAlertMessage } from '@/types';
 
-const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? 'ws://localhost:8080/ws';
+const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? 'ws://localhost:4000/ws';
 
 interface UseRedAlertSocketOptions {
   facilityId: string;

@@ -39,7 +39,7 @@ class OutboxSyncWorker @AssistedInject constructor(
                 EncounterSyncItemInput(
                     encounterId = enc.encounterId,
                     uuid = enc.encounterId,
-                    deviceId = enc.deviceId,
+                    deviceId = enc.deviceId.takeIf { runCatching { java.util.UUID.fromString(it) }.isSuccess },
                     cborPayloadB64 = enc.cborPayloadB64,
                     cborB64 = enc.cborPayloadB64,
                     payloadSha256Hex = enc.payloadSha256Hex,
@@ -47,7 +47,7 @@ class OutboxSyncWorker @AssistedInject constructor(
                     sigB64 = null,
                     sigHex = enc.ecdsaSigRawHex,
                     recordedAtRtc = enc.recordedAtRtc,
-                    rulesetId = enc.rulesetId
+                    rulesetId = enc.rulesetId?.takeIf { runCatching { java.util.UUID.fromString(it) }.isSuccess }
                 )
             }
 

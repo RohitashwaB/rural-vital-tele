@@ -10,25 +10,25 @@ const hex128 = z
 
 const encounterSyncItemSchema = z
   .object({
-    encounter_id: z.string().uuid().optional(),
-    uuid: z.string().uuid().optional(),
-    device_id: z.string().uuid().optional(),
+    encounter_id: z.string().uuid().nullish(),
+    uuid: z.string().uuid().nullish(),
+    device_id: z.string().uuid().nullish(),
     cbor_payload_b64: z
       .string()
       .min(4)
       .max(MAX_CBOR_CHARS, `cbor_payload_b64 exceeds the ${MAX_CBOR_CHARS} character payload budget`)
-      .optional(),
+      .nullish(),
     cbor_b64: z
       .string()
       .min(4)
       .max(MAX_CBOR_CHARS, `cbor_b64 exceeds the ${MAX_CBOR_CHARS} character payload budget`)
-      .optional(),
-    payload_sha256_hex: hex64.optional(),
-    ecdsa_sig_raw_hex: hex128.optional(),
-    sig_b64: z.string().min(8).max(512).optional(),
-    sig_hex: z.string().min(16).max(256).optional(),
-    recorded_at_rtc: z.coerce.date().optional(),
-    ruleset_id: z.string().uuid().optional(),
+      .nullish(),
+    payload_sha256_hex: hex64.nullish(),
+    ecdsa_sig_raw_hex: hex128.nullish(),
+    sig_b64: z.string().min(8).max(512).nullish(),
+    sig_hex: z.string().min(16).max(256).nullish(),
+    recorded_at_rtc: z.coerce.date().nullish(),
+    ruleset_id: z.string().uuid().nullish(),
   })
   .superRefine((value, ctx) => {
     if (!value.encounter_id && !value.uuid) {
@@ -43,7 +43,7 @@ const encounterSyncItemSchema = z
   });
 
 const syncPushBaseSchema = z.object({
-  client_device_uuid: z.string().trim().min(4).max(96).optional(),
+  client_device_uuid: z.string().trim().min(4).max(96).nullish(),
   encounters: z.array(encounterSyncItemSchema).min(1).max(50),
 });
 

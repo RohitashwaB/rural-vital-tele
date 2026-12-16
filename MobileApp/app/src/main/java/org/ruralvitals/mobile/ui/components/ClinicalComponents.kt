@@ -88,9 +88,9 @@ fun TriageTierBadge(
         color = container
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -119,6 +119,8 @@ fun SyncStatusTopBar(
     onSyncNowClick: () -> Unit,
     doctorChipLabel: String? = null,
     onDoctorChipClick: (() -> Unit)? = null,
+    triageTier: TriageTier? = null,
+    news2Score: Int? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -167,14 +169,14 @@ fun SyncStatusTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Sync: $lastSyncLabel ($pendingOutboxCount)",
+                        text = "$lastSyncLabel ($pendingOutboxCount)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
 
                     if (onDoctorChipClick != null) {
@@ -211,25 +213,37 @@ fun SyncStatusTopBar(
                 }
             }
 
-            FilledTonalButton(
-                onClick = onSyncNowClick,
-                enabled = !isSyncing,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = if (pendingOutboxCount > 0) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = if (isSyncing) "Syncing..." else "Sync ($pendingOutboxCount)",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                if (triageTier != null && news2Score != null) {
+                    TriageTierBadge(
+                        tier = triageTier,
+                        news2Score = news2Score
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onSyncNowClick,
+                    enabled = !isSyncing,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (pendingOutboxCount > 0) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    )
+                ) {
+                    Text(
+                        text = if (isSyncing) "Syncing..." else "Sync ($pendingOutboxCount)",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

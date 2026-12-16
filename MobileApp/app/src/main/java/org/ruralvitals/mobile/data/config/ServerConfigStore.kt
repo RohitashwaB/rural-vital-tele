@@ -15,7 +15,7 @@ class ServerConfigStore @Inject constructor(
     private val prefs = context.getSharedPreferences("rural_vitals_server_cfg", Context.MODE_PRIVATE)
 
     private val _baseUrl = MutableStateFlow(
-        prefs.getString("base_url", "http://10.0.2.2:4000/api/v1/") ?: "http://10.0.2.2:4000/api/v1/"
+        prefs.getString("base_url", "http://127.0.0.1:4000/api/v1/") ?: "http://127.0.0.1:4000/api/v1/"
     )
     val baseUrl: StateFlow<String> = _baseUrl.asStateFlow()
 

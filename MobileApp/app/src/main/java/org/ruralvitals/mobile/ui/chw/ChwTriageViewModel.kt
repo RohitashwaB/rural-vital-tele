@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.ruralvitals.mobile.data.hardware.BleLinkState
+import org.ruralvitals.mobile.data.hardware.BleSensorRole
 import org.ruralvitals.mobile.data.hardware.DualBleGattManager
+import org.ruralvitals.mobile.data.hardware.EcgStatus
 import org.ruralvitals.mobile.data.hardware.NfcCardManager
 import org.ruralvitals.mobile.data.hardware.NfcCardTapEvent
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
@@ -31,8 +33,11 @@ data class ChwTriageUiState(
     val facilityName: String = "Rural Community Clinic",
     val esp32State: BleLinkState = BleLinkState.DISCONNECTED,
     val bpCuffState: BleLinkState = BleLinkState.DISCONNECTED,
-    val esp32MacInput: String = "AA:BB:CC:11:22:33",
-    val bpMacInput: String = "AA:BB:CC:44:55:66",
+    val esp32DeviceLabel: String? = null,
+    val bpCuffDeviceLabel: String? = null,
+    val bleStatusDetail: String? = null,
+    val esp32MacInput: String = "B0:3F:D3:5C:43:1A",
+    val bpMacInput: String = "",
     val boundCardUid: String = "",
     val patientId: String? = null,
     val patientName: String = "Walk-in Patient",
@@ -60,7 +65,11 @@ data class ChwTriageUiState(
         consciousnessAcvpu = "A"
     ),
     val liveEvaluation: TriageEvaluation,
+    val ecgSamples: List<Int> = emptyList(),
+    val ecgStatus: EcgStatus? = null,
+    val glucoseMgDl: Int? = null,
     val pendingOutboxCount: Int = 0,
+    val quarantinedCount: Int = 0,
     val isSyncing: Boolean = false,
     val isSubmitting: Boolean = false,
     val isFetchingEsp32: Boolean = false,
@@ -95,6 +104,8 @@ class ChwTriageViewModel @Inject constructor(
         consciousnessAcvpu = "A"
     )
 
+    private var manualBpOverridden: Boolean = false
+
     private val _uiState = MutableStateFlow(
         ChwTriageUiState(
             chwDisplayName = tokenStore.getCurrentSession()?.fullName ?: "Community Caregiver",
@@ -118,9 +129,36 @@ class ChwTriageViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            bleManager.esp32DeviceLabel.collectLatest { label ->
+                _uiState.update { it.copy(esp32DeviceLabel = label) }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.bpCuffDeviceLabel.collectLatest { label ->
+                _uiState.update { it.copy(bpCuffDeviceLabel = label) }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.lastBleEvent.collectLatest { msg ->
+                _uiState.update { it.copy(bleStatusDetail = msg) }
+            }
+        }
+        viewModelScope.launch {
             bleManager.liveVitals.collectLatest { frame ->
                 if (frame != null) {
-                    updateVitals(frame)
+                    val hasBleBp = frame.systolicBpMmHg > 0 && frame.diastolicBpMmHg > 0
+                    val merged = if (hasBleBp) {
+                        manualBpOverridden = false
+                        frame
+                    } else {
+                        val prev = _uiState.value.vitals
+                        frame.copy(
+                            systolicBpMmHg = prev.systolicBpMmHg,
+                            diastolicBpMmHg = prev.diastolicBpMmHg,
+                            bpSource = if (prev.bpSource == "MANUAL_ENTRY") frame.bpSource else prev.bpSource
+                        )
+                    }
+                    updateVitals(merged)
                 }
             }
         }
@@ -132,6 +170,28 @@ class ChwTriageViewModel @Inject constructor(
         viewModelScope.launch {
             outboxRepository.observePendingCount().collectLatest { count ->
                 _uiState.update { it.copy(pendingOutboxCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            outboxRepository.observeQuarantinedCount().collectLatest { qCount ->
+                _uiState.update { it.copy(quarantinedCount = qCount) }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.ecgSamples.collectLatest { samples ->
+                _uiState.update { it.copy(ecgSamples = samples) }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.ecgStatus.collectLatest { st ->
+                _uiState.update { it.copy(ecgStatus = st) }
+            }
+        }
+        viewModelScope.launch {
+            bleManager.glucoseMgDl.collectLatest { mg ->
+                if (mg != null) {
+                    _uiState.update { it.copy(glucoseMgDl = mg) }
+                }
             }
         }
         viewModelScope.launch {
@@ -149,6 +209,24 @@ class ChwTriageViewModel @Inject constructor(
         _uiState.update { it.copy(bpMacInput = mac) }
     }
 
+    fun connectSensor(name: String, macAddress: String, role: BleSensorRole) {
+        val cleanMac = macAddress.trim().uppercase()
+        if (cleanMac.isBlank()) return
+        when (role) {
+            BleSensorRole.BP_CUFF -> _uiState.update { it.copy(bpMacInput = cleanMac) }
+            BleSensorRole.ESP32 -> _uiState.update { it.copy(esp32MacInput = cleanMac) }
+            BleSensorRole.PULSE_OX, BleSensorRole.GLUCOMETER -> {}
+        }
+        bleManager.connect(cleanMac, role = role, deviceName = name)
+    }
+
+    fun reconnectEsp32() {
+        val fallback = _uiState.value.esp32MacInput.trim()
+        if (!bleManager.reconnectEsp32(fallback)) {
+            _uiState.update { it.copy(statusBanner = "No ESP32 MAC configured — tap Pair BLE") }
+        }
+    }
+
     fun connectPeripherals() {
         val current = _uiState.value
         if (current.esp32MacInput.isNotBlank()) {
@@ -160,6 +238,7 @@ class ChwTriageViewModel @Inject constructor(
     }
 
     fun disconnectPeripherals() {
+        manualBpOverridden = false
         bleManager.disconnectAll()
     }
 
@@ -187,6 +266,7 @@ class ChwTriageViewModel @Inject constructor(
                 measuredAt = Instant.now().toString()
             )
         }
+        manualBpOverridden = true
         bleManager.injectSimulatedFrame(frame)
         if (criticalRed) {
             updateNews2Inputs(_uiState.value.news2Inputs.copy(respiratoryRateBpm = 26, supplementalOxygen = true))
@@ -307,8 +387,15 @@ class ChwTriageViewModel @Inject constructor(
     }
 
     fun updateSystolicBp(delta: Int) {
+        manualBpOverridden = true
         val v = _uiState.value.vitals
-        updateVitals(v.copy(systolicBpMmHg = (v.systolicBpMmHg + delta).coerceIn(50, 250), measuredAt = Instant.now().toString()))
+        updateVitals(
+            v.copy(
+                systolicBpMmHg = (v.systolicBpMmHg + delta).coerceIn(50, 250),
+                bpSource = "MANUAL_ENTRY",
+                measuredAt = Instant.now().toString()
+            )
+        )
     }
 
     fun updateBodyTemp(delta: Double) {
@@ -379,13 +466,11 @@ class ChwTriageViewModel @Inject constructor(
     fun fetchEsp32SignedRecord() {
         val current = _uiState.value
         if (current.isFetchingEsp32) return
-        val patientId = current.patientId
-        if (patientId.isNullOrBlank() || runCatching { java.util.UUID.fromString(patientId) }.isFailure) {
-            _uiState.update {
-                it.copy(statusBanner = "ESP32 fetch needs a linked patient UUID (lookup by card first; walk-in PT- ids are not UUIDs)")
-            }
-            return
-        }
+        val resolvedPatientId = resolvePatientUuidForEsp32(
+            linkedPatientId = current.patientId,
+            cardOrLookupInput = current.boundCardUid,
+            fallbackLabel = current.patientName
+        )
         viewModelScope.launch {
             _uiState.update { it.copy(isFetchingEsp32 = true, statusBanner = "Fetching signed record from ESP32 (0xFFE7)...") }
             try {
@@ -393,13 +478,16 @@ class ChwTriageViewModel @Inject constructor(
                 val rulesetId = outboxRepository.getActiveRulesetId()
                     ?: runCatching { api.getRuleset().body()?.data?.rulesetId }.getOrNull()
                 val entity = bleManager.fetchEsp32SignedRecord(
-                    patientId = patientId,
+                    patientId = resolvedPatientId,
                     chwUserId = session?.userId,
                     facilityId = session?.facilityId,
                     rulesetId = rulesetId,
                     inputs = current.news2Inputs,
                     systolicBpMmHg = current.vitals.systolicBpMmHg,
-                    diastolicBpMmHg = current.vitals.diastolicBpMmHg
+                    diastolicBpMmHg = current.vitals.diastolicBpMmHg,
+                    manualBpOverride = manualBpOverridden,
+                    glucoseMgDl = current.glucoseMgDl,
+                    fallbackEsp32Mac = current.esp32MacInput
                 )
                 _uiState.update {
                     it.copy(
@@ -415,12 +503,73 @@ class ChwTriageViewModel @Inject constructor(
         }
     }
 
+    companion object {
+        /**
+         * Resolves a valid 16-byte UUID string for ESP32 0xFFF0/0xFFE7:
+         * 1. Linked server patient UUID if valid.
+         * 2. Valid UUID typed into the card/ID lookup field.
+         * 3. Deterministic UUID v3 from offline card UID or walk-in label.
+         */
+        fun resolvePatientUuidForEsp32(
+            linkedPatientId: String?,
+            cardOrLookupInput: String,
+            fallbackLabel: String
+        ): String {
+            linkedPatientId?.trim()?.takeIf { it.isNotEmpty() }?.let { candidate ->
+                if (runCatching { java.util.UUID.fromString(candidate) }.isSuccess) {
+                    return candidate
+                }
+            }
+            val lookup = cardOrLookupInput.trim()
+            if (lookup.isNotEmpty() && runCatching { java.util.UUID.fromString(lookup) }.isSuccess) {
+                return lookup
+            }
+            val seed = when {
+                lookup.isNotEmpty() -> "rvt-offline-card:$lookup"
+                !linkedPatientId.isNullOrBlank() -> "rvt-walkin:$linkedPatientId"
+                else -> "rvt-walkin:${fallbackLabel.ifBlank { "default" }}"
+            }
+            return java.util.UUID.nameUUIDFromBytes(seed.toByteArray(Charsets.UTF_8)).toString()
+        }
+    }
+
+    fun updateGlucoseMgDl(mgDl: Int?) {
+        _uiState.update { it.copy(glucoseMgDl = mgDl?.coerceIn(20, 900)) }
+    }
+
+    fun retryQuarantinedSync() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true, statusBanner = "Re-queuing quarantined records...") }
+            val requeued = outboxRepository.requeueQuarantined()
+            val summary = outboxRepository.pushPendingEncountersNow { id ->
+                bleManager.sendRecordAck(id)
+            }
+            outboxRepository.pullServerDeltas()
+            _uiState.update {
+                it.copy(
+                    isSyncing = false,
+                    statusBanner = "Requeued $requeued • $summary"
+                )
+            }
+        }
+    }
+
+    fun clearQuarantinedRecords() {
+        viewModelScope.launch {
+            val cleared = outboxRepository.clearQuarantined()
+            _uiState.update { it.copy(statusBanner = "Cleared $cleared legacy quarantined record(s)") }
+        }
+    }
+
     fun triggerManualSync() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSyncing = true) }
-            outboxRepository.enqueueImmediateSync()
+            _uiState.update { it.copy(isSyncing = true, statusBanner = "Syncing outbox with backend...") }
+            val summary = outboxRepository.pushPendingEncountersNow { id ->
+                bleManager.sendRecordAck(id)
+            }
             outboxRepository.pullServerDeltas()
-            _uiState.update { it.copy(isSyncing = false) }
+            outboxRepository.enqueueImmediateSync()
+            _uiState.update { it.copy(isSyncing = false, statusBanner = summary) }
         }
     }
 }

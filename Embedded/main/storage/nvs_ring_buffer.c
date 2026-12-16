@@ -11,9 +11,42 @@ static const char *TAG = "nvs_ring";
 static nvs_handle_t g_nvs = 0;
 static bool g_nvs_open = false;
 
+#define RVT_NVS_PERSIST_SLOTS 8
+
 static ActiveEncounter_t s_ring_buf[RVT_RING_RECORDS];
+static uint32_t s_ring_idx = 0;
+static bool s_ring_loaded = false;
 static StaticSemaphore_t s_ring_mtx_cb;
 static SemaphoreHandle_t s_ring_mtx = NULL;
+
+static void slot_key(uint32_t slot, char out[8])
+{
+    out[0] = 'e';
+    out[1] = (char)('0' + (slot % RVT_NVS_PERSIST_SLOTS));
+    out[2] = '\0';
+}
+
+static void load_ring_locked(void)
+{
+    if (s_ring_loaded || !g_nvs_open) return;
+    memset(s_ring_buf, 0, sizeof(s_ring_buf));
+    /* Remove any legacy monolithic 49KB blob that exceeded 24K NVS partition */
+    nvs_erase_key(g_nvs, RVT_NVS_KEY_RING);
+    size_t sz = sizeof(s_ring_idx);
+    if (nvs_get_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &s_ring_idx, &sz) != ESP_OK ||
+        s_ring_idx >= RVT_RING_RECORDS) {
+        s_ring_idx = 0;
+    }
+    for (uint32_t i = 0; i < RVT_NVS_PERSIST_SLOTS; i++) {
+        char k[8];
+        slot_key(i, k);
+        size_t esz = sizeof(ActiveEncounter_t);
+        if (nvs_get_blob(g_nvs, k, &s_ring_buf[i], &esz) != ESP_OK) {
+            memset(&s_ring_buf[i], 0, sizeof(ActiveEncounter_t));
+        }
+    }
+    s_ring_loaded = true;
+}
 
 static inline void ring_lock(void)
 {
@@ -84,34 +117,25 @@ esp_err_t rvt_nvs_ring_append_encounter(const ActiveEncounter_t *enc)
     if (!enc) return ESP_ERR_INVALID_ARG;
 
     ring_lock();
-    uint32_t idx = 0;
-    size_t sz = sizeof(s_ring_buf);
-    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_RING, s_ring_buf, &sz);
-    if (err != ESP_OK) {
-        memset(s_ring_buf, 0, sizeof(s_ring_buf));
-        idx = 0;
-    } else {
-        sz = sizeof(idx);
-        nvs_get_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &idx, &sz);
-        if (idx >= RVT_RING_RECORDS) idx = 0;
-    }
+    load_ring_locked();
 
-    s_ring_buf[idx] = *enc;
-    idx = (idx + 1) % RVT_RING_RECORDS;
+    uint32_t write_slot = s_ring_idx;
+    s_ring_buf[write_slot] = *enc;
+    s_ring_idx = (s_ring_idx + 1) % RVT_RING_RECORDS;
 
-    err = nvs_set_blob(g_nvs, RVT_NVS_KEY_RING, s_ring_buf, sizeof(s_ring_buf));
-    if (err != ESP_OK) {
-        ring_unlock();
-        return err;
+    char k[8];
+    slot_key(write_slot, k);
+    esp_err_t err = nvs_set_blob(g_nvs, k, enc, sizeof(ActiveEncounter_t));
+    if (err == ESP_OK) {
+        nvs_set_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &s_ring_idx, sizeof(s_ring_idx));
+        err = nvs_commit(g_nvs);
     }
-    err = nvs_set_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &idx, sizeof(idx));
     if (err != ESP_OK) {
-        ring_unlock();
-        return err;
+        ESP_LOGW(TAG, "NVS slot %s persist failed (%s); kept in RAM ring",
+                 k, esp_err_to_name(err));
     }
-    err = nvs_commit(g_nvs);
     ring_unlock();
-    return err;
+    return ESP_OK;
 }
 
 esp_err_t rvt_nvs_ring_mark_synced(const rvt_uuid_t *encounter_id)
@@ -120,21 +144,16 @@ esp_err_t rvt_nvs_ring_mark_synced(const rvt_uuid_t *encounter_id)
     if (!encounter_id) return ESP_ERR_INVALID_ARG;
 
     ring_lock();
-    uint32_t idx = 0;
-    size_t sz = sizeof(s_ring_buf);
-    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_RING, s_ring_buf, &sz);
-    if (err != ESP_OK) {
-        ring_unlock();
-        return err;
-    }
-    sz = sizeof(idx);
-    nvs_get_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &idx, &sz);
+    load_ring_locked();
 
     bool found = false;
     for (int i = 0; i < RVT_RING_RECORDS; i++) {
         if (memcmp(s_ring_buf[i].encounter_id.bytes, encounter_id->bytes, RVT_UUID_LEN) == 0) {
             s_ring_buf[i].synced = 1;
             found = true;
+            char k[8];
+            slot_key((uint32_t)i, k);
+            nvs_set_blob(g_nvs, k, &s_ring_buf[i], sizeof(ActiveEncounter_t));
         }
     }
     if (!found) {
@@ -142,12 +161,7 @@ esp_err_t rvt_nvs_ring_mark_synced(const rvt_uuid_t *encounter_id)
         return ESP_ERR_NOT_FOUND;
     }
 
-    err = nvs_set_blob(g_nvs, RVT_NVS_KEY_RING, s_ring_buf, sizeof(s_ring_buf));
-    if (err != ESP_OK) {
-        ring_unlock();
-        return err;
-    }
-    err = nvs_commit(g_nvs);
+    esp_err_t err = nvs_commit(g_nvs);
     ring_unlock();
     return err;
 }
@@ -158,12 +172,7 @@ size_t rvt_nvs_ring_read_pending(ActiveEncounter_t *out, size_t max_count)
     if (!out || max_count == 0) return 0;
 
     ring_lock();
-    size_t sz = sizeof(s_ring_buf);
-    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_RING, s_ring_buf, &sz);
-    if (err != ESP_OK) {
-        ring_unlock();
-        return 0;
-    }
+    load_ring_locked();
     size_t n = 0;
     for (int i = 0; i < RVT_RING_RECORDS && n < max_count; i++) {
         if (s_ring_buf[i].encounter_id.bytes[0] != 0 && !s_ring_buf[i].synced) {
@@ -179,12 +188,7 @@ size_t rvt_nvs_ring_pending_count(void)
     if (!g_nvs_open) rvt_nvs_ring_init();
 
     ring_lock();
-    size_t sz = sizeof(s_ring_buf);
-    esp_err_t err = nvs_get_blob(g_nvs, RVT_NVS_KEY_RING, s_ring_buf, &sz);
-    if (err != ESP_OK) {
-        ring_unlock();
-        return 0;
-    }
+    load_ring_locked();
     size_t n = 0;
     for (int i = 0; i < RVT_RING_RECORDS; i++) {
         if (s_ring_buf[i].encounter_id.bytes[0] != 0 && !s_ring_buf[i].synced) n++;

@@ -4,9 +4,19 @@ import { cacheJWKS } from '@/lib/offlineJwksCache';
 
 export const deviceApi = {
   getJWKS: async () => {
-    const data = await apiClient.get<{ keys: JsonWebKey[]; revoked_kids: string[] }>('/.well-known/jwks.json');
-    await cacheJWKS(data.keys);
-    return data;
+    const response = await fetch('/.well-known/jwks.json', { credentials: 'include' });
+    if (!response.ok) {
+      throw new Error(`JWKS fetch failed (${response.status})`);
+    }
+    const raw = (await response.json()) as {
+      keys?: JsonWebKey[];
+      revoked_kids?: string[];
+      data?: { keys?: JsonWebKey[]; revoked_kids?: string[] };
+    };
+    const keys = raw.keys ?? raw.data?.keys ?? [];
+    const revokedKids = raw.revoked_kids ?? raw.data?.revoked_kids ?? [];
+    await cacheJWKS(keys);
+    return { keys, revoked_kids: revokedKids };
   },
 
   enrollDevice: (data: DeviceEnrollData) =>

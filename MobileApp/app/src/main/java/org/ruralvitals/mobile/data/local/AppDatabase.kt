@@ -108,6 +108,15 @@ interface EncounterDaoRoom {
     @Query("SELECT COUNT(*) FROM encounter_outbox WHERE synced = 0")
     suspend fun pendingCount(): Int
 
+    @Query("SELECT COUNT(*) FROM encounter_outbox WHERE synced = 3")
+    fun observeQuarantinedCount(): Flow<Int>
+
+    @Query("UPDATE encounter_outbox SET synced = 0 WHERE synced = 3")
+    suspend fun requeueQuarantined(): Int
+
+    @Query("DELETE FROM encounter_outbox WHERE synced = 3")
+    suspend fun clearQuarantined(): Int
+
     @Query("SELECT * FROM encounter_outbox WHERE encounterId = :encounterId")
     suspend fun getById(encounterId: String): EncounterEntity?
 }

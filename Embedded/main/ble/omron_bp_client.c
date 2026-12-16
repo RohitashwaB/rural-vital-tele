@@ -100,9 +100,9 @@ static void schedule_release(int slot)
     g_slots[slot].rx_count++;
     g_slots[slot].updated_us = now;
     g_slots[slot].cooldown_until_us = now + 12000000LL; /* 12s fairness cooldown */
-    if (g_release_at_us == 0) {
-        g_release_at_us = now + 400000LL; /* 400ms grace for multi-record bursts */
-    }
+    /* Sliding 800ms idle window after the latest record so multi-record
+     * Omron history bursts finish and preserve the newest reading. */
+    g_release_at_us = now + 800000LL;
 }
 
 static void parse_bp_0x2a35(const uint8_t *buf, uint16_t len)
@@ -543,7 +543,8 @@ void rvt_ble_hub_tick(void)
         ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         return;
     }
-    if (g_conn_start_us > 0 && (now - g_conn_start_us) > 8000000LL) {
+    int64_t max_conn_us = (g_active_slot == SLOT_BP) ? 15000000LL : 8000000LL;
+    if (g_conn_start_us > 0 && (now - g_conn_start_us) > max_conn_us) {
         g_stat_watchdog_kicks++;
         g_conn_start_us = 0;
         if (g_active_slot >= 0 && g_active_slot < SLOT_COUNT) {
