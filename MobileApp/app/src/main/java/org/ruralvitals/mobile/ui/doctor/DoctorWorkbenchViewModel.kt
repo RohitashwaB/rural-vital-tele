@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
@@ -22,21 +24,29 @@ import org.ruralvitals.mobile.data.local.ClinicalOrdersStore
 import org.ruralvitals.mobile.data.local.DoctorDirectoryEntry
 import org.ruralvitals.mobile.data.local.EncounterRoutingRecord
 import org.ruralvitals.mobile.data.local.SavedPrescription
+import org.ruralvitals.mobile.data.remote.ApiEnvelope
+import org.ruralvitals.mobile.data.remote.CreatePrescriptionRequest
+import org.ruralvitals.mobile.data.remote.CreatePrescriptionDiagnosis
+import org.ruralvitals.mobile.data.remote.CreatePrescriptionItem
 import org.ruralvitals.mobile.data.remote.CreateReferralRequest
+import org.ruralvitals.mobile.data.remote.FacilityView
 import org.ruralvitals.mobile.data.remote.LoginRequest
-import org.ruralvitals.mobile.data.security.ClinicalRole
-import org.ruralvitals.mobile.data.security.UserSession
+import org.ruralvitals.mobile.data.remote.PrescriptionView
+import org.ruralvitals.mobile.data.remote.RefreshRequest
 import org.ruralvitals.mobile.data.remote.ReferralView
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
 import org.ruralvitals.mobile.data.repository.OutboxRepository
+import org.ruralvitals.mobile.data.security.ClinicalRole
+import org.ruralvitals.mobile.data.security.UserSession
 import org.ruralvitals.mobile.data.security.SessionTokenStore
 import org.ruralvitals.mobile.domain.model.ReferralItem
 import org.ruralvitals.mobile.domain.model.TriageTier
+import retrofit2.Response
 import javax.inject.Inject
 
 data class DoctorWorkbenchUiState(
-    val activeDoctorId: String = "DOC-101",
-    val doctorName: String = "Dr. A. Rahman",
+    val activeDoctorId: String = "",
+    val doctorName: String = "",
     val doctorSpecialty: String = "General Medicine",
     val bmdcRegNo: String? = null,
     val availableDoctors: List<DoctorDirectoryEntry> = emptyList(),
@@ -52,18 +62,27 @@ data class DoctorWorkbenchUiState(
     val prescriptionDosageInput: String = "",
     val clinicalNoteInput: String = "",
     val targetFacilityInput: String = "",
+    val availableFacilities: List<FacilityView> = emptyList(),
+    val selectedFacility: FacilityView? = null,
+    val drugInputError: String? = null,
+    val dosageInputError: String? = null,
+    val facilityInputError: String? = null,
+    val prescriptionError: String? = null,
     val pendingOutboxCount: Int = 0,
     val isLoading: Boolean = false,
     val isSyncing: Boolean = false,
     val isSubmittingAction: Boolean = false,
     val statusBanner: String? = null
 ) {
-    val filteredReferrals: List<ReferralItem>
+    val poolReferrals: List<ReferralItem>
         get() = referrals.filter { item ->
-            val tierOk = selectedTierFilter == null || (item.effectiveTier ?: item.initialTier) == selectedTierFilter
             val routedId = routingByEncounter[item.encounterId]?.routedDoctorId
-            val poolOk = !onlyAssignedToMe || routedId.equals(activeDoctorId, ignoreCase = true)
-            tierOk && poolOk
+            !onlyAssignedToMe || routedId.equals(activeDoctorId, ignoreCase = true)
+        }
+
+    val filteredReferrals: List<ReferralItem>
+        get() = poolReferrals.filter { item ->
+            selectedTierFilter == null || (item.effectiveTier ?: item.initialTier) == selectedTierFilter
         }
 
     val directAssignedCount: Int
@@ -89,8 +108,8 @@ class DoctorWorkbenchViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(
         DoctorWorkbenchUiState(
-            activeDoctorId = "DOC-101",
-            doctorName = formatDoctorName(tokenStore.getCurrentSession()?.fullName ?: "Dr. A. Rahman"),
+            activeDoctorId = tokenStore.getCurrentSession()?.userId ?: "",
+            doctorName = formatDoctorName(tokenStore.getCurrentSession()?.fullName ?: ""),
             bmdcRegNo = tokenStore.getCurrentSession()?.bmdcRegNo
         )
     )
@@ -157,7 +176,87 @@ class DoctorWorkbenchViewModel @Inject constructor(
                 rebuildMergedQueue()
             }
         }
+        loadFacilities()
         refreshReferrals()
+    }
+
+    private suspend fun ensureLiveDoctorAuth(): Boolean {
+        val existing = tokenStore.getAccessToken()
+        return !existing.isNullOrBlank() && existing != "offline-local-session"
+    }
+
+    private val refreshMutex = Mutex()
+
+    private suspend fun refreshDoctorSession(failedAccessToken: String? = null): Boolean =
+        refreshMutex.withLock {
+            val currentAccess = tokenStore.getAccessToken()
+            if (!failedAccessToken.isNullOrBlank() && !currentAccess.isNullOrBlank() && currentAccess != failedAccessToken) {
+                return@withLock true
+            }
+            val refreshToken = tokenStore.getRefreshToken()
+                ?.takeIf { it.isNotBlank() && it != "offline-local-session" }
+                ?: return@withLock false
+            val response = runCatching { api.refresh(RefreshRequest(refreshToken = refreshToken)) }
+                .getOrNull() ?: return@withLock false
+            if (response.isSuccessful) {
+                val payload = response.body()?.data
+                val newAccess = payload?.accessToken?.ifBlank { payload.access_token.orEmpty() }.orEmpty()
+                val newRefresh = payload?.refreshToken?.ifBlank { payload.refresh_token.orEmpty() }.orEmpty()
+                if (newAccess.isNotBlank()) {
+                    tokenStore.updateTokens(
+                        accessToken = newAccess,
+                        refreshToken = newRefresh.ifBlank { refreshToken }
+                    )
+                    return@withLock true
+                }
+            }
+            if (response.code() == 401 || response.code() == 403) {
+                tokenStore.clearSession()
+            }
+            false
+        }
+
+    private fun loadFacilities() {
+        viewModelScope.launch {
+            ensureLiveDoctorAuth()
+            val facToken = tokenStore.getAccessToken()
+            var res = runCatching { api.listFacilities() }.getOrNull()
+            if (res?.code() == 401) {
+                if (refreshDoctorSession(facToken)) {
+                    res = runCatching { api.listFacilities() }.getOrNull()
+                }
+            }
+            val facilities = res
+                ?.takeIf { it.isSuccessful }
+                ?.body()
+                ?.data
+                .orEmpty()
+            _uiState.update { it.copy(availableFacilities = facilities) }
+        }
+    }
+
+    fun onFacilitySelected(facility: FacilityView?) {
+        _uiState.update {
+            it.copy(
+                selectedFacility = facility,
+                targetFacilityInput = facility?.name ?: "",
+                facilityInputError = null
+            )
+        }
+    }
+
+    private fun validatePrescriptionInputs(): Boolean {
+        val state = _uiState.value
+        val drug = state.prescriptionDrugInput.trim()
+        val dose = state.prescriptionDosageInput.trim()
+        var drugErr: String? = null
+        var doseErr: String? = null
+        if (drug.length < 2) drugErr = "Enter a valid medication (2+ characters)"
+        if (dose.length < 2) doseErr = "Enter a valid dosage/frequency (2+ characters)"
+        _uiState.update {
+            it.copy(drugInputError = drugErr, dosageInputError = doseErr, prescriptionError = null)
+        }
+        return drugErr == null && doseErr == null
     }
 
     fun onDoctorIdSwitchInputChanged(value: String) {
@@ -253,45 +352,10 @@ class DoctorWorkbenchViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            suspend fun ensureLiveDoctorToken(): Boolean {
-                val existing = tokenStore.getAccessToken()
-                if (!existing.isNullOrBlank() && existing != "offline-local-session") return true
-                val loginRes = runCatching {
-                    api.login(
-                        LoginRequest(
-                            identifier = "dr.rahman",
-                            username = "dr.rahman",
-                            password = "change_me_seed_doctor_password"
-                        )
-                    )
-                }.getOrNull()
-                val loginBody = loginRes?.takeIf { it.isSuccessful }?.body()?.data ?: return false
-                val token = loginBody.accessToken.ifBlank { loginBody.access_token.orEmpty() }
-                if (token.isBlank()) return false
-                val u = loginBody.user
-                tokenStore.saveSession(
-                    UserSession(
-                        userId = u?.userId ?: "doc-local-01",
-                        username = u?.username ?: "dr.rahman",
-                        fullName = u?.fullName ?: "Dr. A. Rahman",
-                        role = ClinicalRole.DOCTOR,
-                        facilityId = u?.facilityId,
-                        facilityName = u?.facilityName,
-                        bmdcRegNo = tokenStore.getCurrentSession()?.bmdcRegNo ?: "BMDC-A-54321",
-                        accessToken = token,
-                        refreshToken = loginBody.refreshToken.ifBlank { loginBody.refresh_token.orEmpty() },
-                        lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                        enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-                    )
-                )
-                return true
-            }
-
-            ensureLiveDoctorToken()
+            val listToken = tokenStore.getAccessToken()
             var response = runCatching { api.listReferrals(status = null) }.getOrNull()
             if (response?.code() == 401) {
-                tokenStore.clearSession()
-                if (ensureLiveDoctorToken()) {
+                if (refreshDoctorSession(listToken)) {
                     response = runCatching { api.listReferrals(status = null) }.getOrNull()
                 }
             }
@@ -320,8 +384,21 @@ class DoctorWorkbenchViewModel @Inject constructor(
         val merged = (remoteCache + localCache).distinctBy { it.encounterId }.map { item ->
             val route = routingMap[item.encounterId]
             if (route != null) {
+                val routeName = route.patientName.trim()
+                val remoteName = item.patientFullName?.trim().orEmpty()
+                val isRoutePlaceholder = routeName.isBlank() ||
+                    routeName.startsWith("Walk-in", ignoreCase = true) ||
+                    routeName.startsWith("Offline Card", ignoreCase = true)
+                val isRemoteReal = remoteName.isNotBlank() &&
+                    !remoteName.startsWith("Walk-in", ignoreCase = true) &&
+                    !remoteName.startsWith("Offline Card", ignoreCase = true)
+                val resolvedName = if (isRoutePlaceholder && isRemoteReal) {
+                    remoteName
+                } else {
+                    routeName.ifBlank { item.patientFullName }
+                }
                 item.copy(
-                    patientFullName = route.patientName,
+                    patientFullName = resolvedName,
                     status = "Routed: ${route.routedDoctorId}"
                 )
             } else {
@@ -351,6 +428,8 @@ class DoctorWorkbenchViewModel @Inject constructor(
         }
         if (currentState.isSubmittingAction) return
 
+        if (!validatePrescriptionInputs()) return
+
         val rxDrug = currentState.prescriptionDrugInput.trim()
         val rxDose = currentState.prescriptionDosageInput.trim()
         val rawNotes = currentState.clinicalNoteInput.trim()
@@ -358,7 +437,7 @@ class DoctorWorkbenchViewModel @Inject constructor(
         val baseNote = rawNotes.ifEmpty { "Reviewed by $docDisplay [${currentState.activeDoctorId}]" }
         val tierLabel = (target.effectiveTier ?: target.initialTier ?: TriageTier.GREEN).name
 
-        // Always persist prescription/care plan so the patient can view it in Patient Portal
+        // Always persist prescription/care plan locally so the patient can view it in Patient Portal
         val resolvedDrugTitle = rxDrug.ifEmpty { "Clinical Care Plan & Follow-Up" }
         val resolvedDosage = rxDose.ifEmpty { "Follow physician instructions" }
         ordersStore.savePrescription(
@@ -376,39 +455,195 @@ class DoctorWorkbenchViewModel @Inject constructor(
         )
 
         val fullDisposition = "$baseNote | Rx: $resolvedDrugTitle ($resolvedDosage)"
-        val toFacility = currentState.targetFacilityInput.trim().takeIf { it.isNotEmpty() }
+        val toFacilityId = currentState.selectedFacility?.facility_id
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingAction = true, statusBanner = null) }
-            val res = runCatching {
-                api.createReferral(
-                    CreateReferralRequest(
-                        encounterId = target.encounterId,
-                        toFacilityId = toFacility,
-                        reason = fullDisposition
-                    )
-                )
-            }.getOrNull()
 
-            val prefix = if (res?.isSuccessful == true) "Dispatched" else "Saved"
+            // Persist prescription to backend API
+            var prescriptionRes: Response<ApiEnvelope<PrescriptionView>>? = null
+            var rxLocalNote: String? = null
+            val isEncounterUuid = runCatching { java.util.UUID.fromString(target.encounterId) }.isSuccess
+            if (isEncounterUuid) {
+                ensureLiveDoctorAuth()
+                val searchToken = rxDrug.split(Regex("\\s+")).firstOrNull()?.takeIf { it.length >= 2 }
+                var formularyRes = runCatching { api.listFormulary(search = searchToken, essentialOnly = false) }.getOrNull()
+                if (formularyRes?.code() == 401) {
+                    if (refreshDoctorSession()) {
+                        formularyRes = runCatching { api.listFormulary(search = searchToken, essentialOnly = false) }.getOrNull()
+                    }
+                }
+                var drugs = formularyRes?.takeIf { it.isSuccessful }?.body()?.data.orEmpty()
+                if (drugs.isEmpty()) {
+                    val fallbackRes = runCatching { api.listFormulary(search = null, essentialOnly = false) }.getOrNull()
+                    drugs = fallbackRes?.takeIf { it.isSuccessful }?.body()?.data.orEmpty()
+                }
+                val lowerDrug = rxDrug.lowercase()
+                val matchedDrug = drugs.firstOrNull { d ->
+                    val gen = d.genericName?.lowercase().orEmpty()
+                    val brand = d.brandExample?.lowercase().orEmpty()
+                    (gen.isNotBlank() && (lowerDrug.contains(gen) || (searchToken != null && gen.contains(searchToken.lowercase())))) ||
+                        (brand.isNotBlank() && (lowerDrug.contains(brand) || (searchToken != null && brand.contains(searchToken.lowercase()))))
+                } ?: drugs.firstOrNull()
+
+                val matchedDrugId = matchedDrug?.drugId?.takeIf {
+                    runCatching { java.util.UUID.fromString(it) }.isSuccess
+                }
+                val matchedGeneric = matchedDrug?.genericName
+                if (matchedDrugId != null) {
+                    val rxNotes = buildString {
+                        append("Rx: ")
+                        append(resolvedDrugTitle)
+                        append(" (")
+                        append(resolvedDosage)
+                        append(")")
+                        if (matchedGeneric != null && !lowerDrug.contains(matchedGeneric.lowercase())) {
+                            append(" [formulary match: ")
+                            append(matchedGeneric)
+                            append("]")
+                        }
+                        append(" | ")
+                        append(baseNote)
+                    }.take(3900)
+                    val dxTitle = rawNotes.ifEmpty { "Clinical Assessment & Telemedicine Review" }.take(190)
+                    val req = CreatePrescriptionRequest(
+                        encounter_id = target.encounterId,
+                        diagnosis = CreatePrescriptionDiagnosis(
+                            icd10_code = "Z00.0",
+                            diagnosis_title = if (dxTitle.length >= 2) dxTitle else "Clinical Assessment",
+                            clinical_notes = baseNote.take(3900)
+                        ),
+                        items = listOf(
+                            CreatePrescriptionItem(
+                                drug_id = matchedDrugId,
+                                dosage_schedule = resolvedDosage.take(64),
+                                duration_days = 7,
+                                quantity_dispensed = 7
+                            )
+                        ),
+                        doctor_notes = rxNotes,
+                        valid_days = 7
+                    )
+                    prescriptionRes = runCatching { api.createPrescription(req) }.getOrNull()
+                    if (prescriptionRes?.code() == 401) {
+                        if (refreshDoctorSession()) {
+                            prescriptionRes = runCatching { api.createPrescription(req) }.getOrNull()
+                        }
+                    }
+                } else {
+                    rxLocalNote = "No formulary drug returned from backend"
+                }
+            } else {
+                rxLocalNote = "Encounter pending sync (local ID)"
+            }
+
+            // Create referral on backend
+            var referralRes: Response<ApiEnvelope<ReferralView>>? = null
+            if (isEncounterUuid) {
+                ensureLiveDoctorAuth()
+                referralRes = runCatching {
+                    api.createReferral(
+                        CreateReferralRequest(
+                            encounterId = target.encounterId,
+                            toFacilityId = toFacilityId,
+                            reason = fullDisposition.take(500).takeIf { it.length >= 3 }
+                        )
+                    )
+                }.getOrNull()
+                if (referralRes?.code() == 401) {
+                    if (refreshDoctorSession()) {
+                        referralRes = runCatching {
+                            api.createReferral(
+                                CreateReferralRequest(
+                                    encounterId = target.encounterId,
+                                    toFacilityId = toFacilityId,
+                                    reason = fullDisposition.take(500).takeIf { it.length >= 3 }
+                                )
+                            )
+                        }.getOrNull()
+                    }
+                }
+            }
+
+            val rxOk = prescriptionRes?.isSuccessful == true
+            val refOk = referralRes?.isSuccessful == true
+            val prefix = when {
+                rxOk && refOk -> "Dispatched"
+                rxOk || refOk -> "Partially dispatched"
+                else -> "Saved locally"
+            }
+            val rxCode = prescriptionRes?.code()
+            val refCode = referralRes?.code()
+            val rxErrMsg = if (!rxOk) {
+                val bodyErr = formatApiError(runCatching { prescriptionRes?.errorBody()?.string() }.getOrNull())
+                when {
+                    rxCode != null -> "Rx HTTP $rxCode" + (bodyErr?.let { ": $it" } ?: "")
+                    rxLocalNote != null -> rxLocalNote
+                    else -> "Rx offline"
+                }
+            } else null
+            val refErrMsg = if (!refOk) {
+                val bodyErr = formatApiError(runCatching { referralRes?.errorBody()?.string() }.getOrNull())
+                when {
+                    refCode != null -> "Referral HTTP $refCode" + (bodyErr?.let { ": $it" } ?: "")
+                    !isEncounterUuid -> "Referral pending encounter sync"
+                    else -> "Referral offline"
+                }
+            } else null
+            val errors = listOfNotNull(rxErrMsg, refErrMsg)
+            val detail = if (errors.isNotEmpty()) " (${errors.joinToString("; ")})" else ""
             _uiState.update {
                 it.copy(
                     isSubmittingAction = false,
                     prescriptionDrugInput = "",
                     prescriptionDosageInput = "",
                     clinicalNoteInput = "",
-                    statusBanner = "$prefix E-Rx ($resolvedDrugTitle) by $docDisplay [${currentState.activeDoctorId}] — visible in Patient Portal"
+                    selectedFacility = null,
+                    targetFacilityInput = "",
+                    statusBanner = "$prefix E-Rx ($resolvedDrugTitle) by $docDisplay [${currentState.activeDoctorId}]$detail - visible in Patient Portal",
+                    prescriptionError = rxErrMsg
                 )
             }
-            if (res?.isSuccessful == true) refreshReferrals()
+            if (refOk || rxOk) refreshReferrals()
         }
     }
 
+    private fun formatApiError(rawBody: String?): String? {
+        val text = rawBody?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val parsed = runCatching {
+            val obj = org.json.JSONObject(text)
+            val msg = obj.optString("message").trim()
+            val details = obj.optJSONObject("meta")?.optJSONArray("details")
+            val detailStr = if (details != null && details.length() > 0) {
+                (0 until details.length()).mapNotNull { idx ->
+                    val item = details.optJSONObject(idx) ?: return@mapNotNull null
+                    val path = item.optString("path").trim()
+                    val dMsg = item.optString("message").trim()
+                    when {
+                        path.isNotEmpty() && dMsg.isNotEmpty() -> "$path: $dMsg"
+                        dMsg.isNotEmpty() -> dMsg
+                        else -> null
+                    }
+                }.joinToString(", ")
+            } else {
+                ""
+            }
+            when {
+                msg.isNotEmpty() && detailStr.isNotEmpty() -> "$msg ($detailStr)"
+                detailStr.isNotEmpty() -> detailStr
+                msg.isNotEmpty() -> msg
+                else -> text
+            }
+        }.getOrDefault(text)
+        return parsed.take(180)
+    }
     fun triggerManualSync() {
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
             outboxRepository.enqueueImmediateSync()
             outboxRepository.pullServerDeltas()
+            if (_uiState.value.availableFacilities.isEmpty()) loadFacilities()
             refreshReferrals()
             _uiState.update { it.copy(isSyncing = false) }
         }

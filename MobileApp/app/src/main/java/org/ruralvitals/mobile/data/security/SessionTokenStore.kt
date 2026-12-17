@@ -123,6 +123,19 @@ class SessionTokenStore @Inject constructor(
         _sessionFlow.value = readSessionFromPrefs()
     }
 
+    fun updateUserProfile(
+        fullName: String? = null,
+        facilityId: String?,
+        facilityName: String?
+    ) {
+        val editor = prefs.edit()
+        if (!fullName.isNullOrBlank()) editor.putString(KEY_FULL_NAME, fullName)
+        if (!facilityId.isNullOrBlank()) editor.putString(KEY_FACILITY_ID, facilityId)
+        if (!facilityName.isNullOrBlank()) editor.putString(KEY_FACILITY_NAME, facilityName)
+        editor.apply()
+        _sessionFlow.value = readSessionFromPrefs()
+    }
+
     fun clearSession() {
         val preservedDeviceId = getEnrolledDeviceId()
         prefs.edit().clear().apply()

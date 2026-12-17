@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 const navItems = [
   { href: '/admin', label: 'Overview', icon: 'admin_panel_settings' },
   { href: '/admin/users', label: 'Users', icon: 'people' },
+  { href: '/admin/patients', label: 'Patients', icon: 'assignment_ind' },
   { href: '/admin/devices', label: 'Devices', icon: 'memory' },
   { href: '/admin/rulesets', label: 'Rulesets', icon: 'rule' },
   { href: '/admin/sms-governance', label: 'SMS', icon: 'sms' },

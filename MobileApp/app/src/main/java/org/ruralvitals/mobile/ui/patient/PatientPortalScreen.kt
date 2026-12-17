@@ -252,8 +252,13 @@ fun PatientPortalScreen(
                         text = "E-Prescription & PDF",
                         style = MaterialTheme.typography.titleLarge
                     )
+                    val countLabel = if (state.lookupQuery.isNotBlank()) {
+                        "Showing ${state.visiblePrescriptions.size} of ${state.allPrescriptions.size} prescription(s)"
+                    } else {
+                        "${state.allPrescriptions.size} prescription(s) saved"
+                    }
                     Text(
-                        text = "${state.visiblePrescriptions.size} prescription(s) saved",
+                        text = countLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -266,8 +271,9 @@ fun PatientPortalScreen(
                 }
             }
 
+            val latestRxId = state.visiblePrescriptions.firstOrNull()?.prescriptionId
             state.currentPrescription?.let { activeRx ->
-                val isLatest = state.visiblePrescriptions.firstOrNull()?.prescriptionId == activeRx.prescriptionId
+                val isLatest = latestRxId == activeRx.prescriptionId
                 PrescriptionDetailCard(
                     rx = activeRx,
                     badgeLabel = if (isLatest) "ACTIVE RX" else "SELECTED RX",
@@ -280,35 +286,49 @@ fun PatientPortalScreen(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
+                val isSearchMiss = state.lookupQuery.isNotBlank() && state.allPrescriptions.isNotEmpty()
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "No prescription on record yet. Tap below to generate a sample prescription with your details, or authorize one in the Doctor Queue.",
+                        text = if (isSearchMiss) {
+                            "No prescriptions match \"${state.lookupQuery.trim()}\". Clear the search to view all ${state.allPrescriptions.size} saved prescription(s)."
+                        } else {
+                            "No prescription on record yet. Tap below to generate a sample prescription with your details, or authorize one in the Doctor Queue."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = viewModel::generateFakePrescriptionNow,
+                        onClick = if (isSearchMiss) viewModel::clearLookupQuery else viewModel::generateFakePrescriptionNow,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Create Sample Prescription & Enable PDF", maxLines = 1, softWrap = false)
+                        Text(
+                            text = if (isSearchMiss) "Clear Search" else "Create Sample Rx & Enable PDF",
+                            maxLines = 2,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                     }
                 }
             }
 
             // Past Prescriptions List
             if (state.pastPrescriptions.isNotEmpty()) {
+                val isViewingLatest = state.currentPrescription?.prescriptionId == latestRxId
                 Text(
-                    text = "Past Prescriptions — Tap to Inspect (${state.pastPrescriptions.size})",
+                    text = if (isViewingLatest) {
+                        "Past Prescriptions \u2014 Tap to Inspect (${state.pastPrescriptions.size})"
+                    } else {
+                        "Other Prescriptions \u2014 Tap to Inspect (${state.pastPrescriptions.size})"
+                    },
                     style = MaterialTheme.typography.titleMedium
                 )
                 state.pastPrescriptions.forEach { oldRx ->
                     PrescriptionDetailCard(
                         rx = oldRx,
-                        badgeLabel = "PAST RX",
+                        badgeLabel = if (oldRx.prescriptionId == latestRxId) "LATEST RX" else "PAST RX",
                         isHighlighted = false,
                         onSelect = { viewModel.selectPrescription(oldRx.prescriptionId) },
                         onSavePdf = { viewModel.exportPrescriptionToPdf(oldRx) }
@@ -571,7 +591,7 @@ private fun PrescriptionDetailCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "By ${rx.doctorName} [${rx.doctorId}]\n${rx.issuedAtIso.take(16).replace('T', ' ')}",
+                    text = "By ${rx.doctorName} [${rx.doctorId}]\n${formatIssuedAtLocal(rx.issuedAtIso)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -586,6 +606,17 @@ private fun PrescriptionDetailCard(
             }
         }
     }
+}
+
+private fun formatIssuedAtLocal(iso: String): String {
+    val raw = iso.trim()
+    if (raw.isEmpty()) return ""
+    val instant = runCatching { java.time.Instant.parse(raw) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(raw).toInstant() }.getOrNull()
+        ?: return raw.take(16).replace('T', ' ')
+    val formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        .withZone(java.time.ZoneId.systemDefault())
+    return formatter.format(instant)
 }
 
 @Composable

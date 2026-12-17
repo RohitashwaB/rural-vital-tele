@@ -16,47 +16,57 @@ export default function AdminRulesetsPage() {
   const rulesets = rulesetsData || [];
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishFieldErrors, setPublishFieldErrors] = useState<Record<string, string>>({});
+  const [rulesetFeedbackOpen, setRulesetFeedbackOpen] = useState(false);
 
   const handlePublish = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setPublishError(null);
-    setPublishFieldErrors({});
-    const formData = new FormData(e.currentTarget);
-    const versionTag = formData.get('versionTag') as string;
-    const singleParamRed = formData.get('singleParamRed') === 'true';
-    const redScoreThreshold = Number(formData.get('redScoreThreshold'));
-    const yellowScoreThreshold = Number(formData.get('yellowScoreThreshold'));
-    const adminSignatureB64 = formData.get('adminSignatureB64') as string;
+      setPublishError(null);
+      setPublishFieldErrors({});
+      const formData = new FormData(e.currentTarget);
+      const versionTag = formData.get('versionTag') as string;
+      const singleParamRed = formData.get('singleParamRed') === 'true';
+      const redScoreThreshold = Number(formData.get('redScoreThreshold'));
+      const yellowScoreThreshold = Number(formData.get('yellowScoreThreshold'));
+      const adminSignatureB64 = formData.get('adminSignatureB64') as string;
 
-    const thresholds: News2Thresholds = {
-      redScoreThreshold,
-      yellowScoreThreshold,
-      singleParamRed,
-    };
+      const thresholds: News2Thresholds = {
+        redScoreThreshold,
+        yellowScoreThreshold,
+        singleParamRed,
+      };
 
-    try {
-      await publishMutation.mutateAsync({
-        versionTag,
-        thresholds,
-        adminSignatureB64,
-      });
-      const feedback = document.getElementById('ruleset-feedback');
-      if (feedback) {
-        feedback.classList.remove('hidden');
-        setTimeout(() => feedback.classList.add('hidden'), 4000);
-      }
+      try {
+        await publishMutation.mutateAsync({
+          versionTag,
+          thresholds,
+          adminSignatureB64,
+        });
+        setRulesetFeedbackOpen(true);
+        setTimeout(() => setRulesetFeedbackOpen(false), 4000);
     } catch (err) {
       const e = err as { message?: string; details?: unknown } | undefined;
-      const details = e?.details as Array<{ path?: string; message?: string }> | undefined;
-      if (details && Array.isArray(details)) {
-        const entries = Object.fromEntries(
-          details.map((d) => [String(d.path), String(d.message ?? '')])
-        ) as Record<string, string>;
-        setPublishFieldErrors(entries);
-        setPublishError(`Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`);
+      const baseMsg = e?.message ?? 'Failed to publish ruleset';
+      const rawDetails = e?.details;
+      if (Array.isArray(rawDetails) && rawDetails.length > 0) {
+        const isIssueObjects = rawDetails.every(
+          (d): d is { path?: string; message?: string } =>
+            typeof d === 'object' && d !== null && ('path' in d || 'message' in d)
+        );
+        if (isIssueObjects) {
+          const issues = rawDetails as Array<{ path?: string; message?: string }>;
+          const entries = Object.fromEntries(
+            issues.map((d) => [String(d.path ?? 'field'), String(d.message ?? '')])
+          ) as Record<string, string>;
+          setPublishFieldErrors(entries);
+          setPublishError(`Validation failed: ${issues.map((d) => `${d.path ?? 'field'}: ${d.message ?? ''}`).join('; ')}`);
+        } else {
+          const fields = rawDetails.filter((d): d is string => typeof d === 'string' && d.trim().length > 0);
+          setPublishFieldErrors({});
+          setPublishError(fields.length > 0 ? `${baseMsg} (${fields.join(', ')})` : baseMsg);
+        }
       } else {
         setPublishFieldErrors({});
-        setPublishError(e?.message ?? 'Failed to publish ruleset');
+        setPublishError(baseMsg);
       }
     }
   };
@@ -178,10 +188,12 @@ export default function AdminRulesetsPage() {
             />
           </label>
 
-          <div id="ruleset-feedback" className="hidden md:col-span-2 bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
-            <span className="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">check_circle</span>
-            <span className="font-label text-label-lg text-on-primary-container">New ruleset signed and activated across gateway and edge sync.</span>
-          </div>
+          {rulesetFeedbackOpen && (
+            <div className="bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
+              <span className="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">check_circle</span>
+              <span className="font-label text-label-lg text-on-primary-container">New ruleset signed and activated across gateway and edge sync.</span>
+            </div>
+          )}
 
           <div className="md:col-span-2 flex justify-end">
             <Button type="submit" variant="primary" size="lg" loading={publishMutation.isPending}>

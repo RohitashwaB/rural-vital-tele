@@ -208,7 +208,7 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
                 <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">ID: {r.referralId}</span>
                 <h1 className="font-title text-title-lg text-on-surface">{r.patient.fullName}</h1>
                 <span className="text-body-md text-on-surface-variant">
-                  {r.patient.ageYears ?? '?'} yrs · {r.patient.sex} · {r.patient.villageName}
+                  {r.patient.ageYears ? `${r.patient.ageYears} yrs` : '—'} · {r.patient.sex} · {r.patient.villageName || '—'}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-gutter-sm">

@@ -19,7 +19,10 @@ export const userApi = {
 
   getUser: (id: string) => apiClient.get<User>(`/users/${id}`),
 
-  updateUser: (id: string, data: Partial<UserProvisionData>) => apiClient.patch<User>(`/users/${id}`, data),
+  updateUser: (id: string, data: Partial<UserProvisionData>) =>
+    apiClient.patch<User>(`/users/${id}`, {
+      ...(data.facilityId !== undefined ? { facility_id: data.facilityId } : {}),
+    }),
 
   toggleUserStatus: (id: string, isActive: boolean) =>
     apiClient.patch<User>(`/users/${id}/status`, { is_active: isActive }),

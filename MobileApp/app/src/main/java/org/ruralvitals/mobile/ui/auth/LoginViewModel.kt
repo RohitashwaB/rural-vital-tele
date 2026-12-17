@@ -8,11 +8,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.ruralvitals.mobile.BuildConfig
 import org.ruralvitals.mobile.data.repository.AuthOutcome
 import org.ruralvitals.mobile.data.config.ServerConfigStore
 import org.ruralvitals.mobile.data.repository.AuthRepository
 import org.ruralvitals.mobile.data.security.ClinicalRole
-import org.ruralvitals.mobile.data.security.SessionTokenStore
 import org.ruralvitals.mobile.data.security.UserSession
 import javax.inject.Inject
 
@@ -27,7 +27,6 @@ data class LoginUiState(
 @HiltViewModel
 class LoginViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val tokenStore: SessionTokenStore,
     val serverConfigStore: ServerConfigStore
 ) : ViewModel() {
 
@@ -40,65 +39,6 @@ class LoginViewModel @Inject constructor(
 
     fun onPasswordChanged(value: String) {
         _uiState.update { it.copy(password = value, errorMessage = null) }
-    }
-
-        fun launchRoleWorkspace(role: ClinicalRole) {
-        val (autoUser, autoPass) = when (role) {
-            ClinicalRole.CAREGIVER -> "chw.hasina" to "change_me_seed_chw_password"
-            ClinicalRole.DOCTOR -> "dr.rahman" to "change_me_seed_doctor_password"
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val outcome = authRepository.login(autoUser, autoPass)) {
-                is AuthOutcome.Authenticated -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            authenticatedSession = outcome.session,
-                            errorMessage = null
-                        )
-                    }
-                }
-                is AuthOutcome.Error -> {
-                    val fallbackSession = when (role) {
-                        ClinicalRole.CAREGIVER -> UserSession(
-                            userId = "chw-local-01",
-                            username = "chw.hasina",
-                            fullName = "Hasina Begum (CHW)",
-                            role = ClinicalRole.CAREGIVER,
-                            facilityId = "fac-community-01",
-                            facilityName = "Char Rajibpur Village Community Clinic",
-                            bmdcRegNo = null,
-                            accessToken = "offline-local-session",
-                            refreshToken = "",
-                            lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                            enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-                        )
-                        ClinicalRole.DOCTOR -> UserSession(
-                            userId = "doc-local-01",
-                            username = "dr.rahman",
-                            fullName = "A. Rahman",
-                            role = ClinicalRole.DOCTOR,
-                            facilityId = "fac-upazila-01",
-                            facilityName = "Char Rajibpur Upazila Health Complex",
-                            bmdcRegNo = "BMDC-A-54321",
-                            accessToken = "offline-local-session",
-                            refreshToken = "",
-                            lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                            enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-                        )
-                    }
-                    tokenStore.saveSession(fallbackSession)
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            authenticatedSession = fallbackSession,
-                            errorMessage = null
-                        )
-                    }
-                }
-            }
-        }
     }
 
     fun submitLogin() {
@@ -124,5 +64,30 @@ class LoginViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun quickLoginAs(role: ClinicalRole) {
+        if (!BuildConfig.DEBUG) {
+            _uiState.update { it.copy(errorMessage = "Dev quick-login is only available in debug builds.") }
+            return
+        }
+        val (username, password) = when (role) {
+            ClinicalRole.CAREGIVER -> BuildConfig.DEV_CHW_USERNAME to BuildConfig.DEV_CHW_PASSWORD
+            ClinicalRole.DOCTOR -> BuildConfig.DEV_DOCTOR_USERNAME to BuildConfig.DEV_DOCTOR_PASSWORD
+        }
+        if (username.isBlank() || password.isBlank()) {
+            val missingKey = when (role) {
+                ClinicalRole.CAREGIVER -> "rvt.dev.chw.username / rvt.dev.chw.password"
+                ClinicalRole.DOCTOR -> "rvt.dev.doctor.username / rvt.dev.doctor.password"
+            }
+            _uiState.update {
+                it.copy(errorMessage = "Dev credentials not configured. Set $missingKey in MobileApp/local.properties.")
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(identifier = username, password = password, errorMessage = null)
+        }
+        submitLogin()
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.ruralvitals.mobile.BuildConfig
 import org.ruralvitals.mobile.data.security.ClinicalRole
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -204,63 +205,51 @@ fun LoginScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HorizontalDivider(modifier = Modifier.weight(1f).padding(top = 10.dp))
-                Text(
-                    text = "OFFLINE QUICK-LAUNCH",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                HorizontalDivider(modifier = Modifier.weight(1f).padding(top = 10.dp))
-            }
-
-            // Secondary Offline Quick-Launch Section
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            if (BuildConfig.DEBUG) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f).padding(top = 10.dp))
                     Text(
-                        text = "Open a role workspace immediately without server sign-in:",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "DEV QUICK-LOGIN",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    HorizontalDivider(modifier = Modifier.weight(1f).padding(top = 10.dp))
+                }
 
-                    OutlinedButton(
-                        onClick = { viewModel.launchRoleWorkspace(ClinicalRole.CAREGIVER) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Open CHW Triage Workspace")
+                OutlinedButton(
+                    onClick = { viewModel.quickLoginAs(ClinicalRole.CAREGIVER) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    enabled = !state.isLoading,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (state.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text(text = "Quick Login: CHW", style = MaterialTheme.typography.titleMedium)
                     }
+                }
 
-                    OutlinedButton(
-                        onClick = { viewModel.launchRoleWorkspace(ClinicalRole.DOCTOR) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Open Doctor Referral Queue")
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenPatientPortal,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Open Patient Health Portal")
+                OutlinedButton(
+                    onClick = { viewModel.quickLoginAs(ClinicalRole.DOCTOR) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    enabled = !state.isLoading,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (state.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text(text = "Quick Login: Doctor", style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }

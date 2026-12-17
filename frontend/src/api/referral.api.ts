@@ -10,7 +10,20 @@ export const referralApi = {
     assignedDoctorId?: string;
     page?: number;
     limit?: number;
-  }) => apiClient.get<PaginatedResponse<ReferralSummary>>('/referrals', { params }),
+  }) => {
+    const query = params
+      ? {
+          ...(params.status ? { status: params.status } : {}),
+          ...(params.tier ? { tier: params.tier } : {}),
+          ...(params.facilityId ? { facility_id: params.facilityId } : {}),
+          ...(params.facility ? { facility: params.facility } : {}),
+          ...(params.assignedDoctorId ? { assigned_doctor_id: params.assignedDoctorId } : {}),
+          ...(params.page !== undefined ? { page: params.page } : {}),
+          ...(params.limit !== undefined ? { limit: params.limit } : {}),
+        }
+      : undefined;
+    return apiClient.get<PaginatedResponse<ReferralSummary>>('/referrals', { params: query });
+  },
 
   getReferral: (id: string) => apiClient.get<Referral>(`/referrals/${id}`),
 
@@ -29,4 +42,7 @@ export const referralApi = {
     effective_tier: data.effectiveTier,
     override_reason: data.overrideReason,
   }),
+
+  countReferrals: (params?: { assignedDoctorId?: string }) =>
+    apiClient.get<{ count: number }>('/referrals/count', { params }),
 };

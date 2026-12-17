@@ -85,17 +85,20 @@ class OutboxRepository @Inject constructor(
         inputs: News2Inputs,
         patientName: String? = null,
         patientPhone: String? = null,
-        patientSex: String? = null
+        patientSex: String? = null,
+        patientAge: Int? = null,
+        villageName: String? = null
     ): EnqueuedEncounterResult {
         val evaluation = news2Engine.evaluate(vitals, inputs)
         val session = tokenStore.getCurrentSession()
         val encounterId = UUID.randomUUID().toString()
         val recordedAt = Instant.now().toString()
-        val resolvedPatientId = uuidOrNull(patientId) ?: "11111111-1111-4111-8111-111111111111"
+        val resolvedPatientId = uuidOrNull(patientId) ?: UUID.randomUUID().toString()
         val resolvedCardId = uuidOrNull(cardId)
         val resolvedDeviceId = uuidOrNull(session?.enrolledDeviceId)
             ?: UUID.nameUUIDFromBytes(deviceSigner.getHardwareSerial().toByteArray(Charsets.UTF_8)).toString()
-        val resolvedFacilityId = uuidOrNull(session?.facilityId) ?: "0926ebe6-6949-42bc-a893-7899ec09e794"
+        val resolvedFacilityId = uuidOrNull(session?.facilityId)
+            ?: throw IllegalStateException("Session facilityId is missing or not a valid UUID — complete login first")
         val resolvedChwId = uuidOrNull(session?.userId) ?: "92c581b5-027f-44dd-9d1c-970dde9c994b"
         val activeRulesetId = uuidOrNull(getActiveRulesetId()) ?: "f4d990ae-53ca-4f18-9779-773dad0dd35c"
 
@@ -114,7 +117,9 @@ class OutboxRepository @Inject constructor(
             triageTier = evaluation.tier,
             patientName = patientName,
             patientPhone = patientPhone,
-            patientSex = patientSex
+            patientSex = patientSex,
+            patientAge = patientAge,
+            villageName = villageName
         )
 
         val entity = EncounterEntity(
@@ -238,6 +243,7 @@ class OutboxRepository @Inject constructor(
             var dup = 0
             var rej = 0
             var retry = 0
+            val rejectedReasons = mutableListOf<String>()
             for (enc in pending) {
                 val singleRes = runCatching {
                     api.syncPush(SyncPushRequest(clientDeviceUuid, listOf(toSyncItem(enc))))
@@ -249,22 +255,27 @@ class OutboxRepository @Inject constructor(
                 }
                 if (!singleRes.isSuccessful) continue
                 val b = singleRes.body()?.data
-                val singleResults = buildList {
-                    b?.results?.let(::addAll); b?.accepted?.let(::addAll)
-                    b?.duplicate?.let(::addAll); b?.retry?.let(::addAll); b?.rejected?.let(::addAll)
-                }
+                val singleResults = (b?.results?.takeIf { it.isNotEmpty() }
+                    ?: listOfNotNull(b?.accepted, b?.duplicate, b?.retry, b?.rejected).flatten())
+                    .distinctBy { it.uuid ?: it.encounterId }
                 singleResults.forEach { result ->
                     val id = result.uuid ?: result.encounterId ?: return@forEach
                     when (result.status?.uppercase()) {
                         "ACCEPTED" -> { db.encounterDao().markSynced(id, null); onAcceptedOrDuplicate(id); acc++ }
                         "DUPLICATE" -> { db.encounterDao().markDuplicate(id); onAcceptedOrDuplicate(id); dup++ }
-                        "REJECTED" -> { db.encounterDao().markRejected(id); rej++ }
+                        "REJECTED" -> {
+                            db.encounterDao().markRejected(id)
+                            rej++
+                            val detail = listOfNotNull(result.reason, result.message).joinToString(": ").ifBlank { "unknown" }
+                            rejectedReasons.add(detail)
+                        }
                         "RETRY" -> retry++
                     }
                 }
             }
             val hint = batchErr.take(120).ifBlank { "schema validation" }
-            return@withContext "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry"
+            val rSuffix = rejectedReasons.distinct().take(2).joinToString("; ").let { if (it.isNotBlank()) " [$it]" else "" }
+            return@withContext "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry$rSuffix"
         }
 
         if (!response.isSuccessful) {
@@ -283,18 +294,15 @@ class OutboxRepository @Inject constructor(
         }
 
         val body = response.body()?.data
-        val allResults = buildList {
-            body?.results?.let(::addAll)
-            body?.accepted?.let(::addAll)
-            body?.duplicate?.let(::addAll)
-            body?.retry?.let(::addAll)
-            body?.rejected?.let(::addAll)
-        }
+        val allResults = (body?.results?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(body?.accepted, body?.duplicate, body?.retry, body?.rejected).flatten())
+            .distinctBy { it.uuid ?: it.encounterId }
 
         var acceptedCount = 0
         var dupCount = 0
         var rejectedCount = 0
         var retryCount = 0
+        val batchRejectedReasons = mutableListOf<String>()
 
         allResults.forEach { result ->
             val id = result.uuid ?: result.encounterId ?: return@forEach
@@ -312,11 +320,14 @@ class OutboxRepository @Inject constructor(
                 "REJECTED" -> {
                     db.encounterDao().markRejected(id)
                     rejectedCount++
+                    val detail = listOfNotNull(result.reason, result.message).joinToString(": ").ifBlank { "unknown" }
+                    batchRejectedReasons.add(detail)
                 }
                 "RETRY" -> retryCount++
             }
         }
-        "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry"
+        val reasonSuffix = batchRejectedReasons.distinct().take(2).joinToString("; ").let { if (it.isNotBlank()) " [$it]" else "" }
+        "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry$reasonSuffix"
     }
 
     fun enqueueImmediateSync() {
@@ -353,6 +364,21 @@ class OutboxRepository @Inject constructor(
 
         if (pullRes.isSuccessful) {
             val body = pullRes.body()?.data ?: return
+            body.currentUser?.let { serverUser ->
+                val current = tokenStore.getCurrentSession()
+                if (current != null && (serverUser.userId == null || serverUser.userId == current.userId)) {
+                    val facChanged = !serverUser.facilityId.isNullOrBlank() && serverUser.facilityId != current.facilityId
+                    val facNameChanged = !serverUser.facilityName.isNullOrBlank() && serverUser.facilityName != current.facilityName
+                    val nameChanged = !serverUser.fullName.isNullOrBlank() && serverUser.fullName != current.fullName
+                    if (facChanged || facNameChanged || nameChanged) {
+                        tokenStore.updateUserProfile(
+                            fullName = serverUser.fullName,
+                            facilityId = serverUser.facilityId,
+                            facilityName = serverUser.facilityName
+                        )
+                    }
+                }
+            }
             body.nextCursor?.let { next ->
                 db.syncCursorDao().upsert(SyncCursorEntity(entityName = CURSOR_GLOBAL, cursor = next))
             }

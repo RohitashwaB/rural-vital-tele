@@ -17,7 +17,7 @@ data class DoctorDirectoryEntry(
     val doctorId: String,
     val fullName: String,
     val specialty: String,
-    val facilityName: String = "Upazila Health Complex",
+    val facilityName: String = "",
     val isOnDuty: Boolean = true
 )
 
@@ -71,7 +71,7 @@ data class PatientRegistrationProfile(
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .joinToString(", ")
-            .ifEmpty { "Rural Clinic Catchment Area" }
+            .ifEmpty { "" }
     }
 }
 
@@ -119,88 +119,9 @@ class ClinicalOrdersStore @Inject constructor(
         encodeDefaults = true
     }
 
-    private val defaultDoctors = listOf(
-        DoctorDirectoryEntry("POOL-ALL", "Any Available Doctor (Shared Pool)", "All Specialties", "District Referral Pool", true),
-        DoctorDirectoryEntry("DOC-101", "Dr. A. Rahman", "General Medicine", "Upazila Health Complex", true),
-        DoctorDirectoryEntry("DOC-102", "Dr. S. Khatun", "OB/GYN & Maternal", "Upazila Health Complex", true),
-        DoctorDirectoryEntry("DOC-103", "Dr. M. Hasan", "Pediatrics", "Upazila Health Complex", true),
-        DoctorDirectoryEntry("DOC-104", "Dr. T. Chowdhury", "Emergency & Critical Care", "District Sadar Hospital", true)
-    )
+    private val defaultDoctors = emptyList<DoctorDirectoryEntry>()
 
-    private val defaultProviders = listOf(
-        NearbyHealthcareProvider(
-            providerId = "PROV-01",
-            facilityName = "Hathazari Upazila Health Complex",
-            providerType = "Upazila Hospital (50-Bed)",
-            contactPerson = "Emergency Medical Officer (On-Duty)",
-            phoneNumber = "+8801711240101",
-            upazila = "Hathazari",
-            district = "Chattogram",
-            addressLine = "Rangamati Highway, Hathazari Sadar, Chattogram",
-            distanceKm = "2.4 km",
-            availability = "24/7 Emergency & Tele-Medicine"
-        ),
-        NearbyHealthcareProvider(
-            providerId = "PROV-02",
-            facilityName = "Fatehpur Union Health & Family Welfare Centre",
-            providerType = "Union Sub-Center",
-            contactPerson = "SACMO & Family Welfare Visitor",
-            phoneNumber = "+8801819310202",
-            upazila = "Hathazari",
-            district = "Chattogram",
-            addressLine = "Fatehpur Bazar Road, Union Parishad Complex",
-            distanceKm = "1.1 km",
-            availability = "8:00 AM – 4:00 PM (Sat–Thu)"
-        ),
-        NearbyHealthcareProvider(
-            providerId = "PROV-03",
-            facilityName = "Sitakunda Upazila Health Complex",
-            providerType = "Upazila Hospital",
-            contactPerson = "Duty Physician Desk",
-            phoneNumber = "+8801711240303",
-            upazila = "Sitakunda",
-            district = "Chattogram",
-            addressLine = "Dhaka-Chattogram Highway, Sitakunda, Chattogram",
-            distanceKm = "4.8 km",
-            availability = "24/7 Emergency & Ambulance"
-        ),
-        NearbyHealthcareProvider(
-            providerId = "PROV-04",
-            facilityName = "Patiya Upazila Health Complex",
-            providerType = "Upazila Hospital",
-            contactPerson = "Resident Medical Officer (RMO)",
-            phoneNumber = "+8801711240404",
-            upazila = "Patiya",
-            district = "Chattogram",
-            addressLine = "Arakan Road, Patiya Pourashava, Chattogram",
-            distanceKm = "3.6 km",
-            availability = "24/7 Emergency & Maternal Care"
-        ),
-        NearbyHealthcareProvider(
-            providerId = "PROV-05",
-            facilityName = "Chattogram District Sadar & Medical Referral Desk",
-            providerType = "Tertiary Referral Hospital",
-            contactPerson = "Central Triage & ICU Coordinator",
-            phoneNumber = "+88031619400",
-            upazila = "Chattogram Sadar",
-            district = "Chattogram",
-            addressLine = "K.B. Fazlul Kader Road, Panchlaish, Chattogram",
-            distanceKm = "14.5 km",
-            availability = "24/7 Trauma, Cardiac & ICU"
-        ),
-        NearbyHealthcareProvider(
-            providerId = "PROV-999",
-            facilityName = "Shasthyo Batayon & National Ambulance",
-            providerType = "24/7 Tele-Doctor & Ambulance",
-            contactPerson = "Govt. Licensed Tele-Physician",
-            phoneNumber = "16263",
-            upazila = "All Upazilas",
-            district = "Bangladesh",
-            addressLine = "Toll-Free / National Emergency Helpline (999 / 16263)",
-            distanceKm = "Instant Call",
-            availability = "24/7 Live Doctor Consultation"
-        )
-    )
+    private val defaultProviders = emptyList<NearbyHealthcareProvider>()
 
     private val _doctors = MutableStateFlow(loadDoctors())
     val doctors = _doctors.asStateFlow()
@@ -220,25 +141,13 @@ class ClinicalOrdersStore @Inject constructor(
     fun findOrRegisterDoctorById(rawId: String): DoctorDirectoryEntry? {
         val cleanId = rawId.trim().uppercase()
         if (cleanId.isEmpty()) return null
-        val existing = _doctors.value.find { it.doctorId.equals(cleanId, ignoreCase = true) }
-        if (existing != null) return existing
-
-        val custom = DoctorDirectoryEntry(
-            doctorId = cleanId,
-            fullName = "Dr. Assigned ($cleanId)",
-            specialty = "On-Call Physician",
-            facilityName = "Referral Network",
-            isOnDuty = true
-        )
-        val updated = _doctors.value + custom
-        _doctors.value = updated
-        prefs.edit().putString("doctors_json", json.encodeToString(DoctorListWrapper(updated))).apply()
-        return custom
+        return _doctors.value.find { it.doctorId.equals(cleanId, ignoreCase = true) }
     }
 
     fun saveEncounterRouting(record: EncounterRoutingRecord) {
+        val cleaned = record.copy(patientName = normalizeMojibake(record.patientName))
         val updated = _routings.value.toMutableMap()
-        updated[record.encounterId] = record
+        updated[cleaned.encounterId] = cleaned
         _routings.value = updated
         prefs.edit().putString("routings_json", json.encodeToString(RoutingMapWrapper(updated))).apply()
     }
@@ -246,7 +155,7 @@ class ClinicalOrdersStore @Inject constructor(
     fun savePrescription(rx: SavedPrescription) {
         val profile = _patientProfile.value
         val enrichedRx = rx.copy(
-            patientName = if (rx.patientName.isBlank() || rx.patientName == "Patient" || rx.patientName.startsWith("Walk-in")) {
+            patientName = if (rx.patientName.isBlank() || rx.patientName == "Patient" || rx.patientName.startsWith("Walk-in") || rx.patientName.startsWith("Offline Card")) {
                 profile?.fullName ?: rx.patientName
             } else {
                 rx.patientName
@@ -272,12 +181,11 @@ class ClinicalOrdersStore @Inject constructor(
         triageTier: String = "GREEN"
     ): SavedPrescription {
         val profile = _patientProfile.value
-        val sampleIndex = _prescriptions.value.size + 1
         val sampleTemplates = listOf(
             Triple(
                 "1) Tab. Paracetamol 500mg\n2) Cap. Amoxicillin 500mg\n3) Oral Rehydration Salts (ORS)",
                 "1) 1 tab every 6 hours after meals for 3 days (if fever > 38°C)\n2) 1 cap 3 times daily for 5 days\n3) 1 sachet dissolved in 500ml clean water after loose motion",
-                "Drink plenty of clean boiled water, rest for 48 hours, and return immediately to Upazila Health Complex if breathing difficulty or high fever develops."
+                "Drink plenty of clean boiled water, rest for 48 hours, and return immediately if breathing difficulty or high fever develops."
             ),
             Triple(
                 "1) Tab. Azithromycin 500mg\n2) Tab. Cetirizine 10mg\n3) Tab. Omeprazole 20mg",
@@ -290,19 +198,19 @@ class ClinicalOrdersStore @Inject constructor(
                 "Monitor blood pressure twice weekly at local Community Clinic. Contact on-duty physician if BP exceeds 160/100 mmHg."
             )
         )
+        val sampleIndex = _prescriptions.value.size + 1
         val (drugs, sig, notes) = sampleTemplates[(sampleIndex - 1) % sampleTemplates.size]
-        val assignedDoc = _doctors.value.firstOrNull { it.doctorId == "DOC-101" }
-            ?: DoctorDirectoryEntry("DOC-101", "Dr. A. Rahman", "General Medicine", "Upazila Health Complex", true)
+        val assignedDoc = _doctors.value.firstOrNull { it.isOnDuty }
 
         val rx = SavedPrescription(
             encounterId = "RX-DEMO-${UUID.randomUUID().toString().take(8).uppercase()}",
-            patientId = profile?.patientId ?: "PT-${(1000..9999).random()}",
-            patientName = profile?.fullName ?: "Rahim Uddin (Registered Patient)",
-            patientAgeGender = profile?.let { "${it.age} yrs / ${it.gender}" } ?: "34 yrs / Male",
-            patientPhone = profile?.phoneNumber ?: "+8801712000000",
-            patientAddress = profile?.formattedAddress() ?: "Fatehpur, Hathazari, Chattogram",
-            doctorId = assignedDoc.doctorId,
-            doctorName = assignedDoc.fullName,
+            patientId = profile?.patientId ?: "PT-UNKNOWN",
+            patientName = profile?.fullName ?: "Patient (Unregistered)",
+            patientAgeGender = profile?.let { "${it.age} yrs / ${it.gender}" } ?: "",
+            patientPhone = profile?.phoneNumber ?: "",
+            patientAddress = profile?.formattedAddress() ?: "",
+            doctorId = assignedDoc?.doctorId ?: "",
+            doctorName = assignedDoc?.fullName ?: "",
             drugAndStrength = drugs,
             dosageSig = sig,
             clinicalNotes = notes,
@@ -337,8 +245,31 @@ class ClinicalOrdersStore @Inject constructor(
 
     private fun loadRoutings(): Map<String, EncounterRoutingRecord> {
         val raw = prefs.getString("routings_json", null) ?: return emptyMap()
-        return runCatching { json.decodeFromString<RoutingMapWrapper>(raw).items }.getOrDefault(emptyMap())
+        val loaded = runCatching { json.decodeFromString<RoutingMapWrapper>(raw).items }.getOrDefault(emptyMap())
+        var changed = false
+        val cleaned = loaded.mapValues { (_, rec) ->
+            val fixedName = normalizeMojibake(rec.patientName)
+            if (fixedName != rec.patientName) {
+                changed = true
+                rec.copy(patientName = fixedName)
+            } else {
+                rec
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("routings_json", json.encodeToString(RoutingMapWrapper(cleaned))).apply()
+        }
+        return cleaned
     }
+
+    private fun normalizeMojibake(value: String): String =
+        value
+            .replace("\u00C3\u0192\u00C2\u00A2\u00C3\u00A2\u00E2\u20AC\u0161\u00C2\u00AC\u00C3\u201A\u00C2\u00A2", "\u2022")
+            .replace("\u00C3\u0192\u00C2\u00A2\u00C3\u00A2\u00E2\u20AC\u0161\u00C2\u00AC\u00C3\u00A2\u00E2\u201A\u00AC\u00C2\u009D", "\u2014")
+            .replace("\u00C3\u00A2\u00E2\u201A\u00AC\u00C2\u00A2", "\u2022")
+            .replace("\u00C3\u00A2\u00E2\u201A\u00AC\u00E2\u20AC\u009D", "\u2014")
+            .replace("\u00E2\u20AC\u00A2", "\u2022")
+            .replace("\u00E2\u20AC\u201D", "\u2014")
 
     private fun loadPatientProfile(): PatientRegistrationProfile? {
         val raw = prefs.getString("patient_profile_json", null) ?: return null

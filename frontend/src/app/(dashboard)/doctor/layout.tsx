@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { CardScannerModal } from '@/components/clinical/CardScannerModal';
 import { RedAlertToastBanner } from '@/components/clinical/RedAlertToastBanner';
 import { useRedAlertSocket } from '@/hooks/useRedAlertSocket';
-import { useReferralQueue } from '@/hooks/referral.hooks';
+import { useReferralQueue, useReferralCount } from '@/hooks/referral.hooks';
 import { useState, useCallback, useEffect } from 'react';
 import type { ReferralSummary } from '@/types';
 
@@ -32,22 +32,41 @@ export default function DoctorLayout({
   const router = useRouter();
   const pathname = usePathname();
   const { user, isLoading } = useCurrentUser();
-  const facilityId = user?.facilityId || 'uhc-04';
+  const facilityId = user?.facilityId;
   const doctorId = user?.userId;
   const logoutMutation = useLogout();
   const [scannerOpen, setScannerOpen] = useState(false);
   const [redAlert, setRedAlert] = useState<ReferralSummary | null>(null);
+  const [scanBanner, setScanBanner] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const handleRedAlert = useCallback((referral: ReferralSummary) => {
     setRedAlert(referral);
   }, []);
 
-  const { isConnected } = useRedAlertSocket({ facilityId, onRedAlert: handleRedAlert });
+  const { isConnected } = useRedAlertSocket({ facilityId: facilityId ?? '', onRedAlert: handleRedAlert });
 
-  const { data: queueData } = useReferralQueue({
-    assignedDoctorId: doctorId ?? undefined,
-    limit: 20,
-  });
+  const { data: countData, isLoading: countLoading } = useReferralCount(doctorId ?? undefined);
+
+  // Live count of referrals assigned to this doctor (badge count for the Personal tab).
+  // Uses `useReferralCount` which reads `meta.total` from `GET /referrals/count`.
+  const personalBadgeCount = countLoading ? 0 : (countData?.count ?? 0);
+
+  const handleCardVerified = useCallback((result: { valid: boolean; patientId?: string; referralId?: string; payload?: unknown }) => {
+    setScanBanner(null);
+    if (!result.valid) {
+      setScanBanner({ message: 'Card verification failed', type: 'error' });
+      return;
+    }
+    if (result.referralId) {
+      router.push(`/doctor/referrals/${result.referralId}`);
+      setScannerOpen(false);
+    } else if (result.patientId) {
+      router.push(`/doctor/patients/${result.patientId}`);
+      setScannerOpen(false);
+    } else {
+      setScanBanner({ message: 'Card verified but no patient/referral match found', type: 'error' });
+    }
+  }, [router]);
 
   // No authenticated session → send to login (not /unauthorized).
   useEffect(() => {
@@ -55,14 +74,6 @@ export default function DoctorLayout({
       router.push('/login');
     }
   }, [isLoading, user, router]);
-
-  // Live count of referrals assigned to this doctor (badge count for the Personal tab).
-  // `useReferralQueue` is typed as PaginatedResponse but apiClient unwraps `envelope.data`
-  // to the referral array at runtime, so handle both shapes.
-  const referralsList = Array.isArray(queueData)
-    ? (queueData as ReferralSummary[])
-    : (queueData?.data ?? []);
-  const personalBadgeCount = referralsList.length;
 
   const handleLogout = () => {
     logoutMutation.mutate();
@@ -80,13 +91,15 @@ export default function DoctorLayout({
                 <span className="material-symbols-outlined text-headline-md" aria-hidden="true">local_hospital</span>
               </div>
               <div className="flex flex-col">
-                <h1 className="font-title text-title-lg text-on-surface">{user?.facilityName || 'Char Rajibpur UHC'}</h1>
+                <h1 className="font-title text-title-lg text-on-surface">{user?.facilityName || 'Unassigned Facility'}</h1>
                 <div className="flex items-center gap-gutter-sm">
                   <Badge variant="success" className="inline-flex items-center gap-gutter-xs">
                     <span className="material-symbols-outlined text-label-md" aria-hidden="true">{isConnected ? 'wifi' : 'wifi_off'}</span>
                     <span className="font-label text-label-md">{isConnected ? 'Online' : 'Offline'}</span>
                   </Badge>
-                  <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">WS /ws/alerts/{facilityId}</span>
+                  {facilityId && (
+                    <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">WS /ws/alerts/{facilityId}</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -104,7 +117,7 @@ export default function DoctorLayout({
                   >
                     {item.icon && <span className="material-symbols-outlined text-title-md" aria-hidden="true">{item.icon}</span>}
                     <span className="text-label-lg">{item.label}</span>
-                    {badgeCount && badgeCount > 0 && (
+                    {typeof badgeCount === 'number' && badgeCount > 0 && (
                       <Badge variant="numeric" className="inline-flex items-center justify-center min-w-6 h-6 px-gutter-sm">
                         <span className="font-mono text-mono-sm tabular-nums">{badgeCount}</span>
                       </Badge>
@@ -140,12 +153,13 @@ export default function DoctorLayout({
         <CardScannerModal
           open={scannerOpen}
           onOpenChange={setScannerOpen}
-          onVerify={(result) => {
-            if (result.valid) {
-              console.log('Card verified:', result.payload);
-            }
-          }}
+          onVerify={handleCardVerified}
         />
+        {scanBanner && (
+          <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 px-gutter-md py-gutter-sm rounded text-sm font-medium z-50 ${scanBanner.type === 'success' ? 'bg-primary text-on-primary' : 'bg-danger text-on-danger'}`} role="alert">
+            {scanBanner.message}
+          </div>
+        )}
       </div>
     </RoleGuard>
   );

@@ -4,7 +4,9 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 /** Retrofit interface strictly matching BACKEND_INTEGRATION_REPORT.md. */
@@ -38,6 +40,12 @@ interface RuralVitalsApi {
     @GET("patients")
     suspend fun listPatients(@Query("cardUid") cardUid: String?): Response<ApiEnvelope<PatientListResponse>>
 
+    @PATCH("patients/{id}")
+    suspend fun updatePatient(
+        @Path("id") id: String,
+        @Body body: UpdatePatientRequest
+    ): Response<ApiEnvelope<PatientView>>
+
     // Module 6: Sync
     @POST("sync/push")
     suspend fun syncPush(@Body body: SyncPushRequest): Response<ApiEnvelope<SyncPushResponse>>
@@ -59,6 +67,25 @@ interface RuralVitalsApi {
 
     @GET("referrals")
     suspend fun listReferrals(@Query("status") status: String?): Response<ApiEnvelope<List<ReferralView>>>
+
+    // Module 8: Prescriptions
+    @POST("prescriptions")
+    suspend fun createPrescription(@Body body: CreatePrescriptionRequest): Response<ApiEnvelope<PrescriptionView>>
+
+    @GET("prescriptions")
+    suspend fun listPrescriptions(
+        @Query("patientId") patientId: String?,
+        @Query("page") page: Int?,
+        @Query("limit") limit: Int?
+    ): Response<ApiEnvelope<List<PrescriptionView>>>
+
+    // Module 9: Formulary
+    @GET("formulary")
+    suspend fun listFormulary(@Query("search") search: String?, @Query("essentialOnly") essentialOnly: Boolean?): Response<ApiEnvelope<List<DrugFormularyView>>>
+
+    // Module 10: Facilities
+    @GET("facilities")
+    suspend fun listFacilities(): Response<ApiEnvelope<List<FacilityView>>>
 
     // Module 10: Health
     @GET("healthz")

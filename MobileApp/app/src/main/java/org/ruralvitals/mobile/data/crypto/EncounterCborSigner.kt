@@ -48,7 +48,9 @@ data class CanonicalEncounterCbor(
     @SerialName("triage_tier") val triageTier: String,
     @SerialName("patient_name") val patientName: String? = null,
     @SerialName("patient_phone") val patientPhone: String? = null,
-    @SerialName("patient_sex") val patientSex: String? = null
+    @SerialName("patient_sex") val patientSex: String? = null,
+    @SerialName("patient_age") val patientAge: Int? = null,
+    @SerialName("village_name") val villageName: String? = null
 ) {
     val spo2Pct: Int get() = vitals.spo2Pct
     val heartRateBpm: Int get() = vitals.heartRateBpm
@@ -104,7 +106,9 @@ class EncounterCborSigner @Inject constructor(
         triageTier: TriageTier,
         patientName: String? = null,
         patientPhone: String? = null,
-        patientSex: String? = null
+        patientSex: String? = null,
+        patientAge: Int? = null,
+        villageName: String? = null
     ): SignedEncounterArtifacts {
         val canonical = CanonicalEncounterCbor(
             encounterId = encounterId,
@@ -134,7 +138,9 @@ class EncounterCborSigner @Inject constructor(
             triageTier = triageTier.name,
             patientName = patientName,
             patientPhone = patientPhone,
-            patientSex = patientSex
+            patientSex = patientSex,
+            patientAge = patientAge,
+            villageName = villageName
         )
         val cborBytes = cbor.encodeToByteArray(canonical)
         val cborB64 = Base64.encodeToString(cborBytes, Base64.NO_WRAP)

@@ -48,12 +48,15 @@ data class UserSummary(
 
 @Serializable
 data class RefreshRequest(
+    @SerialName("refresh_token")
     val refreshToken: String,
+    @SerialName("device_fingerprint")
     val deviceFingerprint: String? = null
 )
 
 @Serializable
 data class LogoutRequest(
+    @SerialName("refresh_token")
     val refreshToken: String
 )
 
@@ -253,7 +256,18 @@ data class SyncPullResponse(
     val prescriptions: List<PrescriptionView>?,
     @SerialName("revoked_devices") val revokedDevices: List<RevokedDevice>?,
     @SerialName("latest_ruleset") val latestRuleset: LatestRuleset?,
-    @SerialName("drug_formulary") val drugFormulary: List<DrugFormularyView>?
+    @SerialName("drug_formulary") val drugFormulary: List<DrugFormularyView>?,
+    @SerialName("current_user") val currentUser: CurrentUserSnapshot? = null
+)
+
+@Serializable
+data class CurrentUserSnapshot(
+    @SerialName("user_id") val userId: String? = null,
+    val username: String? = null,
+    @SerialName("full_name") val fullName: String? = null,
+    val role: String? = null,
+    @SerialName("facility_id") val facilityId: String? = null,
+    @SerialName("facility_name") val facilityName: String? = null
 )
 
 @Serializable
@@ -304,9 +318,9 @@ data class ReferralListResponse(
 
 @Serializable
 data class CreateReferralRequest(
-    val encounterId: String,
-    val toFacilityId: String?,
-    val reason: String?
+    @SerialName("encounter_id") val encounterId: String,
+    @SerialName("to_facility_id") val toFacilityId: String? = null,
+    val reason: String? = null
 )
 
 @Serializable
@@ -359,4 +373,76 @@ data class HealthResponse(
     val database: String?,
     val redis: String?,
     val websocketClients: Int?
+)
+
+/** Request for PATCH /patients/:id - patient demographic updates. */
+@Serializable
+data class UpdatePatientRequest(
+    val full_name: String? = null,
+    val date_of_birth: String? = null,
+    val sex: String? = null,
+    val blood_group: String? = null,
+    val phone_e164: String? = null,
+    val village_name: String? = null,
+    val upazila: String? = null,
+    val emergency_contact_phone: String? = null
+)
+
+/** Minimal prescription creation request for the mobile Doctor Workbench. */
+@Serializable
+data class CreatePrescriptionRequest(
+    val encounter_id: String,
+    val diagnosis_id: String? = null,
+    @SerialName("diagnosis") val diagnosis: CreatePrescriptionDiagnosis? = null,
+    val items: List<CreatePrescriptionItem> = emptyList(),
+    val doctor_notes: String? = null,
+    val doctor_sig_hex: String? = null,
+    val valid_days: Int? = null
+)
+
+@Serializable
+data class CreatePrescriptionDiagnosis(
+    val icd10_code: String,
+    val diagnosis_title: String,
+    val clinical_notes: String? = null,
+    val follow_up_date: String? = null
+)
+
+@Serializable
+data class CreatePrescriptionItem(
+    val drug_id: String,
+    val dosage_schedule: String? = null,
+    val duration_days: Int,
+    val route: String = "ORAL",
+    val meal_instruction: String = "AFTER_MEAL",
+    val quantity_dispensed: Int = 7
+)
+
+/** Facility view for the Receiving Hospital dropdown. */
+@Serializable
+data class FacilityView(
+    @SerialName("facilityId") val facility_id: String,
+    @SerialName("facilityCode") val facilityCode: String? = null,
+    @SerialName("name") val name: String,
+    @SerialName("tierLevel") val tier_level: String?,
+    @SerialName("upazila") val upazila: String?,
+    @SerialName("district") val district: String?
+)
+
+@Serializable
+data class FacilityListResponse(
+    val data: List<FacilityView>,
+    val meta: JsonElement?
+)
+
+@Serializable
+data class FormularyListResponse(
+    val data: List<DrugFormularyView>,
+    val meta: JsonElement?
+)
+
+@Serializable
+data class PrescriptionListResponse(
+    val data: List<PrescriptionView>,
+    val meta: JsonElement?
 )

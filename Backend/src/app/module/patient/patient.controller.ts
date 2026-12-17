@@ -34,3 +34,9 @@ export const updateSmsPreferences = catchAsync(async (req: Request, res: Respons
   const patient = await patientService.updateSmsPreferences(req.params.id as string, req.body, actor);
   sendResponse(res, { statusCode: 200, message: 'SMS preferences updated', data: patient });
 });
+
+export const updatePatient = catchAsync(async (req: Request, res: Response) => {
+  const actor = requireUser(req);
+  const patient = await patientService.updatePatient(req.params.id as string, req.body, actor);
+  sendResponse(res, { statusCode: 200, message: 'Patient updated', data: patient });
+});

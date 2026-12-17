@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+import java.util.Properties
+
 android {
     namespace = "org.ruralvitals.mobile"
     compileSdk = 36
@@ -42,6 +44,19 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            val localPropertiesFile = rootProject.file("local.properties")
+            val localProperties = Properties()
+            if (localPropertiesFile.exists()) {
+                localPropertiesFile.inputStream().use { localProperties.load(it) }
+            }
+            val chwUser = localProperties.getProperty("rvt.dev.chw.username", "")
+            val chwPass = localProperties.getProperty("rvt.dev.chw.password", "")
+            val doctorUser = localProperties.getProperty("rvt.dev.doctor.username", "")
+            val doctorPass = localProperties.getProperty("rvt.dev.doctor.password", "")
+            buildConfigField("String", "DEV_CHW_USERNAME", "\"${chwUser}\"")
+            buildConfigField("String", "DEV_CHW_PASSWORD", "\"${chwPass}\"")
+            buildConfigField("String", "DEV_DOCTOR_USERNAME", "\"${doctorUser}\"")
+            buildConfigField("String", "DEV_DOCTOR_PASSWORD", "\"${doctorPass}\"")
         }
     }
 
@@ -56,6 +71,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {

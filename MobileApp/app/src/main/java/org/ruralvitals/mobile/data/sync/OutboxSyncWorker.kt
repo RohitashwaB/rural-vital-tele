@@ -70,13 +70,9 @@ class OutboxSyncWorker @AssistedInject constructor(
             }
 
             val body = response.body()?.data
-            val allResults = buildList {
-                body?.results?.let(::addAll)
-                body?.accepted?.let(::addAll)
-                body?.duplicate?.let(::addAll)
-                body?.retry?.let(::addAll)
-                body?.rejected?.let(::addAll)
-            }
+            val allResults = (body?.results?.takeIf { it.isNotEmpty() }
+                ?: listOfNotNull(body?.accepted, body?.duplicate, body?.retry, body?.rejected).flatten())
+                .distinctBy { it.uuid ?: it.encounterId }
 
             allResults.forEach { result ->
                 val id = result.uuid ?: result.encounterId ?: return@forEach

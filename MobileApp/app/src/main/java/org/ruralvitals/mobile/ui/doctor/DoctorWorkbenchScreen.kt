@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.ruralvitals.mobile.data.local.NearbyHealthcareProvider
+import org.ruralvitals.mobile.data.remote.FacilityView
 import org.ruralvitals.mobile.domain.model.ReferralItem
 import org.ruralvitals.mobile.domain.model.TriageTier
 import org.ruralvitals.mobile.ui.components.SyncStatusTopBar
@@ -44,6 +49,7 @@ import org.ruralvitals.mobile.ui.components.TriageTierBadge
 import org.ruralvitals.mobile.ui.components.VitalMetricCard
 import org.ruralvitals.mobile.ui.components.rememberDoctorStethoscopeIcon
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DoctorWorkbenchScreen(viewModel: DoctorWorkbenchViewModel) {
     val state by viewModel.uiState.collectAsState()
@@ -184,63 +190,67 @@ fun DoctorWorkbenchScreen(viewModel: DoctorWorkbenchViewModel) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "Prioritized Referral Queue",
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    OutlinedButton(
-                        onClick = { showDoctorSwitchDialog = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Switch Doctor", maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        onClick = viewModel::refreshReferrals,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text("Refresh", maxLines = 1, softWrap = false)
+                        OutlinedButton(
+                            onClick = { showDoctorSwitchDialog = true },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("Switch Doctor", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::refreshReferrals,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("Refresh", maxLines = 1, softWrap = false)
+                        }
                     }
                 }
 
                 // Multi-Nurse Shared Pool vs Direct Assignment Toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FilterChip(
                         selected = !state.onlyAssignedToMe,
                         onClick = { viewModel.setOnlyAssignedToMe(false) },
-                        label = { Text("All Shared Pool (${state.referrals.size})", maxLines = 1, softWrap = false) }
+                        label = { Text("Shared Pool (${state.referrals.size})", maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = state.onlyAssignedToMe,
                         onClick = { viewModel.setOnlyAssignedToMe(true) },
-                        label = { Text("Assigned to ${state.activeDoctorId} (${state.directAssignedCount})", maxLines = 1, softWrap = false) }
+                        label = { Text("Assigned: ${state.activeDoctorId} (${state.directAssignedCount})", maxLines = 1, softWrap = false) }
                     )
                 }
 
-                // Acuity Filter Chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Acuity Filter Chips (counts computed from active pool before tier filtering)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FilterChip(
                         selected = state.selectedTierFilter == null,
                         onClick = { viewModel.selectTierFilter(null) },
-                        label = { Text("ALL (${state.filteredReferrals.size})", maxLines = 1, softWrap = false) }
+                        label = { Text("ALL (${state.poolReferrals.size})", maxLines = 1, softWrap = false) }
                     )
                     TriageTier.entries.forEach { tier ->
-                        val count = state.filteredReferrals.count { (it.effectiveTier ?: it.initialTier) == tier }
+                        val count = state.poolReferrals.count { (it.effectiveTier ?: it.initialTier) == tier }
                         FilterChip(
                             selected = state.selectedTierFilter == tier,
                             onClick = { viewModel.selectTierFilter(tier) },
@@ -402,6 +412,14 @@ fun DoctorWorkbenchScreen(viewModel: DoctorWorkbenchViewModel) {
                                 singleLine = true
                             )
 
+                            state.drugInputError?.let { error ->
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
                             OutlinedTextField(
                                 value = state.prescriptionDosageInput,
                                 onValueChange = viewModel::onPrescriptionDosageChanged,
@@ -410,13 +428,77 @@ fun DoctorWorkbenchScreen(viewModel: DoctorWorkbenchViewModel) {
                                 singleLine = true
                             )
 
-                            OutlinedTextField(
-                                value = state.targetFacilityInput,
-                                onValueChange = viewModel::onTargetFacilityChanged,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Receiving Hospital / Upazila Complex (optional)") },
-                                singleLine = true
+                            state.dosageInputError?.let { error ->
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            // Receiving Hospital / Upazila Complex picker backed by real facilities
+                            Text(
+                                text = "Receiving Hospital / Upazila Complex (optional)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (state.availableFacilities.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    state.availableFacilities.forEach { facility ->
+                                        val isSelected = state.selectedFacility?.facility_id == facility.facility_id
+                                        Button(
+                                            onClick = { viewModel.onFacilitySelected(facility) },
+                                            enabled = !state.isSubmittingAction,
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                                containerColor = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                }
+                                            )
+                                        ) {
+                                            Text(
+                                                text = "${facility.name} (${facility.tier_level ?: "N/A"})",
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { viewModel.onFacilitySelected(null) },
+                                        enabled = !state.isSubmittingAction,
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                            containerColor = if (state.selectedFacility == null) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        )
+                                    ) {
+                                        Text("Auto Escalate", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "No facilities available — check backend connection.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            state.facilityInputError?.let { error ->
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
 
                             OutlinedTextField(
                                 value = state.clinicalNoteInput,
