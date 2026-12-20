@@ -60,6 +60,10 @@ interface RuralVitalsApi {
     @GET("referrals")
     suspend fun listReferrals(@Query("status") status: String?): Response<ApiEnvelope<List<ReferralView>>>
 
+    // Module 8: Prescriptions
+    @GET("prescriptions")
+    suspend fun listPrescriptions(@Query("patientId") patientId: String? = null): Response<ApiEnvelope<List<PrescriptionView>>>
+
     // Module 10: Health
     @GET("healthz")
     suspend fun healthz(): Response<HealthResponse>

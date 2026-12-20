@@ -11,11 +11,6 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-const SEED_PATIENT_ID = '11111111-1111-4111-8111-111111111111';
-const SEED_PATIENT_USER_ID = '22222222-2222-4222-8222-222222222222';
-const SEED_CARD_NFC = '04A1B2C3D4E5F6';
-const SEED_CARD_QR = 'RVT-QR-0001';
-
 const NEW_FORMAT = 'NEWS2-BD-1.0.0';
 const NEW_THRESHOLDS = {
   redScoreThreshold: 7,
@@ -91,7 +86,6 @@ async function seedUsers(facilities: Map<string, { facility_id: string }>) {
   const adminPassword = await hashPassword(requiredEnv('SEED_ADMIN_PASSWORD'));
   const doctorPassword = await hashPassword(requiredEnv('SEED_DOCTOR_PASSWORD'));
   const chwPassword = await hashPassword(requiredEnv('SEED_CHW_PASSWORD'));
-  const patientPassword = await hashPassword(requiredEnv('SEED_PATIENT_PASSWORD'));
 
   const admin = await prisma.user.upsert({
     where: { username: 'admin' },
@@ -136,63 +130,7 @@ async function seedUsers(facilities: Map<string, { facility_id: string }>) {
     },
   });
 
-  const patientUser = await prisma.user.upsert({
-    where: { username: 'patient.demo' },
-    update: {},
-    create: {
-      user_id: SEED_PATIENT_USER_ID,
-      username: 'patient.demo',
-      phone_e164: '+8801700000004',
-      password_hash: patientPassword,
-      role: 'PATIENT',
-      facility_id: null,
-      full_name: 'Rahima Khatun',
-    },
-  });
-
-  return { admin, doctor, caregiver, patientUser, village, uhc, district };
-}
-
-async function seedPatient(
-  adminUserId: string,
-  villageFacilityId: string,
-  patientUserId: string,
-) {
-  const patient = await prisma.patient.upsert({
-    where: { patient_id: SEED_PATIENT_ID },
-    update: {},
-    create: {
-      patient_id: SEED_PATIENT_ID,
-      full_name: 'Rahima Khatun',
-      date_of_birth: new Date('1988-04-12T00:00:00.000Z'),
-      sex: 'FEMALE',
-      blood_group: 'B_POS',
-      phone_e164: '+8801712345678',
-      village_name: 'Char Rajibpur',
-      upazila: 'Char Rajibpur',
-      emergency_contact_phone: '+8801712345679',
-      sms_consent: true,
-      phone_ownership: 'PERSONAL',
-      sms_language: 'BN',
-      user_id: patientUserId,
-      registered_by_user_id: adminUserId,
-      registered_facility_id: villageFacilityId,
-    },
-  });
-
-  await prisma.patientCard.upsert({
-    where: { nfc_uid_hex: SEED_CARD_NFC },
-    update: {},
-    create: {
-      patient_id: patient.patient_id,
-      nfc_uid_hex: SEED_CARD_NFC,
-      qr_serial_code: SEED_CARD_QR,
-      card_status: 'ACTIVE',
-      issued_by_user_id: adminUserId,
-    },
-  });
-
-  return patient;
+  return { admin, doctor, caregiver, village, uhc, district };
 }
 
 async function seedFormulary() {
@@ -346,7 +284,6 @@ async function main(): Promise<void> {
 
   const facilities = await seedFacilities();
   const users = await seedUsers(facilities);
-  await seedPatient(users.admin.user_id, users.village.facility_id, users.patientUser.user_id);
   const drugCount = await seedFormulary();
   const ruleset = await seedRuleset(users.admin.user_id);
   const templateCount = await seedSmsTemplates(users.admin.user_id);
@@ -363,10 +300,7 @@ async function main(): Promise<void> {
           { username: 'admin', role: 'ADMIN', passwordFrom: 'SEED_ADMIN_PASSWORD' },
           { username: 'dr.rahman', role: 'DOCTOR', passwordFrom: 'SEED_DOCTOR_PASSWORD' },
           { username: 'chw.hasina', role: 'CAREGIVER', passwordFrom: 'SEED_CHW_PASSWORD' },
-          { username: 'patient.demo', role: 'PATIENT', passwordFrom: 'SEED_PATIENT_PASSWORD' },
         ],
-        seedPatientId: SEED_PATIENT_ID,
-        seedCardNfcUid: SEED_CARD_NFC,
       },
       null,
       2,

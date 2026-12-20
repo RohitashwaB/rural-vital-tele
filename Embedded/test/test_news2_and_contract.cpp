@@ -19,6 +19,10 @@ extern "C" void test_chunker_random_lengths_and_mtus(void);
 extern "C" void test_build_payload_and_parse(void);
 extern "C" void test_reassembler_rejects_bad_seq_and_truncation(void);
 extern "C" void test_chunk_capacity_fallback(void);
+extern "C" void test_oled_format_leads_off_absent_temp_and_oxi_none(void);
+extern "C" void test_oled_format_settling_clip_and_live_zero_hr(void);
+extern "C" void test_oled_format_live_temp_and_oxi_models(void);
+extern "C" void test_oled_framebuffer_divider_and_trace_mapping(void);
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -478,5 +482,9 @@ int main(void) {
     RUN_TEST(test_build_payload_and_parse);
     RUN_TEST(test_reassembler_rejects_bad_seq_and_truncation);
     RUN_TEST(test_chunk_capacity_fallback);
+    RUN_TEST(test_oled_format_leads_off_absent_temp_and_oxi_none);
+    RUN_TEST(test_oled_format_settling_clip_and_live_zero_hr);
+    RUN_TEST(test_oled_format_live_temp_and_oxi_models);
+    RUN_TEST(test_oled_framebuffer_divider_and_trace_mapping);
     return UNITY_END();
 }

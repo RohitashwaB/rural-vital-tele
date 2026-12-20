@@ -41,6 +41,7 @@ fun RuralVitalsNavHost() {
                         val destination = when (role) {
                             ClinicalRole.CAREGIVER -> AppRoute.CHW_TRIAGE.name
                             ClinicalRole.DOCTOR -> AppRoute.DOCTOR_WORKBENCH.name
+                            ClinicalRole.PATIENT -> AppRoute.PATIENT_PORTAL.name
                         }
                         navController.navigate(destination) {
                             launchSingleTop = true

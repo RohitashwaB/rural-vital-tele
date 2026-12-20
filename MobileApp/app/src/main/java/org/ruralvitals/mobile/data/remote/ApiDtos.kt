@@ -64,11 +64,11 @@ data class LogoutResponse(
 
 @Serializable
 data class EnrollDeviceRequest(
-    val hardwareSerial: String,
-    val assignedFacilityId: String,
-    val assignedChwId: String?,
-    val publicKeyPem: String,
-    val firmwareVersion: String
+    @SerialName("hardware_serial") val hardwareSerial: String,
+    @SerialName("assigned_facility_id") val assignedFacilityId: String,
+    @SerialName("assigned_chw_id") val assignedChwId: String?,
+    @SerialName("public_key_pem") val publicKeyPem: String,
+    @SerialName("firmware_version") val firmwareVersion: String
 )
 
 @Serializable

@@ -2,12 +2,14 @@ idf_component_register(
     SRCS
         "app_main.c"
         "drivers/i2c_sensors.c"
+        "drivers/oled_display.c"
         "drivers/pn532_nfc.c"
         "crypto/cbor_encoder.c"
         "crypto/ecdsa_signer.c"
         "ble/gatt_triage_service.c"
         "ble/omron_bp_client.c"
         "sensors/ad8232_ecg.c"
+        "sensors/ad8232_dsp.c"
         "ble/record_chunker.c"
         "storage/nvs_ring_buffer.c"
 

@@ -39,13 +39,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.style.TextOverflow
 import org.ruralvitals.mobile.data.hardware.BleLinkState
+import org.ruralvitals.mobile.data.hardware.EcgRingBuffer
+import org.ruralvitals.mobile.data.hardware.EcgStatus
 import org.ruralvitals.mobile.ui.components.BleScannerDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -653,7 +658,7 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                             )
                             VitalMetricCard(
                                 label = "Heart Rate",
-                                value = "${state.vitals.heartRateBpm}",
+                                value = state.vitals.heartRateBpm.takeIf { it > 0 }?.toString() ?: "--",
                                 unit = "bpm",
                                 modifier = Modifier.weight(1f)
                             )
@@ -671,7 +676,7 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                             )
                             VitalMetricCard(
                                 label = "Body Temp",
-                                value = "${state.vitals.bodyTempC}",
+                                value = state.vitals.bodyTempC.takeIf { it > 0.0 }?.toString() ?: "--",
                                 unit = "°C",
                                 modifier = Modifier.weight(1f)
                             )
@@ -726,9 +731,10 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
 
                         // Live Chest ECG Trace (AD8232 0xFFE9 + 0xFFEC)
                         ChestEcgWaveformCard(
-                            samples = state.ecgSamples,
-                            ecgHrBpm = state.ecgStatus?.ecgHrBpm ?: state.vitals.heartRateBpm,
-                            leadsOff = state.ecgStatus?.leadsOff ?: true
+                            ringBuffer = viewModel.ecgRingBuffer,
+                            ecgStatus = state.ecgStatus,
+                            isSimulated = state.isSimulatedVitals,
+                            simHrBpm = state.vitals.heartRateBpm
                         )
 
                         Row(
@@ -971,10 +977,109 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
 
 @Composable
 private fun ChestEcgWaveformCard(
-    samples: List<Int>,
-    ecgHrBpm: Int,
-    leadsOff: Boolean
+    ringBuffer: EcgRingBuffer,
+    ecgStatus: EcgStatus?,
+    isSimulated: Boolean,
+    simHrBpm: Int
 ) {
+    val gains = remember { floatArrayOf(0.5f, 1.0f, 2.0f) }
+    val halfRangeMv = remember { floatArrayOf(3.0f, 1.5f, 0.75f) }
+    var gainIndex by remember { mutableIntStateOf(1) } // default 1x (±1.5 mV)
+    var invertLead by remember { mutableStateOf(false) }
+    var frameTick by remember { mutableIntStateOf(0) }
+    var simPhaseSec by remember { mutableStateOf(0f) }
+    val localBuf = remember { FloatArray(ringBuffer.capacity) }
+
+    val leadsOff = !isSimulated && (ecgStatus == null || ecgStatus.leadsOff)
+    val settling = !isSimulated && ecgStatus?.settling == true
+    val clipped = !isSimulated && !leadsOff && !settling && ecgStatus?.clipped == true
+    val leadInverted = !isSimulated && !leadsOff && ecgStatus?.leadInverted == true
+    val sqi = if (isSimulated) 100 else (ecgStatus?.sqi ?: 0)
+    val noisy = !isSimulated && !leadsOff && !settling && !clipped && sqi < 45
+    val liveHr = when {
+        isSimulated -> simHrBpm.takeIf { it in 30..220 }
+        leadsOff || settling -> null
+        else -> ecgStatus?.ecgHrBpm?.takeIf { it in 30..220 }
+    }
+
+    // Drive Canvas redraw via frame clock without recomposing the parent screen.
+    LaunchedEffect(ringBuffer, isSimulated) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                if (isSimulated && lastNs != 0L) {
+                    simPhaseSec += (ns - lastNs) / 1_000_000_000f
+                }
+                lastNs = ns
+                frameTick++
+            }
+        }
+    }
+
+    val bannerText: String
+    val bannerColor: Color
+    val traceColor: Color
+    val badgeText: String
+    val badgeBg: Color
+    val badgeFg: Color
+    when {
+        isSimulated -> {
+            bannerText = "SIMULATED DEMO — Synthetic PQRST"
+            bannerColor = Color(0xFF67E8F9)
+            traceColor = Color(0xFF38BDF8)
+            badgeText = "SIM"
+            badgeBg = Color(0xFF083344)
+            badgeFg = Color(0xFF67E8F9)
+        }
+        leadsOff -> {
+            bannerText = "Leads Off — Check RA/LA/RL Pads"
+            bannerColor = Color(0xFFFBBF24)
+            traceColor = Color(0xFF475569)
+            badgeText = "--"
+            badgeBg = Color(0xFF422006)
+            badgeFg = Color(0xFFFCD34D)
+        }
+        settling -> {
+            bannerText = "Settling Baseline…"
+            bannerColor = Color(0xFFFBBF24)
+            traceColor = Color(0xFF4ADE80).copy(alpha = 0.45f)
+            badgeText = "--"
+            badgeBg = Color(0xFF422006)
+            badgeFg = Color(0xFFFCD34D)
+        }
+        clipped -> {
+            bannerText = "Signal Clipping — Unplug Charger / Check Pads"
+            bannerColor = Color(0xFFFB923C)
+            traceColor = Color(0xFFFB923C)
+            badgeText = liveHr?.let { "$it BPM" } ?: "--"
+            badgeBg = Color(0xFF431407)
+            badgeFg = Color(0xFFFDBA74)
+        }
+        noisy -> {
+            bannerText = "Noisy Contact — Hold Still / Battery Mode"
+            bannerColor = Color(0xFFFBBF24)
+            traceColor = Color(0xFF4ADE80).copy(alpha = 0.55f)
+            badgeText = liveHr?.let { "$it BPM" } ?: "--"
+            badgeBg = Color(0xFF422006)
+            badgeFg = Color(0xFFFCD34D)
+        }
+        else -> {
+            bannerText = "LIVE • AD8232 Single-Lead"
+            bannerColor = Color(0xFF4ADE80)
+            traceColor = Color(0xFF4ADE80)
+            badgeText = liveHr?.let { "$it BPM" } ?: "--"
+            badgeBg = Color(0xFF052E16)
+            badgeFg = Color(0xFF4ADE80)
+        }
+    }
+
+    val yHalfMv = halfRangeMv[gainIndex]
+    val gainLabel = when (gainIndex) {
+        0 -> "0.5×"
+        2 -> "2×"
+        else -> "1×"
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -989,7 +1094,7 @@ private fun ChestEcgWaveformCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Chest ECG Trace (AD8232)",
                         style = MaterialTheme.typography.labelLarge,
@@ -997,71 +1102,221 @@ private fun ChestEcgWaveformCard(
                         color = Color(0xFFD6F5E3)
                     )
                     Text(
-                        text = if (leadsOff) "Leads Off — Attach Chest Pads (Sim PQRST)" else "Live Lead-I Signal • HR $ecgHrBpm bpm",
+                        text = bannerText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (leadsOff) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+                        color = bannerColor
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (leadsOff) Color(0xFF422006) else Color(0xFF052E16)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (leadInverted) {
+                        Surface(
+                            modifier = Modifier.clickable { invertLead = !invertLead },
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF422006)
+                        ) {
+                            Text(
+                                text = if (invertLead) "Inverted (ON)" else "Inverted — Swap RA/LA?",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFCD34D),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.clickable { gainIndex = (gainIndex + 1) % gains.size },
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF143326)
+                    ) {
+                        Text(
+                            text = gainLabel,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFD6F5E3),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = badgeText,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeFg,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "25 mm/s • 10 mm/mV (±${yHalfMv} mV)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF86EFAC).copy(alpha = 0.7f)
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (leadsOff) "LEADS OFF" else "HR $ecgHrBpm",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        text = "SQI $sqi",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (leadsOff) Color(0xFFFCD34D) else Color(0xFF4ADE80),
-                        maxLines = 1,
-                        softWrap = false
+                        color = Color(0xFF86EFAC).copy(alpha = 0.7f)
                     )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 5.dp)
+                            .background(Color(0xFF1E293B), RoundedCornerShape(3.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((sqi.coerceIn(0, 100) / 100f))
+                                .height(5.dp)
+                                .background(
+                                    color = if (sqi >= 45) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                                    shape = RoundedCornerShape(3.dp)
+                                )
+                        )
+                    }
                 }
             }
 
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(110.dp)
+                    .height(120.dp)
                     .background(Color(0xFF07110D), RoundedCornerShape(6.dp))
             ) {
+                // Read frameTick so Compose invalidates only the draw phase.
+                val _tick = frameTick
                 val w = size.width
                 val h = size.height
-                val gridColor = Color(0xFF143326)
-                val cols = 12
-                val rows = 4
-                for (c in 1 until cols) {
-                    val x = w * c / cols
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
-                }
-                for (r in 1 until rows) {
-                    val y = h * r / rows
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                val midY = h / 2f
+                val totalSec = 4.0f // 1000 samples @ 250 Hz (25 mm/s clinical window)
+                val minorGridColor = Color(0x144ADE80) // 40 ms x 0.1 mV
+                val majorGridColor = Color(0x334ADE80) // 200 ms x 0.5 mV
+
+                // Vertical time grid (minor 0.04 s, major 0.20 s)
+                val minorCols = (totalSec / 0.04f).toInt()
+                for (c in 1 until minorCols) {
+                    val x = w * c / minorCols
+                    val isMajor = (c % 5 == 0)
+                    drawLine(
+                        if (isMajor) majorGridColor else minorGridColor,
+                        Offset(x, 0f),
+                        Offset(x, h),
+                        strokeWidth = if (isMajor) 1.5f else 0.75f
+                    )
                 }
 
-                if (samples.size >= 2) {
-                    val minVal = samples.minOrNull()?.toFloat() ?: -50f
-                    val maxVal = samples.maxOrNull()?.toFloat() ?: 100f
-                    val span = (maxVal - minVal).coerceAtLeast(40f)
-                    val padY = h * 0.14f
-                    val usableH = (h - padY * 2f).coerceAtLeast(10f)
+                // Horizontal amplitude grid (minor 0.1 mV, major 0.5 mV)
+                val stepCount = (yHalfMv / 0.1f).toInt().coerceAtLeast(1)
+                for (r in -stepCount..stepCount) {
+                    val mv = r * 0.1f
+                    val y = midY - (mv / yHalfMv) * (h * 0.48f)
+                    val isMajor = (r % 5 == 0)
+                    drawLine(
+                        if (r == 0) Color(0x404ADE80) else if (isMajor) majorGridColor else minorGridColor,
+                        Offset(0f, y),
+                        Offset(w, y),
+                        strokeWidth = if (r == 0 || isMajor) 1.5f else 0.75f
+                    )
+                }
+
+                val sign = if (invertLead) -1f else 1f
+                if (isSimulated) {
+                    // Explicit simulated demo mode ONLY (never triggered for live source).
+                    val bpm = simHrBpm.coerceIn(40, 200).toFloat()
+                    val beatPeriod = 60f / bpm
                     val path = Path()
-                    samples.forEachIndexed { idx, v ->
-                        val x = if (samples.size == 1) 0f else w * idx / (samples.size - 1).toFloat()
-                        val norm = (v.toFloat() - minVal) / span
-                        val y = (h - padY) - (norm * usableH)
-                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    val pts = 400
+                    for (i in 0..pts) {
+                        val t = (i.toFloat() / pts) * totalSec
+                        val phase = ((t + simPhaseSec) % beatPeriod) / beatPeriod
+                        val mv = when {
+                            phase in 0.08f..0.16f -> 0.14f * kotlin.math.sin(((phase - 0.08f) / 0.08f) * Math.PI).toFloat()
+                            phase in 0.21f..0.23f -> -0.15f
+                            phase in 0.23f..0.26f -> 1.15f * (1f - kotlin.math.abs((phase - 0.245f) / 0.015f))
+                            phase in 0.26f..0.28f -> -0.32f
+                            phase in 0.36f..0.52f -> 0.28f * kotlin.math.sin(((phase - 0.36f) / 0.16f) * Math.PI).toFloat()
+                            else -> 0f
+                        }
+                        val x = w * i / pts
+                        val y = (midY - (mv / yHalfMv) * (h * 0.48f)).coerceIn(0f, h)
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
                     drawPath(
                         path = path,
-                        color = Color(0xFF22C55E),
-                        style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        color = traceColor,
+                        style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                } else if (leadsOff) {
+                    // Truthful flat muted baseline when leads are off — NO fake PQRST.
+                    drawLine(
+                        color = traceColor,
+                        start = Offset(0f, midY),
+                        end = Offset(w, midY),
+                        strokeWidth = 2f
                     )
                 } else {
+                    // Live calibrated sweep-bar renderer with 150 ms (38-sample) erase gap.
+                    val cap = localBuf.size
+                    val cursor = ringBuffer.snapshot(localBuf)
+                    val eraseGap = 38
+                    val path = Path()
+                    var penDown = false
+                    var lastX = 0f
+                    var lastY = midY
+                    for (i in 0 until cap) {
+                        val distAhead = (i - cursor + cap) % cap
+                        if (distAhead in 1..eraseGap) {
+                            penDown = false
+                            continue
+                        }
+                        val mv = (localBuf[i] * sign).coerceIn(-yHalfMv, yHalfMv)
+                        val x = w * i / (cap - 1).toFloat()
+                        val y = (midY - (mv / yHalfMv) * (h * 0.48f)).coerceIn(0f, h)
+                        if (!penDown) {
+                            path.moveTo(x, y)
+                            penDown = true
+                        } else {
+                            path.lineTo(x, y)
+                        }
+                        if (i == cursor) {
+                            lastX = x
+                            lastY = y
+                        }
+                    }
+                    drawPath(
+                        path = path,
+                        color = traceColor,
+                        style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    val cursorX = w * cursor / (cap - 1).toFloat()
                     drawLine(
-                        color = Color(0xFF166534),
-                        start = Offset(0f, h / 2f),
-                        end = Offset(w, h / 2f),
-                        strokeWidth = 2f
+                        color = traceColor.copy(alpha = 0.25f),
+                        start = Offset(cursorX, 0f),
+                        end = Offset(cursorX, h),
+                        strokeWidth = 1.5f
+                    )
+                    drawCircle(
+                        color = traceColor,
+                        radius = 4f,
+                        center = Offset(lastX, lastY)
                     )
                 }
             }

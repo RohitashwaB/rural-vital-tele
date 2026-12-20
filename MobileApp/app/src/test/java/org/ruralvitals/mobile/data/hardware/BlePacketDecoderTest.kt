@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.ruralvitals.mobile.domain.model.News2Inputs
+import org.ruralvitals.mobile.domain.model.TriageTier
+import org.ruralvitals.mobile.domain.model.VitalsFrame
+import org.ruralvitals.mobile.domain.triage.DeterministicNews2Engine
 import org.ruralvitals.mobile.ui.chw.ChwTriageViewModel
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -118,6 +122,26 @@ class BlePacketDecoderTest {
         assertEquals(false, status!!.leadsOff)
         assertEquals(74, status.ecgHrBpm)
         assertEquals(95, status.sqi)
+        assertEquals(false, status.settling)
+        assertEquals(false, status.clipped)
+        assertEquals(false, status.leadInverted)
+
+        // Extended flags in byte[2]: noisy (0x02) | settling (0x04) | clipped (0x08) | leadInverted (0x10) = 0x1E
+        val flagged = DualBleGattManager.decodeEcgStatusPacket(byteArrayOf(0, 0, 0x1E, 30))
+        assertNotNull(flagged)
+        assertEquals(2, flagged!!.rhythm)
+        assertEquals(true, flagged.settling)
+        assertEquals(true, flagged.clipped)
+        assertEquals(true, flagged.leadInverted)
+
+        // Off-tree EcgRingBuffer microvolt-to-mV conversion and wrap-around
+        val rb = EcgRingBuffer(capacity = 5)
+        rb.pushMicrovolts(listOf(1000, -500, 250, 0, 750, 1500))
+        val snap = FloatArray(5)
+        val cursor = rb.snapshot(snap)
+        assertEquals(1, cursor)
+        assertEquals(1.5f, snap[0], 0.001f)
+        assertEquals(-0.5f, snap[1], 0.001f)
     }
 
     @Test
@@ -132,5 +156,36 @@ class BlePacketDecoderTest {
         val glucBuf = ByteBuffer.allocate(3).order(ByteOrder.LITTLE_ENDIAN)
             .put(0x04.toByte()).putShort(glucRaw.toShort()).array()
         assertEquals(108, DualBleGattManager.decodeSigGlucoseMgDl(glucBuf))
+    }
+
+    @Test
+    fun absentTempAndClearedHrNeverTriggerNews2Red() {
+        assertNull(DualBleGattManager.decodeBodyTempC(0))
+        assertEquals(36.9, DualBleGattManager.decodeBodyTempC(369)!!, 0.001)
+
+        val engine = DeterministicNews2Engine()
+        assertEquals(0, engine.scoreTemperature(0.0))
+        assertEquals(0, engine.scoreHeartRate(0))
+
+        val eval = engine.evaluate(
+            VitalsFrame(
+                spo2Pct = 98,
+                heartRateBpm = 0,
+                bodyTempC = 0.0,
+                systolicBpMmHg = 118,
+                diastolicBpMmHg = 76,
+                bpSource = "ESP32_0xFFE0",
+                signalQualityIdx = 90,
+                measuredAt = "2026-12-20T00:00:00Z"
+            ),
+            News2Inputs(
+                respiratoryRateBpm = 16,
+                supplementalOxygen = false,
+                consciousnessAcvpu = "A"
+            )
+        )
+        assertEquals(0, eval.score.tempSubscore)
+        assertEquals(0, eval.heartRateSubscore)
+        assertEquals(TriageTier.GREEN, eval.tier)
     }
 }

@@ -53,7 +53,6 @@ fun PatientPortalScreen(
         PatientRegistrationDialog(
             form = state.regForm,
             onUpdateForm = viewModel::updateRegistrationForm,
-            onFillSample = viewModel::fillSampleRegistrationForm,
             onSave = viewModel::submitPatientRegistration,
             onDismiss = viewModel::closeRegistrationDialog
         )
@@ -197,6 +196,22 @@ fun PatientPortalScreen(
                 }
             }
 
+            // Sync status banner
+            state.syncStatusBanner?.let { banner ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                ) {
+                    Text(
+                        text = banner,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             // PDF Export / Generation Banner
             state.pdfStatusBanner?.let { banner ->
                 Surface(
@@ -241,29 +256,17 @@ fun PatientPortalScreen(
                 }
             }
 
-            // 2. E-Prescription Section (with 1-tap Demo Rx Generator + Save as PDF)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "E-Prescription & PDF",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = "${state.visiblePrescriptions.size} prescription(s) saved",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = viewModel::generateFakePrescriptionNow,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text("+ Generate Rx", maxLines = 1, softWrap = false)
-                }
+            // 2. E-Prescription Section (real Doctor-issued prescriptions + Save as PDF)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "E-Prescription & PDF",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "${state.visiblePrescriptions.size} prescription(s) on record",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             state.currentPrescription?.let { activeRx ->
@@ -282,20 +285,13 @@ fun PatientPortalScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "No prescription on record yet. Tap below to generate a sample prescription with your details, or authorize one in the Doctor Queue.",
+                        text = "No prescriptions issued yet. Once a doctor authorizes a prescription, tap Sync to download and export it as a PDF.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = viewModel::generateFakePrescriptionNow,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Create Sample Prescription & Enable PDF", maxLines = 1, softWrap = false)
-                    }
                 }
             }
 
@@ -472,7 +468,7 @@ fun PatientPortalScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Doctor: ${item.routedDoctorLabel}",
+                                    text = "Doctor: ${item.routedDoctorLabel} • ${if (item.isSynced) "Synced" else "Pending"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -646,7 +642,6 @@ private fun NearbyProviderCard(
 private fun PatientRegistrationDialog(
     form: PatientRegistrationFormState,
     onUpdateForm: ((PatientRegistrationFormState) -> PatientRegistrationFormState) -> Unit,
-    onFillSample: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -654,22 +649,20 @@ private fun PatientRegistrationDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Patient Registration", style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = onFillSample) {
-                    Text("Auto-Fill Demo", maxLines = 1, softWrap = false)
-                }
-            }
+            Text("Patient Registration", style = MaterialTheme.typography.titleLarge)
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                form.validationError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 OutlinedTextField(
                     value = form.fullName,
                     onValueChange = { v -> onUpdateForm { it.copy(fullName = v) } },

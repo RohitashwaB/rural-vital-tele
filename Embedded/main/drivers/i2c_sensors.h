@@ -4,6 +4,9 @@
 #include "system_contracts.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
+#ifndef RVT_NATIVE_HOST
+#include "driver/i2c_master.h"
+#endif
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -31,11 +34,29 @@ typedef struct {
 /* Initialize I2C master at 400 kHz (SIM_SENSORS=1 skips real I2C). */
 esp_err_t rvt_i2c_sensors_init(void);
 
+/* Shared I2C0 (SDA=GPIO21 / SCL=GPIO22) master bus handle and mutex.
+ * Callers must hold rvt_i2c0_lock() across every I2C0 transfer and must
+ * NOT call i2c_new_master_bus() or i2c_del_master_bus() on I2C0. */
+#ifndef RVT_NATIVE_HOST
+i2c_master_bus_handle_t rvt_i2c0_get_bus(void);
+#endif
+bool rvt_i2c0_lock(uint32_t timeout_ms);
+void rvt_i2c0_unlock(void);
+
+typedef enum {
+    RVT_OXI_NONE     = 0,
+    RVT_OXI_MAX30102 = 1,
+    RVT_OXI_MAX30100 = 2,
+    RVT_OXI_UNKNOWN  = 3,
+} rvt_oximeter_model_t;
+
 /* Per-sensor detection results (esp32_auto plug-and-play probing). */
 bool rvt_sensor_detected_rtc(void);       /* DS3231 on I2C_NUM_0 0x68 */
-bool rvt_sensor_detected_hr_spo2(void);   /* MAX30102 on I2C_NUM_1 0x57 */
+bool rvt_sensor_detected_hr_spo2(void);   /* MAX30102 on I2C 0x57 (part_id=0x15) */
+rvt_oximeter_model_t rvt_sensor_oximeter_model(void);
+const char *rvt_sensor_oximeter_model_name(void);
 bool rvt_sensor_detected_temp(void);      /* DS18B20 on 1-Wire GPIO4 */
-bool rvt_sensor_ad8232_leads_off(void);   /* AD8232 LO+/LO- on GPIO32/33 */
+bool rvt_sensor_ad8232_leads_off(void);   /* AD8232 LO+/LO- on GPIO33/32 */
 bool rvt_sensor_no_data(void);            /* scenario fault: NO_DATA */
 void rvt_sensor_set_fault(bool fault);
 void rvt_sensor_set_sqi(int8_t sqi);

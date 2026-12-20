@@ -555,7 +555,18 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
               <div className="border-t border-slate-300 pt-6 mt-8 flex justify-between items-end">
                 <div className="flex flex-col">
                   <p className="text-sm text-slate-600 mb-1">Prescribing Doctor</p>
-                  <p className="text-sm font-semibold text-black">Dr. Ayesha Rahman</p>
+                  <p className="text-sm font-semibold text-black">
+                    {(() => {
+                      if (typeof window === 'undefined') return 'Attending Physician';
+                      try {
+                        const raw = window.localStorage.getItem('rv_user');
+                        const parsed = raw ? (JSON.parse(raw) as { fullName?: string }) : null;
+                        return parsed?.fullName || 'Attending Physician';
+                      } catch {
+                        return 'Attending Physician';
+                      }
+                    })()}
+                  </p>
                   <div className="h-8 w-32 border-b border-slate-600 mt-2"></div>
                 </div>
                 <div className="text-right">

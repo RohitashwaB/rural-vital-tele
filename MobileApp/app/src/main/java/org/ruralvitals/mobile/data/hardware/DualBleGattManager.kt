@@ -69,8 +69,45 @@ data class EcgStatus(
     val leadsOff: Boolean,
     val ecgHrBpm: Int,
     val rhythm: Int,
-    val sqi: Int
+    val sqi: Int,
+    val settling: Boolean = false,
+    val clipped: Boolean = false,
+    val leadInverted: Boolean = false
 )
+
+/** Off-tree pre-allocated ring buffer for 250 Hz calibrated ECG samples (stored in mV). */
+class EcgRingBuffer(val capacity: Int = 1000) {
+    private val buffer = FloatArray(capacity)
+    private var writeIdx = 0
+    @Volatile
+    var generation: Long = 0L
+        private set
+
+    @Synchronized
+    fun pushMicrovolts(samplesUv: List<Int>) {
+        if (samplesUv.isEmpty()) return
+        for (uv in samplesUv) {
+            buffer[writeIdx] = uv / 1000f
+            writeIdx = (writeIdx + 1) % capacity
+        }
+        generation++
+    }
+
+    /** Copies the ring buffer contents into [dest] and returns the current write cursor index. */
+    @Synchronized
+    fun snapshot(dest: FloatArray): Int {
+        val len = minOf(dest.size, capacity)
+        System.arraycopy(buffer, 0, dest, 0, len)
+        return writeIdx % len
+    }
+
+    @Synchronized
+    fun clear() {
+        buffer.fill(0f)
+        writeIdx = 0
+        generation++
+    }
+}
 
 /** Signed ESP32 encounter reassembled from 0xFFE7 indications (CBOR + trailing sig64). */
 data class RelayedEsp32Record(
@@ -219,6 +256,10 @@ class DualBleGattManager @Inject constructor(
             return DecodedLiveVitalsPacket(spo2, hr, tempRaw, sqi, espSbp, espDbp, bpSrc)
         }
 
+        /** Maps raw 0xFFE4 tempC*10 to °C, or null when sensor is absent (0). */
+        fun decodeBodyTempC(tempRawX10: Int): Double? =
+            if (tempRawX10 > 0) (tempRawX10 / 10.0).coerceIn(30.0, 44.0) else null
+
         /** Parses Bluetooth SIG 0x2A35 / 0x2A36 IEEE-11073 16-bit SFLOAT blood pressure measurement. */
         fun decodeSigBloodPressure(bytes: ByteArray): BpMeasurement? {
             if (bytes.size < 7) return null
@@ -274,14 +315,18 @@ class DualBleGattManager @Inject constructor(
             return List(count) { i -> buf.getShort(2 + i * 2).toInt() }
         }
 
-        /** Unpacks 4-byte ESP32 0xFFEC EcgStatus packet: leads_off, ecg_hr, rhythm, ecg_sqi. */
+        /** Unpacks 4-byte ESP32 0xFFEC EcgStatus packet: leads_off, ecg_hr, rhythm+flags, ecg_sqi. */
         fun decodeEcgStatusPacket(bytes: ByteArray): EcgStatus? {
             if (bytes.size < 4) return null
+            val rawRhythm = bytes[2].toInt() and 0xFF
             return EcgStatus(
                 leadsOff = (bytes[0].toInt() and 0xFF) != 0,
                 ecgHrBpm = bytes[1].toInt() and 0xFF,
-                rhythm = bytes[2].toInt() and 0xFF,
-                sqi = bytes[3].toInt() and 0xFF
+                rhythm = rawRhythm and 0x03,
+                sqi = bytes[3].toInt() and 0xFF,
+                settling = (rawRhythm and 0x04) != 0,
+                clipped = (rawRhythm and 0x08) != 0,
+                leadInverted = (rawRhythm and 0x10) != 0
             )
         }
 
@@ -376,8 +421,8 @@ class DualBleGattManager @Inject constructor(
     private val _bpMeasurement = MutableStateFlow<BpMeasurement?>(null)
     val bpMeasurement: StateFlow<BpMeasurement?> = _bpMeasurement.asStateFlow()
 
-    private val _ecgSamples = MutableStateFlow<List<Int>>(emptyList())
-    val ecgSamples: StateFlow<List<Int>> = _ecgSamples.asStateFlow()
+    /** Pre-allocated 4.0 s @ 250 Hz ring buffer (mV), read by Canvas outside Compose state. */
+    val ecgRingBuffer = EcgRingBuffer(capacity = 1000)
 
     private val _ecgStatus = MutableStateFlow<EcgStatus?>(null)
     val ecgStatus: StateFlow<EcgStatus?> = _ecgStatus.asStateFlow()
@@ -1209,10 +1254,7 @@ class DualBleGattManager @Inject constructor(
             UUID_ESP32_ECG_STREAM -> {
                 val chunk = decodeEcgStreamPacket(bytes)
                 if (chunk.isNotEmpty()) {
-                    _ecgSamples.update { prev ->
-                        val combined = prev + chunk
-                        if (combined.size > 120) combined.takeLast(120) else combined
-                    }
+                    ecgRingBuffer.pushMicrovolts(chunk)
                 }
             }
             UUID_ESP32_ECG_STATUS -> {
@@ -1300,11 +1342,7 @@ class DualBleGattManager @Inject constructor(
         }
 
         val activeBp = directBpMeasurement ?: esp32BpMeasurement
-        val resolvedTempC = if (pkt.tempRawX10 > 0) {
-            (pkt.tempRawX10 / 10.0).coerceIn(30.0, 44.0)
-        } else {
-            _liveVitals.value?.bodyTempC ?: 36.8
-        }
+        val resolvedTempC = decodeBodyTempC(pkt.tempRawX10) ?: 0.0
 
         return VitalsFrame(
             spo2Pct = pkt.spo2Pct.coerceIn(0, 100),

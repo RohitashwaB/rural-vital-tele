@@ -22,7 +22,7 @@ router.post(
 
 router.post(
   '/devices',
-  checkAuth('ADMIN'),
+  checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
   validateRequest(enrollDeviceValidation),
   deviceController.enrollDevice,
 );

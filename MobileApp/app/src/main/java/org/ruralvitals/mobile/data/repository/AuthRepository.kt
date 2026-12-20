@@ -1,5 +1,9 @@
 package org.ruralvitals.mobile.data.repository
 
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.ruralvitals.mobile.data.local.AppDatabase
+import org.ruralvitals.mobile.data.local.CachedRulesetEntity
 import org.ruralvitals.mobile.data.remote.EnrollDeviceRequest
 import org.ruralvitals.mobile.data.remote.LoginRequest
 import org.ruralvitals.mobile.data.remote.LogoutRequest
@@ -19,6 +23,8 @@ sealed interface AuthOutcome {
 @Singleton
 class AuthRepository @Inject constructor(
     private val api: RuralVitalsApi,
+    private val db: AppDatabase,
+    private val json: Json,
     private val tokenStore: SessionTokenStore,
     private val deviceSigner: AndroidKeystoreDeviceSigner
 ) {
@@ -75,10 +81,26 @@ class AuthRepository @Inject constructor(
         )
         tokenStore.saveSession(session)
 
-        // Ensure EC P-256 hardware keypair exists and auto-enroll device if facility is known
+        // Ensure EC P-256 hardware keypair exists, enroll device, and cache active ruleset
         ensureDeviceEnrolled(session)
+        cacheActiveRuleset()
 
         return AuthOutcome.Authenticated(tokenStore.getCurrentSession() ?: session)
+    }
+
+    private suspend fun cacheActiveRuleset() {
+        runCatching {
+            val res = api.getRuleset()
+            val ruleset = res.takeIf { it.isSuccessful }?.body()?.data ?: return
+            db.rulesetDao().upsert(
+                CachedRulesetEntity(
+                    versionTag = ruleset.versionTag,
+                    rulesetJson = json.encodeToString(ruleset),
+                    sha256Digest = ruleset.sha256Digest,
+                    cachedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     private suspend fun ensureDeviceEnrolled(session: UserSession) {

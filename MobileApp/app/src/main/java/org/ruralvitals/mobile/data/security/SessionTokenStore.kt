@@ -13,11 +13,13 @@ import javax.inject.Singleton
 
 enum class ClinicalRole {
     CAREGIVER,
-    DOCTOR;
+    DOCTOR,
+    PATIENT;
 
     companion object {
         fun fromBackend(raw: String?): ClinicalRole = when (raw?.uppercase()) {
             "DOCTOR", "PHYSICIAN", "MEDICAL_OFFICER" -> DOCTOR
+            "PATIENT" -> PATIENT
             else -> CAREGIVER
         }
     }
@@ -56,6 +58,9 @@ class SessionTokenStore @Inject constructor(
         private const val KEY_BMDC = "bmdc_reg_no"
         private const val KEY_AUTH_TS = "last_auth_ts"
         private const val KEY_DEVICE_ID = "enrolled_device_id"
+        private const val KEY_SAVED_IDENTIFIER = "saved_identifier"
+        private const val KEY_SAVED_PASSWORD = "saved_password"
+        private const val KEY_REMEMBER_CREDS = "remember_creds"
     }
 
     private val prefs: SharedPreferences = runCatching {
@@ -123,12 +128,43 @@ class SessionTokenStore @Inject constructor(
         _sessionFlow.value = readSessionFromPrefs()
     }
 
+    fun saveCredentials(identifier: String, password: String) {
+        prefs.edit()
+            .putString(KEY_SAVED_IDENTIFIER, identifier.trim())
+            .putString(KEY_SAVED_PASSWORD, password)
+            .putBoolean(KEY_REMEMBER_CREDS, true)
+            .apply()
+    }
+
+    fun getSavedCredentials(): Pair<String, String>? {
+        if (!prefs.getBoolean(KEY_REMEMBER_CREDS, true)) return null
+        val id = prefs.getString(KEY_SAVED_IDENTIFIER, null)?.takeIf { it.isNotBlank() } ?: return null
+        val pw = prefs.getString(KEY_SAVED_PASSWORD, null)?.takeIf { it.isNotBlank() } ?: return null
+        return id to pw
+    }
+
+    fun clearSavedCredentials() {
+        prefs.edit()
+            .remove(KEY_SAVED_IDENTIFIER)
+            .remove(KEY_SAVED_PASSWORD)
+            .putBoolean(KEY_REMEMBER_CREDS, false)
+            .apply()
+    }
+
     fun clearSession() {
         val preservedDeviceId = getEnrolledDeviceId()
+        val preservedCreds = getSavedCredentials()
+        val preservedRemember = prefs.getBoolean(KEY_REMEMBER_CREDS, true)
         prefs.edit().clear().apply()
+        val editor = prefs.edit().putBoolean(KEY_REMEMBER_CREDS, preservedRemember)
         if (!preservedDeviceId.isNullOrBlank()) {
-            prefs.edit().putString(KEY_DEVICE_ID, preservedDeviceId).apply()
+            editor.putString(KEY_DEVICE_ID, preservedDeviceId)
         }
+        if (preservedCreds != null) {
+            editor.putString(KEY_SAVED_IDENTIFIER, preservedCreds.first)
+            editor.putString(KEY_SAVED_PASSWORD, preservedCreds.second)
+        }
+        editor.apply()
         _sessionFlow.value = null
     }
 

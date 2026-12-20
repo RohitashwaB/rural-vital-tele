@@ -267,50 +267,20 @@ class ClinicalOrdersStore @Inject constructor(
         prefs.edit().putString("prescriptions_json", json.encodeToString(PrescriptionListWrapper(updated))).apply()
     }
 
-    fun generateSamplePrescription(
-        vitalsSummary: String = "SpO2 97% | HR 78 bpm | BP 120/78 mmHg | Temp 37.2°C | RR 16/min (NEWS2: 0)",
-        triageTier: String = "GREEN"
-    ): SavedPrescription {
-        val profile = _patientProfile.value
-        val sampleIndex = _prescriptions.value.size + 1
-        val sampleTemplates = listOf(
-            Triple(
-                "1) Tab. Paracetamol 500mg\n2) Cap. Amoxicillin 500mg\n3) Oral Rehydration Salts (ORS)",
-                "1) 1 tab every 6 hours after meals for 3 days (if fever > 38°C)\n2) 1 cap 3 times daily for 5 days\n3) 1 sachet dissolved in 500ml clean water after loose motion",
-                "Drink plenty of clean boiled water, rest for 48 hours, and return immediately to Upazila Health Complex if breathing difficulty or high fever develops."
-            ),
-            Triple(
-                "1) Tab. Azithromycin 500mg\n2) Tab. Cetirizine 10mg\n3) Tab. Omeprazole 20mg",
-                "1) 1 tab once daily for 3 days\n2) 1 tab at bedtime for 5 days\n3) 1 cap 30 mins before breakfast for 7 days",
-                "Complete full 3-day antibiotic course. Follow up at Union Sub-Center or via Tele-Triage in 3 days."
-            ),
-            Triple(
-                "1) Tab. Amlodipine 5mg\n2) Tab. Losartan Potassium 50mg\n3) Low-Sodium Diet Plan",
-                "1) 1 tab once daily in the morning\n2) 1 tab once daily at night\n3) Restrict added table salt; walk 30 mins daily",
-                "Monitor blood pressure twice weekly at local Community Clinic. Contact on-duty physician if BP exceeds 160/100 mmHg."
-            )
-        )
-        val (drugs, sig, notes) = sampleTemplates[(sampleIndex - 1) % sampleTemplates.size]
-        val assignedDoc = _doctors.value.firstOrNull { it.doctorId == "DOC-101" }
-            ?: DoctorDirectoryEntry("DOC-101", "Dr. A. Rahman", "General Medicine", "Upazila Health Complex", true)
+    fun nextDefaultPatientLabel(): String {
+        val next = prefs.getInt("default_patient_seq", 0) + 1
+        prefs.edit().putInt("default_patient_seq", next).apply()
+        return "Patient #${next.toString().padStart(3, '0')}"
+    }
 
-        val rx = SavedPrescription(
-            encounterId = "RX-DEMO-${UUID.randomUUID().toString().take(8).uppercase()}",
-            patientId = profile?.patientId ?: "PT-${(1000..9999).random()}",
-            patientName = profile?.fullName ?: "Rahim Uddin (Registered Patient)",
-            patientAgeGender = profile?.let { "${it.age} yrs / ${it.gender}" } ?: "34 yrs / Male",
-            patientPhone = profile?.phoneNumber ?: "+8801712000000",
-            patientAddress = profile?.formattedAddress() ?: "Fatehpur, Hathazari, Chattogram",
-            doctorId = assignedDoc.doctorId,
-            doctorName = assignedDoc.fullName,
-            drugAndStrength = drugs,
-            dosageSig = sig,
-            clinicalNotes = notes,
-            triageTier = triageTier,
-            vitalsSummary = vitalsSummary
-        )
-        savePrescription(rx)
-        return rx
+    fun upsertRemotePrescriptions(remote: List<SavedPrescription>) {
+        if (remote.isEmpty()) return
+        val existingIds = _prescriptions.value.map { it.prescriptionId }.toSet()
+        val newItems = remote.filterNot { it.prescriptionId in existingIds }
+        if (newItems.isEmpty()) return
+        val updated = (newItems + _prescriptions.value).sortedByDescending { it.issuedAtIso }
+        _prescriptions.value = updated
+        prefs.edit().putString("prescriptions_json", json.encodeToString(PrescriptionListWrapper(updated))).apply()
     }
 
     fun savePatientProfile(profile: PatientRegistrationProfile) {

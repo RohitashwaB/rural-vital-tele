@@ -11,9 +11,7 @@ export const prisma =
     log: config.isProduction ? ['warn', 'error'] : ['warn', 'error'],
   });
 
-if (!config.isProduction) {
-  globalForPrisma.prisma = prisma;
-}
+globalForPrisma.prisma = prisma;
 
 export async function connectPrisma(): Promise<void> {
   await prisma.$connect();

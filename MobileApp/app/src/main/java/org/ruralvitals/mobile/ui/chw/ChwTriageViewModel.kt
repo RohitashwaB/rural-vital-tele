@@ -68,8 +68,8 @@ data class ChwTriageUiState(
         consciousnessAcvpu = "A"
     ),
     val liveEvaluation: TriageEvaluation,
-    val ecgSamples: List<Int> = emptyList(),
     val ecgStatus: EcgStatus? = null,
+    val isSimulatedVitals: Boolean = false,
     val glucoseMgDl: Int? = null,
     val pendingOutboxCount: Int = 0,
     val quarantinedCount: Int = 0,
@@ -108,6 +108,10 @@ class ChwTriageViewModel @Inject constructor(
     )
 
     private var manualBpOverridden: Boolean = false
+    private var lastFrameInjectedSim: Boolean = false
+    private var hrFromEcg: Boolean = false
+
+    val ecgRingBuffer get() = bleManager.ecgRingBuffer
 
     private val _uiState = MutableStateFlow(
         ChwTriageUiState(
@@ -149,9 +153,11 @@ class ChwTriageViewModel @Inject constructor(
         viewModelScope.launch {
             bleManager.liveVitals.collectLatest { frame ->
                 if (frame != null) {
+                    val isSim = lastFrameInjectedSim || frame.bpSource.startsWith("BLE_SIM_")
+                    lastFrameInjectedSim = false
                     val hasBleBp = frame.systolicBpMmHg > 0 && frame.diastolicBpMmHg > 0
                     val merged = if (hasBleBp) {
-                        manualBpOverridden = false
+                        if (!isSim) manualBpOverridden = false
                         frame
                     } else {
                         val prev = _uiState.value.vitals
@@ -161,6 +167,7 @@ class ChwTriageViewModel @Inject constructor(
                             bpSource = if (prev.bpSource == "MANUAL_ENTRY") frame.bpSource else prev.bpSource
                         )
                     }
+                    _uiState.update { it.copy(isSimulatedVitals = isSim) }
                     updateVitals(merged)
                 }
             }
@@ -181,13 +188,21 @@ class ChwTriageViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            bleManager.ecgSamples.collectLatest { samples ->
-                _uiState.update { it.copy(ecgSamples = samples) }
-            }
-        }
-        viewModelScope.launch {
             bleManager.ecgStatus.collectLatest { st ->
+                val prevSt = _uiState.value.ecgStatus
                 _uiState.update { it.copy(ecgStatus = st) }
+                val curr = _uiState.value
+                if (st != null && !curr.isSimulatedVitals && curr.esp32State == BleLinkState.READY) {
+                    if (!st.leadsOff && !st.settling && st.ecgHrBpm in 30..220) {
+                        hrFromEcg = true
+                        updateVitals(curr.vitals.copy(heartRateBpm = st.ecgHrBpm))
+                    } else if ((st.leadsOff || st.settling) &&
+                        (hrFromEcg || (prevSt != null && !prevSt.leadsOff && !prevSt.settling))
+                    ) {
+                        hrFromEcg = false
+                        updateVitals(curr.vitals.copy(heartRateBpm = 0))
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -226,7 +241,7 @@ class ChwTriageViewModel @Inject constructor(
     fun reconnectEsp32() {
         val fallback = _uiState.value.esp32MacInput.trim()
         if (!bleManager.reconnectEsp32(fallback)) {
-            _uiState.update { it.copy(statusBanner = "No ESP32 MAC configured ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â tap Pair BLE") }
+            _uiState.update { it.copy(statusBanner = "No ESP32 MAC configured — tap Pair BLE") }
         }
     }
 
@@ -270,6 +285,8 @@ class ChwTriageViewModel @Inject constructor(
             )
         }
         manualBpOverridden = true
+        lastFrameInjectedSim = true
+        _uiState.update { it.copy(isSimulatedVitals = true) }
         bleManager.injectSimulatedFrame(frame)
         if (criticalRed) {
             updateNews2Inputs(_uiState.value.news2Inputs.copy(respiratoryRateBpm = 26, supplementalOxygen = true))
@@ -396,7 +413,7 @@ class ChwTriageViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 boundCardUid = uid,
-                statusBanner = "NFC card detected ($uid) ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ ${event.payloadBytes.size}B NDEF read"
+                statusBanner = "NFC card detected ($uid) • ${event.payloadBytes.size}B NDEF read"
             )
         }
         lookupPatientByCardUid()
@@ -404,12 +421,15 @@ class ChwTriageViewModel @Inject constructor(
 
     fun updateSpo2(delta: Int) {
         val v = _uiState.value.vitals
+        _uiState.update { it.copy(isSimulatedVitals = true) }
         updateVitals(v.copy(spo2Pct = (v.spo2Pct + delta).coerceIn(50, 100), measuredAt = Instant.now().toString()))
     }
 
     fun updateHeartRate(delta: Int) {
         val v = _uiState.value.vitals
-        updateVitals(v.copy(heartRateBpm = (v.heartRateBpm + delta).coerceIn(25, 240), measuredAt = Instant.now().toString()))
+        val base = if (v.heartRateBpm > 0) v.heartRateBpm else 76
+        _uiState.update { it.copy(isSimulatedVitals = true) }
+        updateVitals(v.copy(heartRateBpm = (base + delta).coerceIn(25, 240), measuredAt = Instant.now().toString()))
     }
 
     fun updateSystolicBp(delta: Int) {
@@ -426,7 +446,9 @@ class ChwTriageViewModel @Inject constructor(
 
     fun updateBodyTemp(delta: Double) {
         val v = _uiState.value.vitals
-        val rounded = kotlin.math.round((v.bodyTempC + delta).coerceIn(32.0, 43.0) * 10.0) / 10.0
+        val base = if (v.bodyTempC > 0.0) v.bodyTempC else 36.8
+        _uiState.update { it.copy(isSimulatedVitals = true) }
+        val rounded = kotlin.math.round((base + delta).coerceIn(32.0, 43.0) * 10.0) / 10.0
         updateVitals(v.copy(bodyTempC = rounded, measuredAt = Instant.now().toString()))
     }
 
@@ -459,12 +481,19 @@ class ChwTriageViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, statusBanner = null, lastCardWriteStatus = null) }
+            val hasExplicitPatient = !current.patientId.isNullOrBlank()
+            val resolvedPatientId = current.patientId ?: java.util.UUID.randomUUID().toString()
+            val resolvedPatientName = if (hasExplicitPatient) {
+                current.walkInFullName ?: current.patientName
+            } else {
+                ordersStore.nextDefaultPatientLabel()
+            }
             val result = outboxRepository.recordAndEnqueueEncounter(
-                patientId = current.patientId,
+                patientId = resolvedPatientId,
                 cardId = current.boundCardUid.takeIf { it.isNotBlank() },
                 vitals = current.vitals,
                 inputs = current.news2Inputs,
-                patientName = current.walkInFullName,
+                patientName = resolvedPatientName,
                 patientPhone = current.walkInPhone,
                 patientSex = current.walkInSex
             )
@@ -476,8 +505,8 @@ class ChwTriageViewModel @Inject constructor(
             ordersStore.saveEncounterRouting(
                 EncounterRoutingRecord(
                     encounterId = result.entity.encounterId,
-                    patientId = current.patientId ?: "WALK-IN",
-                    patientName = current.patientName,
+                    patientId = resolvedPatientId,
+                    patientName = resolvedPatientName,
                     routedDoctorId = routedDocId,
                     routedDoctorName = routedDocName,
                     routedSpecialty = routedSpec
@@ -486,7 +515,7 @@ class ChwTriageViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isSubmitting = false,
-                    statusBanner = "Signed & routed to $routedDocName [$routedDocId] ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ ${result.evaluation.tier.name} (${result.entity.encounterId.take(8)})"
+                    statusBanner = "Signed ($resolvedPatientName) & routed to $routedDocName [$routedDocId] • ${result.evaluation.tier.name} (${result.entity.encounterId.take(8)})"
                 )
             }
         }
@@ -577,7 +606,7 @@ class ChwTriageViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isSyncing = false,
-                    statusBanner = "Requeued $requeued ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢ $summary"
+                    statusBanner = "Requeued $requeued • $summary"
                 )
             }
         }

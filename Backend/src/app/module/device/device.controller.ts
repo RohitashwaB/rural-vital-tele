@@ -1,9 +1,20 @@
 import type { Request, Response } from 'express';
+import { requireUser } from '../../middleware/checkAuth';
+import { AppError } from '../../utils/AppError';
 import { catchAsync } from '../../utils/catchAsync';
 import { sendResponse } from '../../utils/sendResponse';
 import * as deviceService from './device.service';
 
 export const enrollDevice = catchAsync(async (req: Request, res: Response) => {
+  const actor = requireUser(req);
+  if (actor.role !== 'ADMIN') {
+    if (!actor.facilityId || req.body.assigned_facility_id !== actor.facilityId) {
+      throw new AppError(403, 'You may only enroll devices for your own facility');
+    }
+    if (actor.role === 'CAREGIVER' && req.body.assigned_chw_id && req.body.assigned_chw_id !== actor.userId) {
+      throw new AppError(403, 'Caregivers may only enroll devices for their own account');
+    }
+  }
   const device = await deviceService.enrollDevice(req.body);
   sendResponse(res, { statusCode: 201, message: 'Edge device enrolled', data: device });
 });

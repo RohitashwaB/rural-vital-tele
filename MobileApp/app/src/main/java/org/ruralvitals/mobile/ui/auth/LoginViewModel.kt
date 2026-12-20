@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.ruralvitals.mobile.data.repository.AuthOutcome
 import org.ruralvitals.mobile.data.config.ServerConfigStore
+import org.ruralvitals.mobile.data.repository.AuthOutcome
 import org.ruralvitals.mobile.data.repository.AuthRepository
 import org.ruralvitals.mobile.data.security.ClinicalRole
 import org.ruralvitals.mobile.data.security.SessionTokenStore
@@ -19,6 +19,8 @@ import javax.inject.Inject
 data class LoginUiState(
     val identifier: String = "",
     val password: String = "",
+    val rememberCredentials: Boolean = true,
+    val savedSession: UserSession? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val authenticatedSession: UserSession? = null
@@ -31,7 +33,19 @@ class LoginViewModel @Inject constructor(
     val serverConfigStore: ServerConfigStore
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(LoginUiState())
+    private val _uiState = MutableStateFlow(
+        run {
+            val savedCreds = tokenStore.getSavedCredentials()
+            val cachedSession = authRepository.getCachedValidSession()
+                ?.takeIf { it.accessToken != "offline-local-session" }
+            LoginUiState(
+                identifier = savedCreds?.first.orEmpty(),
+                password = savedCreds?.second.orEmpty(),
+                rememberCredentials = true,
+                savedSession = cachedSession
+            )
+        }
+    )
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
     fun onIdentifierChanged(value: String) {
@@ -42,62 +56,90 @@ class LoginViewModel @Inject constructor(
         _uiState.update { it.copy(password = value, errorMessage = null) }
     }
 
-        fun launchRoleWorkspace(role: ClinicalRole) {
-        val (autoUser, autoPass) = when (role) {
-            ClinicalRole.CAREGIVER -> "chw.hasina" to "change_me_seed_chw_password"
-            ClinicalRole.DOCTOR -> "dr.rahman" to "change_me_seed_doctor_password"
+    fun onRememberCredentialsChanged(enabled: Boolean) {
+        _uiState.update { it.copy(rememberCredentials = enabled) }
+        if (!enabled) {
+            tokenStore.clearSavedCredentials()
         }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val outcome = authRepository.login(autoUser, autoPass)) {
-                is AuthOutcome.Authenticated -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            authenticatedSession = outcome.session,
-                            errorMessage = null
-                        )
-                    }
-                }
-                is AuthOutcome.Error -> {
-                    val fallbackSession = when (role) {
-                        ClinicalRole.CAREGIVER -> UserSession(
-                            userId = "chw-local-01",
-                            username = "chw.hasina",
-                            fullName = "Hasina Begum (CHW)",
-                            role = ClinicalRole.CAREGIVER,
-                            facilityId = "fac-community-01",
-                            facilityName = "Char Rajibpur Village Community Clinic",
-                            bmdcRegNo = null,
-                            accessToken = "offline-local-session",
-                            refreshToken = "",
-                            lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                            enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-                        )
-                        ClinicalRole.DOCTOR -> UserSession(
-                            userId = "doc-local-01",
-                            username = "dr.rahman",
-                            fullName = "A. Rahman",
-                            role = ClinicalRole.DOCTOR,
-                            facilityId = "fac-upazila-01",
-                            facilityName = "Char Rajibpur Upazila Health Complex",
-                            bmdcRegNo = "BMDC-A-54321",
-                            accessToken = "offline-local-session",
-                            refreshToken = "",
-                            lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                            enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-                        )
-                    }
-                    tokenStore.saveSession(fallbackSession)
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            authenticatedSession = fallbackSession,
-                            errorMessage = null
-                        )
-                    }
-                }
-            }
+    }
+
+    fun quickFillChwUsername() {
+        _uiState.update { it.copy(identifier = "chw.hasina", errorMessage = null) }
+    }
+
+    fun continueSavedSession() {
+        val saved = _uiState.value.savedSession ?: return
+        _uiState.update { it.copy(authenticatedSession = saved, errorMessage = null) }
+    }
+
+    fun forgetSavedLogin() {
+        tokenStore.clearSavedCredentials()
+        tokenStore.clearSession()
+        _uiState.update {
+            it.copy(
+                identifier = "",
+                password = "",
+                rememberCredentials = false,
+                savedSession = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun launchRoleWorkspace(role: ClinicalRole) {
+        val cached = _uiState.value.savedSession
+        if (cached != null && cached.role == role) {
+            _uiState.update { it.copy(authenticatedSession = cached, errorMessage = null) }
+            return
+        }
+        val fallbackSession = when (role) {
+            ClinicalRole.CAREGIVER -> UserSession(
+                userId = "chw-local-01",
+                username = "chw.local",
+                fullName = "CHW (Offline)",
+                role = ClinicalRole.CAREGIVER,
+                facilityId = null,
+                facilityName = "Offline Community Clinic",
+                bmdcRegNo = null,
+                accessToken = "offline-local-session",
+                refreshToken = "",
+                lastAuthenticatedAtMillis = System.currentTimeMillis(),
+                enrolledDeviceId = tokenStore.getEnrolledDeviceId()
+            )
+            ClinicalRole.DOCTOR -> UserSession(
+                userId = "doc-local-01",
+                username = "doc.local",
+                fullName = "Doctor (Offline)",
+                role = ClinicalRole.DOCTOR,
+                facilityId = null,
+                facilityName = "Offline Referral Desk",
+                bmdcRegNo = null,
+                accessToken = "offline-local-session",
+                refreshToken = "",
+                lastAuthenticatedAtMillis = System.currentTimeMillis(),
+                enrolledDeviceId = tokenStore.getEnrolledDeviceId()
+            )
+            ClinicalRole.PATIENT -> UserSession(
+                userId = "patient-local-01",
+                username = "patient.local",
+                fullName = "Patient Health Record",
+                role = ClinicalRole.PATIENT,
+                facilityId = null,
+                facilityName = null,
+                bmdcRegNo = null,
+                accessToken = "offline-local-session",
+                refreshToken = "",
+                lastAuthenticatedAtMillis = System.currentTimeMillis(),
+                enrolledDeviceId = tokenStore.getEnrolledDeviceId()
+            )
+        }
+        tokenStore.saveSession(fallbackSession)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                authenticatedSession = fallbackSession,
+                errorMessage = null
+            )
         }
     }
 
@@ -109,9 +151,15 @@ class LoginViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             when (val outcome = authRepository.login(current.identifier, current.password)) {
                 is AuthOutcome.Authenticated -> {
+                    if (current.rememberCredentials) {
+                        tokenStore.saveCredentials(current.identifier, current.password)
+                    } else {
+                        tokenStore.clearSavedCredentials()
+                    }
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            savedSession = outcome.session,
                             authenticatedSession = outcome.session,
                             errorMessage = null
                         )

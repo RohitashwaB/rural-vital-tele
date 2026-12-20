@@ -123,7 +123,7 @@ class DoctorWorkbenchViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            db.encounterDao().observeUnsynced().collectLatest { entities ->
+            db.encounterDao().observeAll().collectLatest { entities ->
                 val decodedMap = mutableMapOf<String, CanonicalEncounterCbor>()
                 val routingMap = ordersStore.routings.value
                 localCache = entities.map { enc ->
@@ -253,47 +253,12 @@ class DoctorWorkbenchViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
 
-            suspend fun ensureLiveDoctorToken(): Boolean {
-                val existing = tokenStore.getAccessToken()
-                if (!existing.isNullOrBlank() && existing != "offline-local-session") return true
-                val loginRes = runCatching {
-                    api.login(
-                        LoginRequest(
-                            identifier = "dr.rahman",
-                            username = "dr.rahman",
-                            password = "change_me_seed_doctor_password"
-                        )
-                    )
-                }.getOrNull()
-                val loginBody = loginRes?.takeIf { it.isSuccessful }?.body()?.data ?: return false
-                val token = loginBody.accessToken.ifBlank { loginBody.access_token.orEmpty() }
-                if (token.isBlank()) return false
-                val u = loginBody.user
-                tokenStore.saveSession(
-                    UserSession(
-                        userId = u?.userId ?: "doc-local-01",
-                        username = u?.username ?: "dr.rahman",
-                        fullName = u?.fullName ?: "Dr. A. Rahman",
-                        role = ClinicalRole.DOCTOR,
-                        facilityId = u?.facilityId,
-                        facilityName = u?.facilityName,
-                        bmdcRegNo = tokenStore.getCurrentSession()?.bmdcRegNo ?: "BMDC-A-54321",
-                        accessToken = token,
-                        refreshToken = loginBody.refreshToken.ifBlank { loginBody.refresh_token.orEmpty() },
-                        lastAuthenticatedAtMillis = System.currentTimeMillis(),
-                        enrolledDeviceId = tokenStore.getEnrolledDeviceId()
-                    )
-                )
-                return true
-            }
-
-            ensureLiveDoctorToken()
-            var response = runCatching { api.listReferrals(status = null) }.getOrNull()
-            if (response?.code() == 401) {
-                tokenStore.clearSession()
-                if (ensureLiveDoctorToken()) {
-                    response = runCatching { api.listReferrals(status = null) }.getOrNull()
-                }
+            val existing = tokenStore.getAccessToken()
+            val hasLiveToken = !existing.isNullOrBlank() && existing != "offline-local-session"
+            val response = if (hasLiveToken) {
+                runCatching { api.listReferrals(status = null) }.getOrNull()
+            } else {
+                null
             }
 
             val fetched = response
@@ -304,7 +269,9 @@ class DoctorWorkbenchViewModel @Inject constructor(
                 .orEmpty()
 
             val errorBanner = when {
+                !hasLiveToken -> "Sign in with doctor credentials to load remote referrals"
                 response == null -> "Offline: unable to reach backend for referrals"
+                response.code() == 401 -> "Session expired — please sign in again"
                 !response.isSuccessful -> "Referral sync failed (HTTP ${response.code()})"
                 else -> null
             }

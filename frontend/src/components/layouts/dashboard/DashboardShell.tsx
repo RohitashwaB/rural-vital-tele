@@ -29,12 +29,13 @@ export function DashboardShell({ children, navItems, userName, userRole, facilit
   const doctorNavItems = navItems.filter((item) => item.roles.includes('DOCTOR'));
   const adminNavItems = navItems.filter((item) => item.roles.includes('ADMIN'));
 
-  // WebSocket connection for RED alerts
+  // WebSocket connection for RED alerts (optional; falls back to 10s polling on serverless)
+  const wsEnabled = Boolean(process.env['NEXT_PUBLIC_WS_URL']);
   useRedAlertSocket({
     facilityId,
     onRedAlert: () => setWsStatus('connected'),
     onQueueUpdate: () => {},
-    enabled: true,
+    enabled: wsEnabled,
   });
 
   return (
@@ -58,7 +59,9 @@ export function DashboardShell({ children, navItems, userName, userRole, facilit
                     {wsStatus === 'connected' ? 'Online' : wsStatus === 'reconnecting' ? 'Reconnecting' : 'Offline'}
                   </span>
                 </Badge>
-                <span className="font-mono text-mono-sm text-slate-500 tabular-nums">WS /ws/alerts/{facilityId.slice(0, 8)}</span>
+                <span className="font-mono text-mono-sm text-slate-500 tabular-nums">
+                  {wsEnabled ? `WS /ws/alerts/${facilityId.slice(0, 8)}` : 'Live Polling (10s)'}
+                </span>
               </div>
             </div>
           </div>

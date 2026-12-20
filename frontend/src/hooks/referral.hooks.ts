@@ -15,7 +15,7 @@ export function useReferralQueue(params?: {
   return useQuery({
     queryKey: ['referral-queue', params],
     queryFn: () => referralApi.listReferrals(params),
-    refetchInterval: 30000,
+    refetchInterval: 10000,
   });
 }
 

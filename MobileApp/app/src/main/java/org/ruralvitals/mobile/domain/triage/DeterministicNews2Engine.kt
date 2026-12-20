@@ -113,6 +113,7 @@ class DeterministicNews2Engine @Inject constructor() {
     }
 
     fun scoreHeartRate(hr: Int): Int = when {
+        hr <= 0 -> 0
         hr <= 40 -> 3
         hr in 41..50 -> 1
         hr in 51..90 -> 0
@@ -122,6 +123,7 @@ class DeterministicNews2Engine @Inject constructor() {
     }
 
     fun scoreTemperature(tempC: Double): Int = when {
+        tempC <= 0.0 -> 0
         tempC <= 35.0 -> 3
         tempC <= 36.0 -> 1
         tempC <= 38.0 -> 0

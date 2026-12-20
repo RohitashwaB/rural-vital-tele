@@ -1,6 +1,7 @@
 #include "system_contracts.h"
 #include "news2.h"
 #include "drivers/i2c_sensors.h"
+#include "drivers/oled_display.h"
 #include "drivers/pn532_nfc.h"
 #include "crypto/cbor_encoder.h"
 #include "crypto/ecdsa_signer.h"
@@ -124,6 +125,12 @@ static bool              g_enc_ready[RVT_ENC_SLOTS] = {false, false};
 static VitalsFrame_t g_last_vitals;
 static int16_t       g_last_glucose_mg_dl = -1;
 
+/* Real MAX30102 snapshot for truthful OLED display (never uses SIM defaults). */
+static bool    g_real_oxi_finger   = false;
+static int16_t g_real_oxi_hr_x10   = 0;
+static int16_t g_real_oxi_spo2_x10 = 0;
+static uint8_t g_real_oxi_sqi      = 0;
+
 /* Phone-supplied inputs (0xFFE5/0xFFEA/0xFFEB), applied at lock/CardWrite. */
 static RvtWireManualInputs_t g_pend_manual;
 static bool                  g_pend_manual_valid = false;
@@ -147,6 +154,50 @@ static bool              g_ecdsa_key_ready = false;
  * Sensor fault injection (scenario fault / manual fault clear).
  *--------------------------------------------------------------------------*/
 static bool g_cli_fault_active = false;
+
+static void rvt_oled_build_state(const VitalsFrame_t *v,
+                                 const rvt_ecg_status_t *est,
+                                 rvt_oled_state_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->ble_connected = rvt_gatt_is_connected();
+
+    if (est) {
+        switch (est->fsm_state) {
+        case RVT_ECG_STATE_LIVE:     out->ecg_state = RVT_OLED_ECG_LIVE;      break;
+        case RVT_ECG_STATE_SETTLING: out->ecg_state = RVT_OLED_ECG_SETTLING;  break;
+        default:                     out->ecg_state = RVT_OLED_ECG_LEADS_OFF; break;
+        }
+        out->ecg_clipped = est->clipped;
+        out->ecg_hr_bpm  = est->hr_bpm;
+    }
+
+    out->temp_detected = rvt_sensor_detected_temp();
+    out->temp_c_x10    = (out->temp_detected && v) ? v->body_temp_c_x10 : 0;
+
+    switch (rvt_sensor_oximeter_model()) {
+    case RVT_OXI_MAX30102: out->oxi_model = RVT_OLED_OXI_MAX30102; break;
+    case RVT_OXI_MAX30100: out->oxi_model = RVT_OLED_OXI_MAX30100; break;
+    case RVT_OXI_UNKNOWN:  out->oxi_model = RVT_OLED_OXI_UNKNOWN;  break;
+    default:               out->oxi_model = RVT_OLED_OXI_NONE;     break;
+    }
+    if (out->oxi_model == RVT_OLED_OXI_MAX30102) {
+        out->oxi_finger       = g_real_oxi_finger;
+        out->oxi_spo2_pct_x10 = g_real_oxi_spo2_x10;
+        out->oxi_hr_bpm_x10   = g_real_oxi_hr_x10;
+    }
+
+    if (!g_cli_fault_active && est && est->fsm_state != RVT_ECG_STATE_LEADS_OFF) {
+        out->sqi_valid = true;
+        out->sqi       = est->sqi;
+    } else if (!g_cli_fault_active && out->oxi_model == RVT_OLED_OXI_MAX30102 && g_real_oxi_finger) {
+        out->sqi_valid = true;
+        out->sqi       = g_real_oxi_sqi;
+    } else {
+        out->sqi_valid = false;
+        out->sqi       = 0;
+    }
+}
 
 /*--------------------------------------------------------------------------
  * TriageTask handle for xTaskNotifyWait.
@@ -780,6 +831,12 @@ void app_main(void)
         }
     }
 
+    /* 2b. Non-blocking sensor bus & 1-Wire probe (DS3231, 0x57 oximeter, DS18B20). */
+    rvt_i2c_sensors_init();
+
+    /* 2c. Optional non-blocking 128x64 I2C OLED dashboard on shared I2C0 (0x3C/0x3D). */
+    rvt_oled_init();
+
     /* 3. UTC epoch base: DS3231 if detected, else default. */
     if (rvt_sensor_detected_rtc()) {
         ds3231_sample_t rtc;
@@ -956,10 +1013,9 @@ void rvt_sensor_task(void *pv)
             v.triggered_mask = n2.triggered_param_mask;
         }
 
-        rvt_ecg_set_fallback_hr((int16_t)(v.hr_bpm_x10 / 10));
         rvt_ecg_status_t ecg_st;
         rvt_ecg_get_status(&ecg_st);
-        if (!ecg_st.leads_off && ecg_st.hr_bpm > 30) {
+        if (ecg_st.fsm_state == RVT_ECG_STATE_LIVE && ecg_st.hr_bpm > 30) {
             v.hr_bpm_x10 = (int16_t)(ecg_st.hr_bpm * 10);
             rvt_news2_result_t n2_ecg = rvt_news2_score(
                 v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10), v.systolic_bp,
@@ -1025,16 +1081,20 @@ void rvt_sensor_task(void *pv)
             rvt_gatt_notify_live_vitals(&lv);
         }
 
-        /* Notify BLE with ECG status (0xFFEC, 1 Hz) + 5x 200ms ECG waveform frames (0xFFE9) */
+        /* Notify BLE with ECG status (0xFFEC, 1 Hz) + 250 Hz batched ECG frames (0xFFE9) */
         {
             static uint16_t s_ecg_seq = 0;
             rvt_ecg_status_t est;
             rvt_ecg_get_status(&est);
+            uint8_t rhythm_flags = (est.fsm_state == RVT_ECG_STATE_LIVE && est.sqi < 45) ? 2 : 0;
+            if (est.fsm_state == RVT_ECG_STATE_SETTLING) rhythm_flags |= 0x04;
+            if (est.clipped)       rhythm_flags |= 0x08;
+            if (est.lead_inverted) rhythm_flags |= 0x10;
             RvtWireEcgStatus_t ew = {
                 .leads_off = est.leads_off ? 1 : 0,
-                .ecg_hr    = (uint8_t)((est.hr_bpm > 0 && est.hr_bpm <= 255) ? est.hr_bpm : 0),
-                .rhythm    = (est.quality == 'A') ? 0 : ((est.quality == 'B') ? 2 : 0),
-                .ecg_sqi   = est.leads_off ? 0 : ((est.quality == 'A') ? 95 : 65),
+                .ecg_hr    = (uint8_t)((est.fsm_state == RVT_ECG_STATE_LIVE && est.hr_bpm > 0 && est.hr_bpm <= 255) ? est.hr_bpm : 0),
+                .rhythm    = rhythm_flags,
+                .ecg_sqi   = est.sqi,
             };
             rvt_gatt_notify_ecg_status(&ew);
 
@@ -1043,16 +1103,34 @@ void rvt_sensor_task(void *pv)
                 rvt_flush_ctx_nvs_if_dirty();
             }
 
-            for (int tick = 0; tick < 5; tick++) {
-                if (rvt_gatt_is_connected() && !rvt_gatt_record_busy() && !g_rec_prep_pending) {
-                    RvtWireEcgStream_t pkt;
-                    int16_t tmp_samples[20];
-                    pkt.seq = s_ecg_seq++;
-                    rvt_ecg_copy_latest(tmp_samples, 20);
-                    memcpy(pkt.samples, tmp_samples, sizeof(tmp_samples));
-                    rvt_gatt_notify_ecg_stream(&pkt);
+            /* 25 x 40 ms = 1000 ms; drains exact 20-sample batches (12.5 pkt/s = 250 sps).
+             * Refreshes the optional OLED dashboard at 4 Hz (every 250 ms) in this task
+             * so I2C0 transfers never collide with MAX30102 reads or the 250 Hz ECG timer. */
+            static int64_t s_last_oled_us = 0;
+            TickType_t tick_wake = xTaskGetTickCount();
+            for (int tick = 0; tick < 25; tick++) {
+                int16_t tmp_samples[20];
+                while (rvt_ecg_pop_batch(tmp_samples, 20)) {
+                    rvt_oled_push_ecg_samples(tmp_samples, 20);
+                    if (rvt_gatt_is_connected() && !rvt_gatt_record_busy() && !g_rec_prep_pending) {
+                        RvtWireEcgStream_t pkt;
+                        pkt.seq = s_ecg_seq++;
+                        memcpy(pkt.samples, tmp_samples, sizeof(tmp_samples));
+                        rvt_gatt_notify_ecg_stream(&pkt);
+                    }
                 }
-                vTaskDelay(pdMS_TO_TICKS(200));
+                if (rvt_oled_is_present()) {
+                    int64_t now_oled_us = esp_timer_get_time();
+                    if (now_oled_us - s_last_oled_us >= 250000LL) {
+                        s_last_oled_us = now_oled_us;
+                        rvt_ecg_status_t cur_est;
+                        rvt_ecg_get_status(&cur_est);
+                        rvt_oled_state_t ost;
+                        rvt_oled_build_state(&v, &cur_est, &ost);
+                        rvt_oled_refresh(&ost);
+                    }
+                }
+                vTaskDelayUntil(&tick_wake, pdMS_TO_TICKS(40));
             }
         }
     }
@@ -1274,9 +1352,29 @@ static void rvt_cli_selftest(void)
 {
     cli_println("-- selftest --");
     cli_println(rvt_sensor_detected_rtc()   ? "DS3231 RTC   : DETECTED" : "DS3231 RTC   : NOT DETECTED (SIM fallback)");
-    cli_println(rvt_sensor_detected_hr_spo2() ? "MAX30102   : DETECTED" : "MAX30102   : NOT DETECTED (SIM fallback)");
-    cli_println(rvt_sensor_detected_temp()    ? "DS18B20    : DETECTED" : "DS18B20    : NOT DETECTED (SIM fallback)");
-    cli_println(rvt_sensor_ad8232_leads_off() ? "AD8232     : LEADS OFF" : "AD8232     : leads OK");
+    {
+        char oxi_line[96];
+        snprintf(oxi_line, sizeof(oxi_line), "Oximeter 0x57: %s (model=%s)",
+                 rvt_sensor_detected_hr_spo2() ? "DETECTED" : "OFFLINE",
+                 rvt_sensor_oximeter_model_name());
+        cli_println(oxi_line);
+    }
+    cli_println(rvt_sensor_detected_temp()    ? "DS18B20      : DETECTED" : "DS18B20      : NOT DETECTED (fault/fallback)");
+    cli_println(rvt_sensor_ad8232_leads_off() ? "AD8232       : LEADS OFF" : "AD8232       : leads OK");
+    {
+        char oled_line[96];
+        if (rvt_oled_is_present()) {
+            snprintf(oled_line, sizeof(oled_line), "OLED 0x3C/3D : OK (addr=0x%02X)",
+                     rvt_oled_get_addr());
+        } else if (rvt_oled_get_lcd_hint_addr() != 0) {
+            snprintf(oled_line, sizeof(oled_line),
+                     "OLED 0x3C/3D : NOT DETECTED (PCF8574 LCD seen at 0x%02X)",
+                     rvt_oled_get_lcd_hint_addr());
+        } else {
+            snprintf(oled_line, sizeof(oled_line), "OLED 0x3C/3D : NOT DETECTED");
+        }
+        cli_println(oled_line);
+    }
     cli_println("self-test complete");
     cli_write("rvt> ");
 }
@@ -1644,17 +1742,43 @@ esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals)
         uint8_t real_sqi = 0;
         if (rvt_max30102_get_vitals(&real_hr_x10, &real_spo2_x10, &real_sqi, &finger) == ESP_OK) {
             sqi = real_sqi;
+            g_real_oxi_finger   = finger;
+            g_real_oxi_hr_x10   = real_hr_x10;
+            g_real_oxi_spo2_x10 = real_spo2_x10;
+            g_real_oxi_sqi      = real_sqi;
             if (finger && real_hr_x10 > 0) {
                 hr_x10 = real_hr_x10;
             }
             if (finger && real_spo2_x10 > 0) {
                 spo2_x10 = real_spo2_x10;
             }
+        } else {
+            g_real_oxi_finger   = false;
+            g_real_oxi_hr_x10   = 0;
+            g_real_oxi_spo2_x10 = 0;
+            g_real_oxi_sqi      = 0;
         }
+    } else {
+        g_real_oxi_finger   = false;
+        g_real_oxi_hr_x10   = 0;
+        g_real_oxi_spo2_x10 = 0;
+        g_real_oxi_sqi      = 0;
     }
     if (rvt_sensor_detected_temp()) {
+        static int16_t s_last_valid_temp_x10 = 0;
+        static uint8_t s_temp_miss_count = 0;
         int16_t t = rvt_ds18b20_read_temp_x10();
-        if (t != INT16_MIN) temp_x10 = t;
+        if (t != INT16_MIN) {
+            s_last_valid_temp_x10 = t;
+            s_temp_miss_count = 0;
+            temp_x10 = t;
+        } else {
+            if (s_temp_miss_count < 255) s_temp_miss_count++;
+            /* Hold last valid reading during async 750 ms conversion cycles (up to 5 s);
+             * emit 0 fault sentinel after sustained failure instead of fake 36.6 C. */
+            temp_x10 = (s_last_valid_temp_x10 > 0 && s_temp_miss_count <= 5)
+                ? s_last_valid_temp_x10 : 0;
+        }
     }
     if (rvt_sensor_ad8232_leads_off()) {
         sqi = (uint8_t)(sqi > 20 ? sqi - 20 : 0);

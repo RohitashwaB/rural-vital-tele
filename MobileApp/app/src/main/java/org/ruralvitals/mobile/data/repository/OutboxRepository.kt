@@ -91,13 +91,16 @@ class OutboxRepository @Inject constructor(
         val session = tokenStore.getCurrentSession()
         val encounterId = UUID.randomUUID().toString()
         val recordedAt = Instant.now().toString()
-        val resolvedPatientId = uuidOrNull(patientId) ?: "11111111-1111-4111-8111-111111111111"
+        val resolvedPatientId = uuidOrNull(patientId) ?: UUID.randomUUID().toString()
         val resolvedCardId = uuidOrNull(cardId)
         val resolvedDeviceId = uuidOrNull(session?.enrolledDeviceId)
             ?: UUID.nameUUIDFromBytes(deviceSigner.getHardwareSerial().toByteArray(Charsets.UTF_8)).toString()
-        val resolvedFacilityId = uuidOrNull(session?.facilityId) ?: "0926ebe6-6949-42bc-a893-7899ec09e794"
-        val resolvedChwId = uuidOrNull(session?.userId) ?: "92c581b5-027f-44dd-9d1c-970dde9c994b"
-        val activeRulesetId = uuidOrNull(getActiveRulesetId()) ?: "f4d990ae-53ca-4f18-9779-773dad0dd35c"
+        val resolvedFacilityId = uuidOrNull(session?.facilityId)
+        val resolvedChwId = uuidOrNull(session?.userId)
+        val activeRulesetId = uuidOrNull(getActiveRulesetId())
+            ?: uuidOrNull(
+                runCatching { api.getRuleset().body()?.data?.rulesetId }.getOrNull()
+            )
 
         val signed = cborSigner.encodeAndSign(
             encounterId = encounterId,

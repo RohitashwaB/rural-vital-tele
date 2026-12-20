@@ -54,7 +54,7 @@ export function LoginForm() {
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      facilityId: '',
+      facilityId: FALLBACK_FACILITIES[0]?.id ?? '',
     },
   });
 

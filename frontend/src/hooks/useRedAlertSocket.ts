@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getAccessToken } from '@/lib/apiClient';
 import type { ReferralSummary, WSAlertMessage } from '@/types';
 
-const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? 'ws://localhost:4000/ws';
+const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? '';
 
 interface UseRedAlertSocketOptions {
   facilityId: string;
@@ -23,7 +23,7 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
   const [lastMessage, setLastMessage] = useState<WSAlertMessage | null>(null);
 
   const connect = useCallback(() => {
-    if (!enabled || !facilityId) return;
+    if (!enabled || !facilityId || !WS_BASE) return;
 
     const token = getAccessToken() ?? '';
     const wsUrl = `${WS_BASE}/alerts/${facilityId}${token ? `?token=${token}` : ''}`;

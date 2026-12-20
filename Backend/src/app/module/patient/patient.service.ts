@@ -310,8 +310,8 @@ export async function listPatients(
   }
 
   let facilityScope: string | undefined;
-  if (actor.role === 'ADMIN') {
-    facilityScope = query.facility_id;
+  if (actor.role === 'ADMIN' || actor.role === 'PATIENT') {
+    facilityScope = actor.role === 'ADMIN' ? query.facility_id : undefined;
   } else {
     if (!actor.facilityId) throw new AppError(403, 'Staff account is not assigned to a facility');
     if (query.facility_id && query.facility_id !== actor.facilityId) {

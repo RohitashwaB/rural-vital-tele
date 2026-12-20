@@ -87,6 +87,9 @@ interface EncounterDaoRoom {
     @Query("SELECT * FROM encounter_outbox WHERE synced = 0 ORDER BY createdAtMillis DESC")
     fun observeUnsynced(): Flow<List<EncounterEntity>>
 
+    @Query("SELECT * FROM encounter_outbox ORDER BY createdAtMillis DESC")
+    fun observeAll(): Flow<List<EncounterEntity>>
+
     @Transaction
     suspend fun markSynced(encounterId: String, syncSeq: String?) {
         markSyncedOnly(encounterId)

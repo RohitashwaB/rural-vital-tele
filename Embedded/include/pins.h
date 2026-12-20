@@ -45,9 +45,9 @@
 
 /* ---- AD8232 ECG ---- */
 #define RVT_PIN_AD8232_OUT GPIO_NUM_34   /* ADC1 */
-#define RVT_PIN_AD8232_LO_PLUS GPIO_NUM_32
-#define RVT_PIN_AD8232_LO_MINUS GPIO_NUM_33
-/* AD8232 SDN tied to 3.3 V (always on) */
+#define RVT_PIN_AD8232_LO_PLUS GPIO_NUM_33
+#define RVT_PIN_AD8232_LO_MINUS GPIO_NUM_32
+/* AD8232 SDN unconnected (pulled up on module for normal active mode) */
 
 /* ---- MAX30102 INT (GPIO ISR -> vTaskNotifyGiveFromISR) ---- */
 #define RVT_PIN_MAX30102_INT GPIO_NUM_15

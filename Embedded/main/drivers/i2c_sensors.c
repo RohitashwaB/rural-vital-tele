@@ -1,11 +1,9 @@
 #include "drivers/i2c_sensors.h"
+#include "sensors/ad8232_ecg.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "driver/i2c_master.h"
 #include "esp_timer.h"
-#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
-#include "esp_adc/adc_oneshot.h"
-#endif
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
@@ -27,6 +25,7 @@ static uint32_t g_sim_tick = 0;
 
 static bool g_have_ds3231 = false;
 static bool g_have_max30102 = false;
+static rvt_oximeter_model_t g_oxi_model = RVT_OXI_NONE;
 static bool g_have_ds18b20 = false;
 static bool g_ad8232_leads_off = true;   /* assume leads-off until proven otherwise */
 
@@ -51,44 +50,53 @@ typedef struct {
 static ds18b20_state_t g_ds18b20_state = {0};
 
 /*--------------------------------------------------------------------------
- * I2C master probing (driver/i2c_master.h).
- * Bus 0: I2C_NUM_0  SDA GPIO21 / SCL GPIO22  -> DS3231 @ 0x68
- * Bus 1: I2C_NUM_1  SDA GPIO25 / SCL GPIO26  -> MAX30102 @ 0x57
+ * Shared I2C0 master bus (I2C_NUM_0, SDA=GPIO21 / SCL=GPIO22).
+ * Created once at boot and reused by DS3231 (0x68), optional MAX30102 (0x57),
+ * and optional SSD1306/SH1106 OLED (0x3C/0x3D). All transfers lock i2c_mutex.
  *--------------------------------------------------------------------------*/
-static esp_err_t rvt_bus_probe(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
-                               uint8_t addr, bool *found)
+#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+static i2c_master_bus_handle_t s_i2c0_bus = NULL;
+static i2c_master_bus_handle_t s_max_bus = NULL;
+static i2c_master_dev_handle_t s_max_dev = NULL;
+static bool s_max_owns_bus = false;
+
+i2c_master_bus_handle_t rvt_i2c0_get_bus(void)
 {
+    return s_i2c0_bus;
+}
+
+bool rvt_i2c0_lock(uint32_t timeout_ms)
+{
+    if (!i2c_mutex) return false;
+    return xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+void rvt_i2c0_unlock(void)
+{
+    if (i2c_mutex) {
+        xSemaphoreGive(i2c_mutex);
+    }
+}
+
+static esp_err_t rvt_i2c0_ensure_bus(void)
+{
+    if (s_i2c0_bus != NULL) return ESP_OK;
     i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = port,
-        .sda_io_num = sda,
-        .scl_io_num = scl,
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = GPIO_NUM_21,
+        .scl_io_num = GPIO_NUM_22,
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .glitch_ignore_cnt = 7,
         .trans_queue_depth = 0,
         .flags.enable_internal_pullup = true,
     };
-    i2c_master_bus_handle_t bus = NULL;
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &s_i2c0_bus);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "I2C bus %d init failed: %s", (int)port, esp_err_to_name(err));
-        *found = false;
-        return err;
+        ESP_LOGW(TAG, "I2C0 bus init failed: %s", esp_err_to_name(err));
+        s_i2c0_bus = NULL;
     }
-    err = i2c_master_probe(bus, addr, 50); /* 50 ms timeout */
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "I2C bus %d addr 0x%02X: DEVICE DETECTED", (int)port, addr);
-    } else {
-        ESP_LOGW(TAG, "I2C bus %d addr 0x%02X: not detected (%s)",
-                 (int)port, addr, esp_err_to_name(err));
-    }
-    *found = (err == ESP_OK);
-    i2c_del_master_bus(bus);
     return err;
 }
-
-#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
-static i2c_master_bus_handle_t s_max_bus = NULL;
-static i2c_master_dev_handle_t s_max_dev = NULL;
 
 static esp_err_t rvt_i2c_write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val)
 {
@@ -120,22 +128,33 @@ static esp_err_t rvt_i2c_read_reg(i2c_master_bus_handle_t bus, uint8_t addr, uin
 
 static esp_err_t rvt_max30102_setup_bus(i2c_port_t port, gpio_num_t sda, gpio_num_t scl)
 {
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = port,
-        .sda_io_num = sda,
-        .scl_io_num = scl,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .trans_queue_depth = 0,
-        .flags.enable_internal_pullup = true,
-    };
+    const bool reuse_i2c0 = (port == I2C_NUM_0 && sda == GPIO_NUM_21 && scl == GPIO_NUM_22);
     i2c_master_bus_handle_t bus = NULL;
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
-    if (err != ESP_OK) return err;
+    bool locked = false;
 
-    err = i2c_master_probe(bus, RVT_ADDR_MAX30102, 50);
+    if (reuse_i2c0) {
+        if (rvt_i2c0_ensure_bus() != ESP_OK) return ESP_FAIL;
+        if (!rvt_i2c0_lock(200)) return ESP_ERR_TIMEOUT;
+        locked = true;
+        bus = s_i2c0_bus;
+    } else {
+        i2c_master_bus_config_t bus_cfg = {
+            .i2c_port = port,
+            .sda_io_num = sda,
+            .scl_io_num = scl,
+            .clk_source = I2C_CLK_SRC_DEFAULT,
+            .glitch_ignore_cnt = 7,
+            .trans_queue_depth = 0,
+            .flags.enable_internal_pullup = true,
+        };
+        esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+        if (err != ESP_OK) return err;
+    }
+
+    esp_err_t err = i2c_master_probe(bus, RVT_ADDR_MAX30102, 50);
     if (err != ESP_OK) {
-        i2c_del_master_bus(bus);
+        if (locked) rvt_i2c0_unlock();
+        else i2c_del_master_bus(bus);
         return err;
     }
 
@@ -147,12 +166,39 @@ static esp_err_t rvt_max30102_setup_bus(i2c_port_t port, gpio_num_t sda, gpio_nu
     i2c_master_dev_handle_t dev = NULL;
     err = i2c_master_bus_add_device(bus, &dev_cfg, &dev);
     if (err != ESP_OK) {
-        i2c_del_master_bus(bus);
+        if (locked) rvt_i2c0_unlock();
+        else i2c_del_master_bus(bus);
         return err;
     }
 
     uint8_t part_id = 0;
-    rvt_max_read_reg(dev, 0xFF, &part_id, 1);
+    err = rvt_max_read_reg(dev, RVT_ADDR_MAX30102_PARTID_REG, &part_id, 1);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "0x57 Part ID read failed on I2C%d: %s", (int)port, esp_err_to_name(err));
+        i2c_master_bus_rm_device(dev);
+        if (locked) rvt_i2c0_unlock();
+        else i2c_del_master_bus(bus);
+        return err;
+    }
+
+    if (part_id == RVT_MAX30102_PARTID_MAX30100) {
+        /* MAX30100 (0x11) has a different register map & 4-byte FIFO; do NOT send MAX30102 init. */
+        ESP_LOGW(TAG, "MAX30100 (part_id=0x11) detected at 0x57 on I2C%d; MAX30102 register writes skipped (TODO: MAX30100 adapter after verifying board pull-ups)", (int)port);
+        g_oxi_model = RVT_OXI_MAX30100;
+        i2c_master_bus_rm_device(dev);
+        if (locked) rvt_i2c0_unlock();
+        else i2c_del_master_bus(bus);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    if (part_id != RVT_MAX30102_PARTID_EXPECTED) {
+        ESP_LOGW(TAG, "Unknown device at 0x57 on I2C%d (part_id=0x%02X); skipping oximeter init", (int)port, part_id);
+        g_oxi_model = RVT_OXI_UNKNOWN;
+        i2c_master_bus_rm_device(dev);
+        if (locked) rvt_i2c0_unlock();
+        else i2c_del_master_bus(bus);
+        return ESP_ERR_NOT_FOUND;
+    }
 
     /* Reset and configure MAX30102 for SpO2 (Red + IR LEDs active at 50 Hz, 18-bit) */
     rvt_i2c_write_reg(dev, 0x09, 0x40); /* MODE_CONFIG: RESET */
@@ -166,12 +212,22 @@ static esp_err_t rvt_max30102_setup_bus(i2c_port_t port, gpio_num_t sda, gpio_nu
     rvt_i2c_write_reg(dev, 0x0C, 0x24); /* LED1_PA (Red ~7mA) */
     rvt_i2c_write_reg(dev, 0x0D, 0x24); /* LED2_PA (IR  ~7mA) */
 
+    if (locked) rvt_i2c0_unlock();
+
     s_max_bus = bus;
     s_max_dev = dev;
+    s_max_owns_bus = !reuse_i2c0;
+    g_oxi_model = RVT_OXI_MAX30102;
     ESP_LOGI(TAG, "MAX30102 initialized on I2C%d (SDA=%d SCL=%d) part_id=0x%02X",
              (int)port, (int)sda, (int)scl, part_id);
     return ESP_OK;
 }
+#else
+#ifndef RVT_NATIVE_HOST
+i2c_master_bus_handle_t rvt_i2c0_get_bus(void) { return NULL; }
+#endif
+bool rvt_i2c0_lock(uint32_t timeout_ms) { (void)timeout_ms; return true; }
+void rvt_i2c0_unlock(void) {}
 #endif
 
 /*--------------------------------------------------------------------------
@@ -194,34 +250,33 @@ static uint8_t rvt_ds18b20_crc8(const uint8_t *data, size_t len)
 }
 
 /*--------------------------------------------------------------------------
- * 1-Wire DS18B20 presence pulse on GPIO4.
+ * 1-Wire open-drain setup (ESP-IDF GPIO_MODE_INPUT_OUTPUT_OD + internal pull-up).
  *--------------------------------------------------------------------------*/
-static bool rvt_ds18b20_probe(void)
+static void rvt_onewire_init_pin(gpio_num_t pin)
 {
-    gpio_num_t pin = RVT_PIN_1WIRE;
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
-    gpio_set_level(pin, 0);
-    esp_rom_delay_us(480);               /* presence pulse low */
-    gpio_set_level(pin, 1);              /* release bus */
-    esp_rom_delay_us(70);
-    bool present = (gpio_get_level(pin) == 0); /* device pulls low if present */
-    esp_rom_delay_us(410);
-    return present;
+#ifndef RVT_NATIVE_HOST
+    gpio_reset_pin(pin);
+    gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT_OD);
+    gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY);
+    gpio_set_level(pin, 1);
+#else
+    (void)pin;
+#endif
 }
 
 /*--------------------------------------------------------------------------
- * 1-Wire bit-bang primitives with interrupt protection.
+ * 1-Wire bit-bang primitives (short edge-only critical sections so the
+ * 250 Hz ECG timer and BLE stack are never stalled).
  *--------------------------------------------------------------------------*/
 static void rvt_onewire_write_bit(gpio_num_t pin, uint8_t bit)
 {
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     taskENTER_CRITICAL(&mux);
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
     gpio_set_level(pin, 0);
-    esp_rom_delay_us(bit ? 6 : 60);
+    esp_rom_delay_us(bit ? 4 : 62);
     gpio_set_level(pin, 1);
-    esp_rom_delay_us(bit ? 60 : 6);
     taskEXIT_CRITICAL(&mux);
+    esp_rom_delay_us(bit ? 62 : 8);
 }
 
 static uint8_t rvt_onewire_read_bit(gpio_num_t pin)
@@ -229,16 +284,13 @@ static uint8_t rvt_onewire_read_bit(gpio_num_t pin)
     uint8_t bit = 0;
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     taskENTER_CRITICAL(&mux);
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
     gpio_set_level(pin, 0);
-    esp_rom_delay_us(5);
+    esp_rom_delay_us(2);
     gpio_set_level(pin, 1);
-    esp_rom_delay_us(10);
-    gpio_set_direction(pin, GPIO_MODE_INPUT);
-    esp_rom_delay_us(9);
-    bit = gpio_get_level(pin);
-    esp_rom_delay_us(55);
+    esp_rom_delay_us(8);
+    bit = (uint8_t)gpio_get_level(pin);
     taskEXIT_CRITICAL(&mux);
+    esp_rom_delay_us(55);
     return bit;
 }
 
@@ -263,20 +315,29 @@ static uint8_t rvt_onewire_read_byte(gpio_num_t pin)
 
 /*--------------------------------------------------------------------------
  * DS18B20 reset + presence detect. Returns true if device present.
+ * Only guards the release + 70 us sample window — never the 480/410 us waits.
  *--------------------------------------------------------------------------*/
 static bool rvt_ds18b20_reset(gpio_num_t pin)
 {
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(500);
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     taskENTER_CRITICAL(&mux);
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
-    gpio_set_level(pin, 0);
-    esp_rom_delay_us(480);
     gpio_set_level(pin, 1);
     esp_rom_delay_us(70);
     bool present = (gpio_get_level(pin) == 0);
-    esp_rom_delay_us(410);
     taskEXIT_CRITICAL(&mux);
+    esp_rom_delay_us(420);
     return present;
+}
+
+/*--------------------------------------------------------------------------
+ * 1-Wire DS18B20 presence pulse on GPIO4.
+ *--------------------------------------------------------------------------*/
+static bool rvt_ds18b20_probe(void)
+{
+    rvt_onewire_init_pin(RVT_PIN_1WIRE);
+    return rvt_ds18b20_reset(RVT_PIN_1WIRE);
 }
 
 /*--------------------------------------------------------------------------
@@ -293,8 +354,7 @@ static bool rvt_ds18b20_start_conversion(void)
     rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
     rvt_onewire_write_byte(pin, 0x44); /* CONVERT T */
 
-    /* Hold bus high for conversion (parasitic power) */
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
+    /* Release bus high for conversion */
     gpio_set_level(pin, 1);
 
     g_ds18b20_state.conversion_started = true;
@@ -316,13 +376,20 @@ static bool rvt_ds18b20_read_scratchpad(uint8_t *scratch)
     rvt_onewire_write_byte(pin, 0xCC); /* SKIP ROM */
     rvt_onewire_write_byte(pin, 0xBE); /* READ SCRATCHPAD */
 
+    bool all_zero = true;
     for (int i = 0; i < 9; i++) {
         scratch[i] = rvt_onewire_read_byte(pin);
+        if (scratch[i] != 0x00) all_zero = false;
     }
 
     /* Release bus */
-    gpio_set_direction(pin, GPIO_MODE_OUTPUT_OD);
     gpio_set_level(pin, 1);
+
+    /* Reject all-zero frame (grounded bus passes CRC8 == 0x00) */
+    if (all_zero) {
+        ESP_LOGW(TAG, "DS18B20 all-zero scratchpad rejected");
+        return false;
+    }
 
     /* Verify CRC8 */
     uint8_t crc = rvt_ds18b20_crc8(scratch, 8);
@@ -464,7 +531,8 @@ void rvt_ds18b20_reset_state(void)
 }
 
 /*--------------------------------------------------------------------------
- * AD8232 leads-off check (LO+ GPIO32, LO- GPIO33) + ADC1 channel GPIO34.
+ * AD8232 boot leads-off check (LO+ GPIO33, LO- GPIO32).
+ * ADC_UNIT_1 is owned exclusively by rvt_ecg_init().
  *--------------------------------------------------------------------------*/
 static void rvt_ad8232_check(void)
 {
@@ -474,25 +542,10 @@ static void rvt_ad8232_check(void)
     bool lo_minus = gpio_get_level(RVT_PIN_AD8232_LO_MINUS) == 1;
     g_ad8232_leads_off = lo_plus || lo_minus;
 
-#if !defined(SIM_SENSORS) || SIM_SENSORS == 0
-    static adc_oneshot_unit_handle_t adc_handle = NULL;
-    if (adc_handle == NULL) {
-        adc_oneshot_unit_init_cfg_t init_cfg = { .unit_id = ADC_UNIT_1 };
-        adc_oneshot_new_unit(&init_cfg, &adc_handle);
-        adc_oneshot_chan_cfg_t chan_cfg = {
-            .bitwidth = ADC_BITWIDTH_12,
-            .atten = ADC_ATTEN_DB_12,
-        };
-        adc_oneshot_config_channel(adc_handle, ADC_CHANNEL_6, &chan_cfg);
-    }
-    int raw = 0;
-    adc_oneshot_read(adc_handle, ADC_CHANNEL_6, &raw);
-    ESP_LOGI(TAG, "AD8232 LO+=%d LO-=%d leads_off=%d ADC1_CH6(raw=%d)",
-             lo_plus, lo_minus, g_ad8232_leads_off, raw);
-#else
-    ESP_LOGI(TAG, "AD8232 LO+=%d LO-=%d leads_off=%d (SIM mode)",
-             lo_plus, lo_minus, g_ad8232_leads_off);
-#endif
+    ESP_LOGI(TAG, "AD8232 LO+(GPIO%d)=%d LO-(GPIO%d)=%d leads_off=%d (ADC1 owned by ecg driver)",
+             (int)RVT_PIN_AD8232_LO_PLUS, lo_plus,
+             (int)RVT_PIN_AD8232_LO_MINUS, lo_minus,
+             g_ad8232_leads_off);
 }
 
 /*--------------------------------------------------------------------------
@@ -509,17 +562,34 @@ esp_err_t rvt_i2c_sensors_init(void)
 #endif
 #endif
 
-    i2c_mutex = xSemaphoreCreateMutex();
+    if (!i2c_mutex) {
+        i2c_mutex = xSemaphoreCreateMutex();
+    }
 
-    /* Probe both buses independently; check 25/26 first then 21/22 for MAX30102. */
-    rvt_bus_probe(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22, RVT_ADDR_DS3231, &g_have_ds3231);
+    /* Initialize shared I2C0 master bus once and probe DS3231 (0x68). */
+    g_have_ds3231 = false;
+    if (rvt_i2c0_ensure_bus() == ESP_OK && rvt_i2c0_lock(100)) {
+        esp_err_t err = i2c_master_probe(s_i2c0_bus, RVT_ADDR_DS3231, 50);
+        g_have_ds3231 = (err == ESP_OK);
+        if (g_have_ds3231) {
+            ESP_LOGI(TAG, "I2C bus 0 addr 0x%02X: DEVICE DETECTED", RVT_ADDR_DS3231);
+        } else {
+            ESP_LOGW(TAG, "I2C bus 0 addr 0x%02X: not detected (%s)",
+                     RVT_ADDR_DS3231, esp_err_to_name(err));
+        }
+        rvt_i2c0_unlock();
+    }
+
+    /* Reset oximeter model before re-probing (0x57) */
+    g_oxi_model = RVT_OXI_NONE;
     if (rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26) == ESP_OK ||
         rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_26, GPIO_NUM_25) == ESP_OK ||
         rvt_max30102_setup_bus(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22) == ESP_OK) {
         g_have_max30102 = true;
     } else {
         g_have_max30102 = false;
-        ESP_LOGW(TAG, "MAX30102 (0x57) not found on GPIO 25/26 or GPIO 21/22 (SIM fallback)");
+        ESP_LOGW(TAG, "Oximeter (0x57) offline or unsupported (model=%s); continuing 3-sensor baseline",
+                 rvt_sensor_oximeter_model_name());
     }
 
     g_have_ds18b20 = rvt_ds18b20_probe();
@@ -540,8 +610,18 @@ esp_err_t rvt_i2c_sensors_init(void)
 
 bool rvt_sensor_detected_rtc(void)   { return g_have_ds3231; }
 bool rvt_sensor_detected_hr_spo2(void){ return g_have_max30102; }
+rvt_oximeter_model_t rvt_sensor_oximeter_model(void) { return g_oxi_model; }
+const char *rvt_sensor_oximeter_model_name(void)
+{
+    switch (g_oxi_model) {
+    case RVT_OXI_MAX30102: return "MAX30102";
+    case RVT_OXI_MAX30100: return "MAX30100";
+    case RVT_OXI_UNKNOWN:  return "UNKNOWN";
+    default:               return "NONE";
+    }
+}
 bool rvt_sensor_detected_temp(void)  { return g_have_ds18b20; }
-bool rvt_sensor_ad8232_leads_off(void){ return g_ad8232_leads_off; }
+bool rvt_sensor_ad8232_leads_off(void){ return rvt_ecg_leads_off(); }
 bool rvt_sensor_no_data(void)        { return g_sensor_fault; }
 void rvt_sensor_set_fault(bool fault){ g_sensor_fault = fault; }
 void rvt_sensor_set_sqi(int8_t sqi)  { g_sensor_sqi_override = sqi; }
@@ -760,9 +840,18 @@ esp_err_t rvt_max30102_get_vitals(int16_t *hr_bpm_x10, int16_t *spo2_pct_x10,
 {
     if (!g_have_max30102 || !s_max_dev) return ESP_ERR_NOT_FOUND;
 
+    if (!rvt_i2c0_lock(50)) return ESP_ERR_TIMEOUT;
+    if (!g_have_max30102 || !s_max_dev) {
+        rvt_i2c0_unlock();
+        return ESP_ERR_NOT_FOUND;
+    }
+
     uint8_t ptrs[3] = {0};
     esp_err_t err = rvt_max_read_reg(s_max_dev, 0x04, ptrs, 3);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        rvt_i2c0_unlock();
+        return err;
+    }
 
     uint8_t wr_ptr = ptrs[0] & 0x1F;
     uint8_t rd_ptr = ptrs[2] & 0x1F;
@@ -771,6 +860,7 @@ esp_err_t rvt_max30102_get_vitals(int16_t *hr_bpm_x10, int16_t *spo2_pct_x10,
 
     uint8_t fifo[32 * 6] = {0};
     err = rvt_max_read_reg(s_max_dev, 0x07, fifo, (size_t)count * 6U);
+    rvt_i2c0_unlock();
     if (err != ESP_OK) return err;
 
     for (uint8_t i = 0; i < count; i++) {
@@ -811,22 +901,11 @@ static uint8_t bcd_to_bin(uint8_t bcd);
 esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
-    if (!g_have_ds3231) return ESP_ERR_NOT_FOUND;
-    i2c_master_bus_handle_t bus = NULL;
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = GPIO_NUM_21,
-        .scl_io_num = GPIO_NUM_22,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .trans_queue_depth = 0,
-        .flags.enable_internal_pullup = true,
-    };
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
-    if (err != ESP_OK) return err;
+    if (!g_have_ds3231 || !s_i2c0_bus) return ESP_ERR_NOT_FOUND;
+    if (!rvt_i2c0_lock(100)) return ESP_ERR_TIMEOUT;
     uint8_t regs[7] = {0};
-    err = rvt_i2c_read_reg(bus, RVT_ADDR_DS3231, 0x00, regs, 7);
-    i2c_del_master_bus(bus);
+    esp_err_t err = rvt_i2c_read_reg(s_i2c0_bus, RVT_ADDR_DS3231, 0x00, regs, 7);
+    rvt_i2c0_unlock();
     if (err != ESP_OK) return err;
     uint8_t sec  = bcd_to_bin(regs[0] & 0x7F);
     uint8_t min  = bcd_to_bin(regs[1] & 0x7F);
@@ -871,7 +950,10 @@ esp_err_t rvt_max30102_irq_install(TaskHandle_t task_to_notify)
 esp_err_t rvt_i2c_sensors_deinit(void)
 {
     if (s_max_dev) { i2c_master_bus_rm_device(s_max_dev); s_max_dev = NULL; }
-    if (s_max_bus) { i2c_del_master_bus(s_max_bus); s_max_bus = NULL; }
+    if (s_max_bus && s_max_owns_bus) { i2c_del_master_bus(s_max_bus); }
+    s_max_bus = NULL;
+    s_max_owns_bus = false;
+    if (s_i2c0_bus) { i2c_del_master_bus(s_i2c0_bus); s_i2c0_bus = NULL; }
     if (i2c_mutex) { vSemaphoreDelete(i2c_mutex); i2c_mutex = NULL; }
     return ESP_OK;
 }
@@ -939,19 +1021,57 @@ static void rvt_scan_one_pair(i2c_port_t port, gpio_num_t sda, gpio_num_t scl,
     }
     i2c_del_master_bus(bus);
 }
+static void rvt_scan_existing_bus(i2c_master_bus_handle_t bus, const char *label,
+                                  void (*print_fn)(const char *))
+{
+    char buf[160];
+    if (!bus) {
+        snprintf(buf, sizeof(buf), "%s: bus not initialized", label);
+        print_fn(buf);
+        return;
+    }
+    if (!rvt_i2c0_lock(500)) {
+        snprintf(buf, sizeof(buf), "%s: lock timeout", label);
+        print_fn(buf);
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%s (reusing live bus handle):", label);
+    print_fn(buf);
+    esp_err_t p57 = i2c_master_probe(bus, RVT_ADDR_MAX30102, 50);
+    snprintf(buf, sizeof(buf), "  -> probe 0x57 (MAX30102): %s", esp_err_to_name(p57));
+    print_fn(buf);
+    for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+        if (i2c_master_probe(bus, addr, 20) == ESP_OK) {
+            snprintf(buf, sizeof(buf), "  -> ACK at 0x%02X", addr);
+            print_fn(buf);
+        }
+    }
+    rvt_i2c0_unlock();
+}
 #endif
 
 void rvt_i2c_scan_cli(void (*print_fn)(const char *s))
 {
     if (!print_fn) return;
 #if !defined(SIM_SENSORS) || SIM_SENSORS == 0
+    if (!rvt_i2c0_lock(200)) {
+        print_fn("I2C scan skipped: bus lock timeout.");
+        return;
+    }
     if (s_max_dev) { i2c_master_bus_rm_device(s_max_dev); s_max_dev = NULL; }
-    if (s_max_bus) { i2c_del_master_bus(s_max_bus); s_max_bus = NULL; }
+    if (s_max_bus && s_max_owns_bus) { i2c_del_master_bus(s_max_bus); }
+    s_max_bus = NULL;
+    s_max_owns_bus = false;
     g_have_max30102 = false;
+    rvt_i2c0_unlock();
 
     rvt_scan_one_pair(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26, print_fn);
     rvt_scan_one_pair(I2C_NUM_1, GPIO_NUM_26, GPIO_NUM_25, print_fn);
-    rvt_scan_one_pair(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22, print_fn);
+    if (s_i2c0_bus != NULL) {
+        rvt_scan_existing_bus(s_i2c0_bus, "Bus I2C0 (SDA=GPIO21, SCL=GPIO22)", print_fn);
+    } else {
+        rvt_scan_one_pair(I2C_NUM_0, GPIO_NUM_21, GPIO_NUM_22, print_fn);
+    }
 
     if (rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_25, GPIO_NUM_26) == ESP_OK ||
         rvt_max30102_setup_bus(I2C_NUM_1, GPIO_NUM_26, GPIO_NUM_25) == ESP_OK ||
