@@ -34,3 +34,11 @@ export const updateReferral = catchAsync(async (req: Request, res: Response) => 
   const referral = await referralService.updateReferral(req.params.id as string, req.body, actor);
   sendResponse(res, { statusCode: 200, message: 'Referral updated', data: referral });
 });
+
+export const countReferrals = catchAsync(async (req: Request, res: Response) => {
+  const actor = requireUser(req);
+  const query = req.query as unknown as { assigned_doctor_id?: string };
+  const doctorId = query.assigned_doctor_id ?? actor.userId;
+  const count = await referralService.countReferrals(doctorId, actor);
+  sendResponse(res, { statusCode: 200, message: 'Referral count retrieved', data: { count } });
+});

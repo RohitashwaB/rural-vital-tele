@@ -12,6 +12,7 @@ import type {
   PatientHistoryEncounter,
   PatientView,
   SmsPrefsInput,
+  UpdatePatientInput,
 } from './patient.interface';
 
 interface PatientRecord {
@@ -404,6 +405,51 @@ export async function updateSmsPreferences(
       phoneOwnership: updated.phone_ownership,
       smsLanguage: updated.sms_language,
     },
+  });
+
+  return toPatientView(updated);
+}
+
+export async function updatePatient(
+  patientId: string,
+  input: UpdatePatientInput,
+  actor: AuthenticatedUser,
+): Promise<PatientView> {
+  const patient = await prisma.patient.findUnique({
+    where: { patient_id: patientId },
+    include: PATIENT_INCLUDE,
+  });
+  if (!patient) throw new AppError(404, 'Patient not found');
+  await assertPatientAccess(patient, actor);
+
+  const data: Record<string, unknown> = {};
+  if (input.full_name !== undefined) data.full_name = input.full_name.trim();
+  if (input.date_of_birth !== undefined) data.date_of_birth = input.date_of_birth;
+  if (input.sex !== undefined) data.sex = input.sex;
+  if (input.blood_group !== undefined) data.blood_group = input.blood_group;
+  if (input.phone_e164 !== undefined) data.phone_e164 = input.phone_e164;
+  if (input.village_name !== undefined) data.village_name = input.village_name.trim();
+  if (input.upazila !== undefined) data.upazila = input.upazila.trim();
+  if (input.emergency_contact_phone !== undefined) data.emergency_contact_phone = input.emergency_contact_phone;
+
+  if (Object.keys(data).length === 0) {
+    throw new AppError(422, 'At least one patient field must be provided');
+  }
+
+  const updated = await prisma.patient.update({
+    where: { patient_id: patientId },
+    data,
+    include: PATIENT_INCLUDE,
+  });
+
+  await writeClinicalAudit({
+    actorUserId: actor.userId,
+    actorRole: actor.role,
+    actionType: 'PATIENT_DEMOGRAPHICS_UPDATE',
+    targetSchema: 'clinical_core',
+    targetTable: 'patients',
+    targetRecordId: patientId,
+    metadata: { updatedFields: Object.keys(data) },
   });
 
   return toPatientView(updated);

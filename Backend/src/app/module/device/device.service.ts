@@ -59,6 +59,28 @@ export async function enrollDevice(input: EnrollDeviceInput): Promise<DeviceView
     }
   }
 
+  const existing = await prisma.edgeDevice.findUnique({
+    where: { hardware_serial: input.hardware_serial },
+  });
+  if (existing) {
+    if (existing.status === 'REVOKED') {
+      throw new AppError(403, 'Device is revoked and cannot be re-enrolled');
+    }
+    const { jwk, pem } = pemToPublicJwk(input.public_key_pem, existing.device_id);
+    const updated = await prisma.edgeDevice.update({
+      where: { device_id: existing.device_id },
+      data: {
+        assigned_facility_id: input.assigned_facility_id,
+        assigned_chw_id: input.assigned_chw_id ?? existing.assigned_chw_id,
+        public_key_pem: pem,
+        public_key_jwk: jwk as unknown as never,
+        firmware_version: input.firmware_version,
+        status: 'ACTIVE',
+      },
+    });
+    return toDeviceView(updated);
+  }
+
   const deviceId = crypto.randomUUID();
   const { jwk, pem } = pemToPublicJwk(input.public_key_pem, deviceId);
 

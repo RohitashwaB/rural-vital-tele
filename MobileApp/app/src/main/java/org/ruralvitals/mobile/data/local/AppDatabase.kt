@@ -108,6 +108,23 @@ interface EncounterDaoRoom {
     @Query("UPDATE encounter_outbox SET synced = 3 WHERE encounterId = :encounterId")
     suspend fun markRejected(encounterId: String)
 
+    @Query(
+        "UPDATE encounter_outbox SET deviceId = :deviceId, facilityId = :facilityId, " +
+            "chwUserId = :chwUserId, rulesetId = :rulesetId, cborPayloadB64 = :cborB64, " +
+            "payloadSha256Hex = :sha256, ecdsaSigRawHex = :sigHex, synced = 0 " +
+            "WHERE encounterId = :encounterId"
+    )
+    suspend fun updateSignedArtifacts(
+        encounterId: String,
+        deviceId: String,
+        facilityId: String?,
+        chwUserId: String?,
+        rulesetId: String?,
+        cborB64: String,
+        sha256: String,
+        sigHex: String
+    )
+
     @Query("SELECT COUNT(*) FROM encounter_outbox WHERE synced = 0")
     suspend fun pendingCount(): Int
 

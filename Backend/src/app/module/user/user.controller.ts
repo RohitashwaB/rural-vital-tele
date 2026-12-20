@@ -53,3 +53,10 @@ export const toggleUserStatus = catchAsync(async (req: Request, res: Response) =
     data: user,
   });
 });
+
+export const updateUser = catchAsync(async (req: Request, res: Response) => {
+  const actor = requireUser(req);
+  const { id } = req.params as { id: string };
+  const user = await userService.updateUser(id, req.body, actor);
+  sendResponse(res, { statusCode: 200, message: 'User updated', data: user });
+});

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.ruralvitals.mobile.BuildConfig
 import org.ruralvitals.mobile.data.config.ServerConfigStore
 import org.ruralvitals.mobile.data.repository.AuthOutcome
 import org.ruralvitals.mobile.data.repository.AuthRepository
@@ -172,5 +173,32 @@ class LoginViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun quickLoginAs(role: ClinicalRole) {
+        if (!BuildConfig.DEBUG) {
+            _uiState.update { it.copy(errorMessage = "Dev quick-login is only available in debug builds.") }
+            return
+        }
+        val (username, password) = when (role) {
+            ClinicalRole.CAREGIVER -> BuildConfig.DEV_CHW_USERNAME to BuildConfig.DEV_CHW_PASSWORD
+            ClinicalRole.DOCTOR -> BuildConfig.DEV_DOCTOR_USERNAME to BuildConfig.DEV_DOCTOR_PASSWORD
+            ClinicalRole.PATIENT -> "" to ""
+        }
+        if (username.isBlank() || password.isBlank()) {
+            val missingKey = when (role) {
+                ClinicalRole.CAREGIVER -> "rvt.dev.chw.username / rvt.dev.chw.password"
+                ClinicalRole.DOCTOR -> "rvt.dev.doctor.username / rvt.dev.doctor.password"
+                ClinicalRole.PATIENT -> "patient account credentials"
+            }
+            _uiState.update {
+                it.copy(errorMessage = "Dev credentials not configured. Set $missingKey in MobileApp/local.properties.")
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(identifier = username, password = password, errorMessage = null)
+        }
+        submitLogin()
     }
 }

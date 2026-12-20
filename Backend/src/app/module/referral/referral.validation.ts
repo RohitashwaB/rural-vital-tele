@@ -67,3 +67,11 @@ export const updateReferralValidation = {
 
 
 export type ReferralQueryInput = z.infer<typeof listReferralsValidation.query>;
+
+export const referralCountValidation = {
+  query: z.object({
+    assigned_doctor_id: z.string().uuid().optional(),
+  }),
+};
+
+export type ReferralCountQueryInput = z.infer<typeof referralCountValidation.query>;

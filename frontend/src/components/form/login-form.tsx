@@ -8,21 +8,13 @@ import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useLogin } from '@/hooks/auth.hooks';
-import { useFacilitiesQuery } from '@/hooks/admin.hooks';
 
 const loginSchema = z.object({
   identifier: z.string().min(3, 'Identifier must be at least 3 characters'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
-  facilityId: z.string().min(1, 'Please select a facility'),
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
-
-const FALLBACK_FACILITIES = [
-  { id: 'uhc-04', name: 'Char Rajibpur UHC — Emergency Bay 02' },
-  { id: 'dh-01', name: 'Kurigram District Hospital — Triage Ward A' },
-  { id: 'uhc-09', name: 'Rowmari UHC — Acute Care Unit' },
-];
 
 function getSafeRedirect(): string | null {
   if (typeof window === 'undefined') return null;
@@ -41,11 +33,6 @@ export function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const loginMutation = useLogin();
   const router = useRouter();
-  const facilitiesQuery = useFacilitiesQuery({ limit: 100 });
-
-  const facilities =
-    facilitiesQuery.data?.map((f) => ({ id: f.facilityId, name: f.name })) ??
-    FALLBACK_FACILITIES;
 
   const {
     register,
@@ -53,9 +40,7 @@ export function LoginForm() {
     formState: { errors },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
-    defaultValues: {
-      facilityId: FALLBACK_FACILITIES[0]?.id ?? '',
-    },
+    defaultValues: {},
   });
 
   const onSubmit = async (data: LoginFormData) => {
@@ -114,24 +99,6 @@ export function LoginForm() {
         )}
 
         <label className="flex flex-col gap-gutter-xs">
-          <span className="font-label text-label-md text-on-surface-variant">Hospital / Ward Station</span>
-          <select
-            {...register('facilityId')}
-            className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
-            disabled={isLoading}
-          >
-            <option value="" disabled>
-              Select a facility…
-            </option>
-            {facilities.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex flex-col gap-gutter-xs">
           <span className="font-label text-label-md text-on-surface-variant">Doctor ID, Email, or Phone</span>
           <input
             type="text"
@@ -158,9 +125,6 @@ export function LoginForm() {
               autoComplete="current-password"
               disabled={isLoading}
             />
-            {errors.password && (
-              <span className="absolute right-14 font-body text-body-md text-danger">{errors.password.message}</span>
-            )}
             <button
               type="button"
               id="toggle-pw-btn"
@@ -172,6 +136,9 @@ export function LoginForm() {
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">{showPassword ? 'visibility_off' : 'visibility'}</span>
             </button>
           </div>
+          {errors.password && (
+            <span className="font-body text-body-md text-danger">{errors.password.message}</span>
+          )}
         </div>
 
         <Button

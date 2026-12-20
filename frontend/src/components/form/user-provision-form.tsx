@@ -75,6 +75,7 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
 
   const handleFormSubmit = async (data: UserProvisionFormData) => {
     setError(null);
+    setFieldErrors({});
     setSuccess(false);
     try {
       await onSubmit({
@@ -91,13 +92,24 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
       setSuccess(true);
     } catch (e) {
       const err = e as { message?: string; details?: unknown };
-      const details = err?.details as Array<{ path?: string; message?: string }> | undefined;
-      if (details && Array.isArray(details)) {
-        const entries = Object.fromEntries(
-          details.map((d) => [String(d.path), String(d.message ?? '')])
-        ) as Record<string, string>;
-        setFieldErrors(entries);
-        setError(`Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`);
+      const rawDetails = err?.details;
+      if (Array.isArray(rawDetails) && rawDetails.length > 0) {
+        const isIssueObjects = rawDetails.every(
+          (d): d is { path?: string; message?: string } =>
+            typeof d === 'object' && d !== null && ('path' in d || 'message' in d)
+        );
+        if (isIssueObjects) {
+          const entries = Object.fromEntries(
+            rawDetails.map((d) => [String(d.path ?? 'field'), String(d.message ?? '')])
+          ) as Record<string, string>;
+          setFieldErrors(entries);
+          setError(err?.message ?? 'Validation failed');
+        } else {
+          const fields = rawDetails.filter((d): d is string => typeof d === 'string' && d.trim().length > 0);
+          setFieldErrors({});
+          const baseMsg = err?.message ?? 'Failed to create user';
+          setError(fields.length > 0 ? `${baseMsg} (${fields.join(', ')})` : baseMsg);
+        }
       } else {
         setFieldErrors({});
         setError(err?.message ?? 'Failed to create user');
@@ -112,7 +124,8 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
     <form id="provision-form" onSubmit={(e) => void handleSubmit(handleFormSubmit)(e)} className="flex flex-col gap-gutter-md" noValidate>
       {error && (
         <div className="bg-danger-container border border-danger rounded p-gutter-md font-label text-label-lg text-on-danger-container" role="alert">
-          {Object.keys(fieldErrors).length > 0 ? (
+          <div>{error}</div>
+          {Object.keys(fieldErrors).length > 0 && (
             <ul className="list-disc pl-4 mt-gutter-sm space-y-gutter-xs text-on-danger-container">
               {Object.entries(fieldErrors).map(([field, message]) => (
                 <li key={field} className="font-label text-label-md text-on-danger-container">
@@ -120,8 +133,6 @@ export function UserProvisionForm({ onSubmit, isSubmitting }: UserProvisionFormP
                 </li>
               ))}
             </ul>
-          ) : (
-            error
           )}
         </div>
       )}

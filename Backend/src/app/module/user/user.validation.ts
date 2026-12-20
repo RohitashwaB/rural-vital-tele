@@ -69,3 +69,13 @@ export const toggleUserStatusValidation = {
 };
 
 export type ToggleUserStatusInput = z.infer<typeof toggleUserStatusValidation.body>;
+
+export const updateUserValidation = {
+  params: z.object({ id: z.string().uuid() }),
+  body: z.object({
+    facility_id: z.string().uuid(),
+    transfer_devices: z.boolean().optional(),
+  }),
+};
+
+export type UpdateUserInput = z.infer<typeof updateUserValidation.body>;

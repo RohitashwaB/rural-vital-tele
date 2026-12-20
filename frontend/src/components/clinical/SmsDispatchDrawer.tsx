@@ -48,14 +48,28 @@ export function SmsDispatchDrawer({ open, onOpenChange, templates, patientId, re
       setSelectedTemplateCode('');
     } catch (error) {
       const e = error as { message?: string; details?: unknown };
-      const details = e?.details as Array<{ path?: string; message?: string }> | undefined;
-      if (details && Array.isArray(details)) {
-        setResult({
-          success: false,
-          message: `Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`,
-        });
+      const baseMsg = e?.message ?? 'Failed to send SMS';
+      const rawDetails = e?.details;
+      if (Array.isArray(rawDetails) && rawDetails.length > 0) {
+        const isIssueObjects = rawDetails.every(
+          (d): d is { path?: string; message?: string } =>
+            typeof d === 'object' && d !== null && ('path' in d || 'message' in d)
+        );
+        if (isIssueObjects) {
+          const issues = rawDetails as Array<{ path?: string; message?: string }>;
+          setResult({
+            success: false,
+            message: `Validation failed: ${issues.map((d) => `${d.path ?? 'field'}: ${d.message ?? ''}`).join('; ')}`,
+          });
+        } else {
+          const fields = rawDetails.filter((d): d is string => typeof d === 'string' && d.trim().length > 0);
+          setResult({
+            success: false,
+            message: fields.length > 0 ? `${baseMsg} (${fields.join(', ')})` : baseMsg,
+          });
+        }
       } else {
-        setResult({ success: false, message: e?.message ?? 'Failed to send SMS' });
+        setResult({ success: false, message: baseMsg });
       }
     } finally {
       setSending(false);

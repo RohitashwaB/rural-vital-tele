@@ -334,6 +334,19 @@ async function verifyAndPersist(
     return '';
   };
 
+  const PHONE_LIKE = /^\+?[0-9]{7,15}$/;
+  const PLACEHOLDER_TOKENS = new Set([
+    'no phone', 'no phone number', 'n/a', 'na', 'none', 'null', 'unknown', '—', '-', 'not specified',
+  ]);
+
+  function normalizeVillageName(value: string): string {
+    const trimmed = value.trim();
+    if (!trimmed) return '—';
+    const lower = trimmed.toLowerCase();
+    if (PLACEHOLDER_TOKENS.has(lower)) return '—';
+    if (PHONE_LIKE.test(trimmed)) return '—';
+    return trimmed;
+  }
   const walkInName = pickText('patient_name', 'full_name', 'name');
   const walkInPhoneRaw = pickText('patient_phone', 'phone_e164', 'phone');
   const normalizedPhone = walkInPhoneRaw.startsWith('01')
@@ -353,8 +366,35 @@ async function verifyAndPersist(
       select: { upazila: true },
     });
     const rawSex = pickText('patient_sex', 'sex').toUpperCase();
-    const walkInSex = rawSex === 'MALE' || rawSex === 'FEMALE' ? rawSex : 'UNKNOWN';
-    const walkInVillage = pickText('village_name', 'village') || 'Char Rajibpur';
+    const walkInSex =
+      rawSex === 'MALE' || rawSex === 'M'
+        ? 'MALE'
+        : rawSex === 'FEMALE' || rawSex === 'F'
+          ? 'FEMALE'
+          : rawSex === 'OTHER' || rawSex === 'O'
+            ? 'OTHER'
+            : 'UNKNOWN';
+    const rawDob = pickText('patient_dob', 'date_of_birth');
+    const parsedDob =
+      rawDob && /^\d{4}-\d{2}-\d{2}/.test(rawDob)
+        ? new Date(`${rawDob.slice(0, 10)}T00:00:00.000Z`)
+        : null;
+    const rawAgeVal = rawPayload.patient_age ?? rawPayload.age_years ?? rawPayload.age;
+    const rawAgeNum =
+      typeof rawAgeVal === 'number'
+        ? rawAgeVal
+        : typeof rawAgeVal === 'bigint'
+          ? Number(rawAgeVal)
+          : typeof rawAgeVal === 'string' && rawAgeVal.trim() !== ''
+            ? Number(rawAgeVal.trim())
+            : NaN;
+    const walkInDob =
+      parsedDob && !Number.isNaN(parsedDob.getTime())
+        ? parsedDob
+        : Number.isInteger(rawAgeNum) && rawAgeNum >= 0 && rawAgeNum <= 125
+          ? new Date(Date.UTC(new Date().getUTCFullYear() - rawAgeNum, 0, 1))
+          : new Date('0001-01-01T00:00:00.000Z'); // sentinel: age unknown, not a real birth date
+    const walkInVillage = normalizeVillageName(pickText('village_name', 'village'));
     const targetPatientId = payload.patient_id || crypto.randomUUID();
     const nextIdx = (await prisma.patient.count()) + 1;
     const indexedName = `Patient #${String(nextIdx).padStart(3, '0')}`;
@@ -364,7 +404,7 @@ async function verifyAndPersist(
       data: {
         patient_id: targetPatientId,
         full_name: walkInName || indexedName,
-        date_of_birth: new Date('1990-01-01T00:00:00.000Z'),
+        date_of_birth: walkInDob,
         sex: walkInSex as never,
         phone_e164: hasValidPhone ? normalizedPhone : fallbackPhone,
         village_name: walkInVillage,
@@ -887,7 +927,7 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
     sync_seq: row.sync_seq.toString(),
   });
 
-  const [revokedDevices, activeRuleset, formulary] = await Promise.all([
+  const [revokedDevices, activeRuleset, formulary, currentFacility] = await Promise.all([
     prisma.edgeDevice.findMany({
       where: { status: 'REVOKED' },
       select: { device_id: true, hardware_serial: true, status: true, revoked_at: true },
@@ -919,6 +959,12 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
       orderBy: { generic_name: 'asc' },
       take: 500,
     }),
+    actor.facilityId
+      ? prisma.facility.findUnique({
+          where: { facility_id: actor.facilityId },
+          select: { facility_id: true, name: true },
+        })
+      : Promise.resolve(null),
   ]);
 
   return {
@@ -954,6 +1000,14 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
         }
       : null,
     drug_formulary: formulary,
+    current_user: {
+      user_id: actor.userId,
+      username: actor.username,
+      full_name: actor.fullName,
+      role: actor.role,
+      facility_id: actor.facilityId,
+      facility_name: currentFacility?.name ?? null,
+    },
   };
 }
 

@@ -1,7 +1,7 @@
 import argon2 from 'argon2';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
-import type { CreateUserBody } from './user.validation';
+import type { CreateUserBody, UpdateUserInput } from './user.validation';
 import type { AuthenticatedUser } from '../../middleware/checkAuth';
 import type { FacilityView, ListUsersQuery, UserView } from './user.interface';
 
@@ -200,6 +200,78 @@ export async function toggleUserStatus(
           previous_is_active: target.is_active,
           new_is_active: isActive,
           changed_by: actor.username,
+        } as never,
+      },
+    });
+
+    return user;
+  });
+
+  return toUserView(updated);
+}
+
+export async function updateUser(
+  userId: string,
+  input: UpdateUserInput,
+  actor: AuthenticatedUser,
+): Promise<UserView> {
+  const target = await prisma.user.findUnique({ where: { user_id: userId } });
+  if (!target) {
+    throw new AppError(404, 'User not found');
+  }
+
+  if (input.facility_id !== undefined && input.facility_id !== null) {
+    await findFacilityOrThrow(input.facility_id);
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({
+      where: { user_id: userId },
+      data: input.facility_id !== undefined ? { facility_id: input.facility_id } : {},
+      include: { facility: { select: { name: true } } },
+    });
+
+    const transferDevices = input.transfer_devices ?? true;
+    let movedDeviceCount = 0;
+    let detachedDeviceCount = 0;
+    if (input.facility_id !== undefined && input.facility_id !== null) {
+      if (transferDevices) {
+        const res = await tx.edgeDevice.updateMany({
+          where: {
+            assigned_chw_id: userId,
+            status: { not: 'REVOKED' },
+            assigned_facility_id: { not: input.facility_id },
+          },
+          data: { assigned_facility_id: input.facility_id },
+        });
+        movedDeviceCount = res.count;
+      } else {
+        const res = await tx.edgeDevice.updateMany({
+          where: {
+            assigned_chw_id: userId,
+            status: { not: 'REVOKED' },
+            assigned_facility_id: { not: input.facility_id },
+          },
+          data: { assigned_chw_id: null },
+        });
+        detachedDeviceCount = res.count;
+      }
+    }
+
+    await tx.clinicalAuditLog.create({
+      data: {
+        actor_user_id: actor.userId,
+        actor_role: actor.role,
+        action_type: 'USER_FACILITY_REASSIGNED',
+        target_schema: 'auth_sec',
+        target_table: 'users',
+        target_record_id: userId,
+        metadata_jsonb: {
+          previous_facility_id: target.facility_id,
+          new_facility_id: input.facility_id ?? target.facility_id,
+          changed_by: actor.username,
+          transferred_device_count: movedDeviceCount,
+          detached_device_count: detachedDeviceCount,
         } as never,
       },
     });

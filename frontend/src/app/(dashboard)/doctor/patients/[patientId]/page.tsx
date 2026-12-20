@@ -97,7 +97,7 @@ export default function DoctorPatientPage({ params }: { params: Promise<{ patien
                   {p.bloodGroup !== 'UNKNOWN' && <Badge variant="outline">{p.bloodGroup.replace('_', ' ')}</Badge>}
                 </div>
                 <p className="font-mono text-mono-md text-on-surface-variant tabular-nums">
-                  {age != null ? `${age} yrs` : 'Age unknown'} · {p.villageName}, {p.upazila} · {p.phoneE164}
+                  {age != null ? `${age} yrs` : 'Age unknown'} · {p.villageName && p.villageName !== '—' ? p.villageName : '—'}, {p.upazila} · {p.phoneE164}
                 </p>
               </div>
               <div className="flex flex-col items-end gap-gutter-xs">

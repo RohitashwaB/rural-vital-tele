@@ -5,6 +5,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
 import org.ruralvitals.mobile.data.security.AndroidKeystoreDeviceSigner
 import org.ruralvitals.mobile.domain.model.News2Inputs
@@ -48,7 +49,9 @@ data class CanonicalEncounterCbor(
     @SerialName("triage_tier") val triageTier: String,
     @SerialName("patient_name") val patientName: String? = null,
     @SerialName("patient_phone") val patientPhone: String? = null,
-    @SerialName("patient_sex") val patientSex: String? = null
+    @SerialName("patient_sex") val patientSex: String? = null,
+    @SerialName("patient_age") val patientAge: Int? = null,
+    @SerialName("village_name") val villageName: String? = null
 ) {
     val spo2Pct: Int get() = vitals.spo2Pct
     val heartRateBpm: Int get() = vitals.heartRateBpm
@@ -104,7 +107,9 @@ class EncounterCborSigner @Inject constructor(
         triageTier: TriageTier,
         patientName: String? = null,
         patientPhone: String? = null,
-        patientSex: String? = null
+        patientSex: String? = null,
+        patientAge: Int? = null,
+        villageName: String? = null
     ): SignedEncounterArtifacts {
         val canonical = CanonicalEncounterCbor(
             encounterId = encounterId,
@@ -134,7 +139,9 @@ class EncounterCborSigner @Inject constructor(
             triageTier = triageTier.name,
             patientName = patientName,
             patientPhone = patientPhone,
-            patientSex = patientSex
+            patientSex = patientSex,
+            patientAge = patientAge,
+            villageName = villageName
         )
         val cborBytes = cbor.encodeToByteArray(canonical)
         val cborB64 = Base64.encodeToString(cborBytes, Base64.NO_WRAP)
@@ -147,5 +154,14 @@ class EncounterCborSigner @Inject constructor(
             payloadSha256Hex = sha256Hex,
             ecdsaSigRawHex = sigRawHex
         )
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    fun decodeOrNull(cborPayloadB64: String?): CanonicalEncounterCbor? {
+        if (cborPayloadB64.isNullOrBlank()) return null
+        return runCatching {
+            val bytes = Base64.decode(cborPayloadB64, Base64.NO_WRAP)
+            cbor.decodeFromByteArray<CanonicalEncounterCbor>(bytes)
+        }.getOrNull()
     }
 }

@@ -15,6 +15,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import org.ruralvitals.mobile.data.local.NearbyHealthcareProvider
 import org.ruralvitals.mobile.data.local.PatientRegistrationProfile
 import org.ruralvitals.mobile.data.local.SavedPrescription
+import org.ruralvitals.mobile.data.security.SessionTokenStore
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
@@ -30,7 +31,8 @@ data class PdfExportResult(
 
 @Singleton
 class PrescriptionPdfGenerator @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val tokenStore: SessionTokenStore
 ) {
     fun exportPrescriptionPdf(
         rx: SavedPrescription,
@@ -64,7 +66,9 @@ class PrescriptionPdfGenerator @Inject constructor(
                 textSize = 11f
             }
             canvas.drawText("RURAL VITALS TELE-TRIAGE • E-PRESCRIPTION", 36f, 38f, titlePaint)
-            canvas.drawText("Upazila Health Complex & Community Clinic Referral Network", 36f, 58f, subHeaderPaint)
+            val facilityName = tokenStore.getCurrentSession()?.facilityName?.takeIf { it.isNotBlank() }
+                ?: "Rural Vitals Referral Network"
+            canvas.drawText("$facilityName", 36f, 58f, subHeaderPaint)
             canvas.drawText("Rx ID: $safeCode  |  Issued: ${rx.issuedAtIso.take(16).replace('T', ' ')} UTC", 36f, 75f, subHeaderPaint)
 
             val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

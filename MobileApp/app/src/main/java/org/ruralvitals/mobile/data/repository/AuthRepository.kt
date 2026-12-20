@@ -103,17 +103,18 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    private suspend fun ensureDeviceEnrolled(session: UserSession) {
+    suspend fun ensureDeviceEnrolled(session: UserSession? = tokenStore.getCurrentSession()): String? {
+        val activeSession = session ?: return null
+        if (activeSession.accessToken == "offline-local-session") return null
         deviceSigner.ensureKeyPairExists()
-        if (!tokenStore.getEnrolledDeviceId().isNullOrBlank()) return
-        val facilityId = session.facilityId ?: return
+        val facilityId = activeSession.facilityId?.takeIf { it.isNotBlank() } ?: return null
 
-        runCatching {
+        return runCatching {
             val res = api.enrollDevice(
                 EnrollDeviceRequest(
                     hardwareSerial = deviceSigner.getHardwareSerial(),
                     assignedFacilityId = facilityId,
-                    assignedChwId = if (session.role == ClinicalRole.CAREGIVER) session.userId else null,
+                    assignedChwId = if (activeSession.role == ClinicalRole.CAREGIVER) activeSession.userId else null,
                     publicKeyPem = deviceSigner.getPublicKeyPem(),
                     firmwareVersion = "android-1.0.0"
                 )
@@ -121,8 +122,11 @@ class AuthRepository @Inject constructor(
             val enrolledId = res.body()?.data?.deviceId
             if (res.isSuccessful && !enrolledId.isNullOrBlank()) {
                 tokenStore.saveEnrolledDeviceId(enrolledId)
+                enrolledId
+            } else {
+                null
             }
-        }
+        }.getOrNull()
     }
 
     suspend fun logout() {

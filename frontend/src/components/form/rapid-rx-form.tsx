@@ -9,6 +9,7 @@ import { Plus, Trash2, Printer, Loader2, CheckCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useFormulary, useCreatePrescription } from '@/hooks/prescription.hooks';
 import { useDispatchSms } from '@/hooks/sms.hooks';
+import { useCurrentUser } from '@/hooks/auth.hooks';
 import type { FormularyDrug } from '@/types';
 
 const FREQUENCY_OPTIONS = ['1+0+1', '1+1+1', '0+0+1', '1+0+0', '0+1+0'] as const;
@@ -67,6 +68,7 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
   const { data: formulary } = useFormulary();
   const createPrescription = useCreatePrescription();
   const dispatchSms = useDispatchSms();
+  const { user } = useCurrentUser();
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [prescriptionCreated, setPrescriptionCreated] = useState(false);
@@ -493,7 +495,7 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
             <div id="rx-print-slip" className="hidden print:block p-8 bg-white text-black max-w-2xl mx-auto print:slip">
               <div className="border-b-2 border-slate-800 pb-4 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <h1 className="text-xl font-bold text-black mb-1">Char Rajibpur Upazila Health Complex</h1>
+                  <h1 className="text-xl font-bold text-black mb-1">{user?.facilityName || 'Rural Vitals Health Complex'}</h1>
                   <p className="text-sm text-slate-600">Prescription Slip · Issued on {new Date().toLocaleDateString()} {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
                 </div>
                 <div className="text-right">

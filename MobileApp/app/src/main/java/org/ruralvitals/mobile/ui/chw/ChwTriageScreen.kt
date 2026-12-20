@@ -139,31 +139,6 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                         singleLine = true
                     )
 
-                    if (state.quarantinedCount > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = viewModel::retryQuarantinedSync,
-                            modifier = Modifier.weight(1f),
-                            enabled = !state.isSyncing
-                        ) {
-                            Text(
-                                text = "Retry Quarantined (${state.quarantinedCount})",
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = viewModel::clearQuarantinedRecords,
-                            enabled = !state.isSyncing
-                        ) {
-                            Text("Clear", maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-
                 Button(
                         onClick = {
                             if (state.doctorIdLookupInput.isNotBlank()) {
@@ -263,13 +238,16 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "NEWS2 Assessment",
+                                modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = onTierContainer
+                                color = onTierContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             TriageTierBadge(
                                 tier = state.liveEvaluation.tier,
@@ -367,31 +345,6 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                                     singleLine = true
                                 )
                             }
-                            if (state.quarantinedCount > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = viewModel::retryQuarantinedSync,
-                            modifier = Modifier.weight(1f),
-                            enabled = !state.isSyncing
-                        ) {
-                            Text(
-                                text = "Retry Quarantined (${state.quarantinedCount})",
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = viewModel::clearQuarantinedRecords,
-                            enabled = !state.isSyncing
-                        ) {
-                            Text("Clear", maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-
                 Button(
                                 onClick = viewModel::saveWalkInPatient,
                                 modifier = Modifier.fillMaxWidth(),
@@ -518,31 +471,6 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                                     label = { Text("Enter Doctor ID (e.g. DOC-101)") },
                                     singleLine = true
                                 )
-                                if (state.quarantinedCount > 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = viewModel::retryQuarantinedSync,
-                            modifier = Modifier.weight(1f),
-                            enabled = !state.isSyncing
-                        ) {
-                            Text(
-                                text = "Retry Quarantined (${state.quarantinedCount})",
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = viewModel::clearQuarantinedRecords,
-                            enabled = !state.isSyncing
-                        ) {
-                            Text("Clear", maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-
                 Button(
                                     onClick = {
                                         viewModel.switchDoctorById()

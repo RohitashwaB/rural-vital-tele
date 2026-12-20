@@ -6,6 +6,7 @@ import * as referralController from './referral.controller';
 import {
   createReferralValidation,
   listReferralsValidation,
+  referralCountValidation,
   referralIdValidation,
   updateReferralValidation,
 } from './referral.validation';
@@ -25,6 +26,13 @@ router.get(
   checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
   validateRequest(listReferralsValidation),
   referralController.listReferrals,
+);
+
+router.get(
+  '/referrals/count',
+  checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
+  validateRequest(referralCountValidation),
+  referralController.countReferrals,
 );
 
 router.get(

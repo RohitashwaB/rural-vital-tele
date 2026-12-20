@@ -18,6 +18,9 @@ export default function AdminDevicesPage() {
   const [enrollError, setEnrollError] = useState<string | null>(null);
   const [enrollFieldErrors, setEnrollFieldErrors] = useState<Record<string, string>>({});
   const [publicKeyPem, setPublicKeyPem] = useState('');
+  const [revokingDeviceId, setRevokingDeviceId] = useState<string | null>(null);
+  const [revokeReason, setRevokeReason] = useState('');
+  const [enrollFeedbackOpen, setEnrollFeedbackOpen] = useState(false);
 
   const generateTestPem = async () => {
     try {
@@ -50,33 +53,50 @@ export default function AdminDevicesPage() {
       });
       setEnrollError(null);
       (e.target as HTMLFormElement).reset();
-      const feedback = document.getElementById('enroll-feedback');
-      if (feedback) feedback.classList.remove('hidden');
-      setTimeout(() => {
-        if (feedback) feedback.classList.add('hidden');
-      }, 4000);
+      setEnrollFeedbackOpen(true);
+      setTimeout(() => setEnrollFeedbackOpen(false), 4000);
     } catch (err) {
       const e = err as { message?: string; details?: unknown };
-      const details = e?.details as Array<{ path?: string; message?: string }> | undefined;
-      if (details && Array.isArray(details)) {
-        const entries = Object.fromEntries(
-          details.map((d) => [String(d.path), String(d.message ?? '')])
-        ) as Record<string, string>;
-        setEnrollFieldErrors(entries);
-        setEnrollError(`Validation failed: ${details.map((d) => `${d.path}: ${d.message}`).join('; ')}`);
+      const baseMsg = e?.message ?? 'Failed to enroll device';
+      const rawDetails = e?.details;
+      if (Array.isArray(rawDetails) && rawDetails.length > 0) {
+        const isIssueObjects = rawDetails.every(
+          (d): d is { path?: string; message?: string } =>
+            typeof d === 'object' && d !== null && ('path' in d || 'message' in d)
+        );
+        if (isIssueObjects) {
+          const issues = rawDetails as Array<{ path?: string; message?: string }>;
+          const entries = Object.fromEntries(
+            issues.map((d) => [String(d.path ?? 'field'), String(d.message ?? '')])
+          ) as Record<string, string>;
+          setEnrollFieldErrors(entries);
+          setEnrollError(`Validation failed: ${issues.map((d) => `${d.path ?? 'field'}: ${d.message ?? ''}`).join('; ')}`);
+        } else {
+          const fields = rawDetails.filter((d): d is string => typeof d === 'string' && d.trim().length > 0);
+          setEnrollFieldErrors({});
+          setEnrollError(fields.length > 0 ? `${baseMsg} (${fields.join(', ')})` : baseMsg);
+        }
       } else {
         setEnrollFieldErrors({});
-        setEnrollError(e?.message ?? 'Failed to enroll device');
+        setEnrollError(baseMsg);
       }
     }
   };
 
-  const handleRevoke = async (deviceId: string) => {
-    const reason = prompt('Enter revocation reason (3-500 chars):');
-    if (reason && reason.length >= 3) {
-      await revokeMutation.mutateAsync({ id: deviceId, reason });
-    } else if (reason) {
-      alert('Reason must be at least 3 characters');
+  const handleRevoke = (deviceId: string) => {
+    setRevokingDeviceId(deviceId);
+    setRevokeReason('');
+  };
+
+  const handleRevokeConfirm = async () => {
+    if (!revokeReason || revokeReason.length < 3) return;
+    try {
+      await revokeMutation.mutateAsync({ id: revokingDeviceId!, reason: revokeReason });
+      setRevokingDeviceId(null);
+      setRevokeReason('');
+    } catch (err) {
+      const e = err as { message?: string };
+      setEnrollError(e?.message ?? 'Failed to revoke device');
     }
   };
 
@@ -122,7 +142,7 @@ export default function AdminDevicesPage() {
                   </Badge>
                 </div>
                 {device.status === 'ACTIVE' && (
-                  <Button variant="danger" size="sm" onClick={() => void handleRevoke(device.deviceId)} disabled={revokeMutation.isPending}>
+                  <Button variant="danger" size="sm" onClick={() => handleRevoke(device.deviceId)} disabled={revokeMutation.isPending}>
                     Revoke Key
                   </Button>
                 )}
@@ -144,6 +164,29 @@ export default function AdminDevicesPage() {
           {filteredDevices.length === 0 && (
             <Card variant="outlined" className="p-gutter-lg text-center text-on-surface-variant">
               No devices found matching your criteria.
+            </Card>
+          )}
+          {revokingDeviceId && (
+            <Card variant="outlined" className="p-gutter-lg border border-danger bg-danger-container/5 flex flex-col gap-gutter-md">
+              <h3 className="font-title text-title-md text-on-surface">Revoke Device Key</h3>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Enter a revocation reason (3+ characters) for {revokingDeviceId}:
+              </p>
+              <input
+                type="text"
+                value={revokeReason}
+                onChange={(e) => setRevokeReason(e.target.value)}
+                placeholder="Reason for revocation…"
+                className="min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-sm"
+              />
+              <div className="flex items-center gap-gutter-sm">
+                <Button variant="secondary" size="sm" onClick={() => { setRevokingDeviceId(null); setRevokeReason(''); }}>
+                  Cancel
+                </Button>
+                <Button variant="danger" size="sm" onClick={() => void handleRevokeConfirm()} disabled={revokeMutation.isPending || revokeReason.length < 3}>
+                  Confirm Revoke
+                </Button>
+              </div>
             </Card>
           )}
         </section>
@@ -232,10 +275,12 @@ export default function AdminDevicesPage() {
               </div>
             </label>
 
-            <div id="enroll-feedback" className="hidden bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
-              <span className="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">verified_user</span>
-              <span className="font-label text-label-lg text-on-primary-container">Device enrolled and JWK published to /.well-known/jwks.json.</span>
-            </div>
+            {enrollFeedbackOpen && (
+              <div className="bg-primary-container border border-primary rounded p-gutter-md items-center gap-gutter-sm">
+                <span className="material-symbols-outlined text-title-md text-on-primary-container" aria-hidden="true">verified_user</span>
+                <span className="font-label text-label-lg text-on-primary-container">Device enrolled and JWK published to /.well-known/jwks.json.</span>
+              </div>
+            )}
 
             <Button type="submit" variant="primary" size="xl" loading={enrollMutation.isPending} className="w-full">
               Enroll Device Key

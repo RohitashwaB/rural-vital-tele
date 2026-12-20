@@ -86,3 +86,14 @@ export interface ListPatientsQuery {
   page: number;
   limit: number;
 }
+
+export interface UpdatePatientInput {
+  full_name?: string;
+  date_of_birth?: Date;
+  sex?: 'MALE' | 'FEMALE' | 'OTHER' | 'UNKNOWN';
+  blood_group?: 'A_POS' | 'A_NEG' | 'B_POS' | 'B_NEG' | 'AB_POS' | 'AB_NEG' | 'O_POS' | 'O_NEG' | 'UNKNOWN';
+  phone_e164?: string;
+  village_name?: string;
+  upazila?: string;
+  emergency_contact_phone?: string | null;
+}

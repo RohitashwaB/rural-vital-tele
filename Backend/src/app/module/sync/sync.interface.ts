@@ -118,4 +118,12 @@ export interface PullResult {
     default_sig_code: string;
     is_essential_list: boolean;
   }>;
+  current_user: {
+    user_id: string;
+    username: string;
+    full_name: string;
+    role: string;
+    facility_id: string | null;
+    facility_name: string | null;
+  };
 }

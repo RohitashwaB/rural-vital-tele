@@ -96,5 +96,32 @@ export const smsPrefsValidation = {
     ),
 };
 
+export const updatePatientValidation = {
+  params: z.object({ id: z.string().uuid() }),
+  body: z
+    .object({
+      full_name: z.string().trim().min(2).max(160).optional(),
+      date_of_birth: z.coerce.date().optional(),
+      sex: sexEnum.optional(),
+      blood_group: bloodGroupEnum.optional(),
+      phone_e164: phoneSchema.optional(),
+      village_name: z.string().trim().min(1).max(120).optional(),
+      upazila: z.string().trim().min(1).max(96).optional(),
+      emergency_contact_phone: z.union([phoneSchema, z.null()]).optional(),
+    })
+    .refine(
+      (value) =>
+        value.full_name !== undefined ||
+        value.date_of_birth !== undefined ||
+        value.sex !== undefined ||
+        value.blood_group !== undefined ||
+        value.phone_e164 !== undefined ||
+        value.village_name !== undefined ||
+        value.upazila !== undefined ||
+        value.emergency_contact_phone !== undefined,
+      { message: 'At least one patient field must be provided' },
+    ),
+};
+
 
 export type ListPatientsQueryInput = z.infer<typeof listPatientsValidation.query>;

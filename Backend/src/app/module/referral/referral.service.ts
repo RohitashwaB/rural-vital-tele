@@ -103,6 +103,8 @@ type ReferralRecord = {
 
 function calculateAge(dateOfBirth: Date): number | null {
   if (!(dateOfBirth instanceof Date) || Number.isNaN(dateOfBirth.getTime())) return null;
+  // Sentinel DOB (year 0001) means age unknown — do not fabricate an age.
+  if (dateOfBirth.getUTCFullYear() < 1900) return null;
   const now = new Date();
   let age = now.getUTCFullYear() - dateOfBirth.getUTCFullYear();
   const monthDelta = now.getUTCMonth() - dateOfBirth.getUTCMonth();
@@ -332,6 +334,21 @@ export async function getReferralById(
   if (!referral) throw new AppError(404, 'Referral not found');
   await assertReferralAccess(referral, actor);
   return toReferralView(referral as unknown as ReferralRecord);
+}
+
+export async function countReferrals(
+  doctorId: string,
+  actor: AuthenticatedUser,
+): Promise<number> {
+  if (actor.role === 'DOCTOR' && doctorId !== actor.userId) {
+    throw new AppError(403, 'You may only count your own referrals');
+  }
+  return prisma.referral.count({
+    where: {
+      assigned_doctor_id: doctorId,
+      status: { in: ['OPEN', 'IN_CONSULTATION', 'REASSIGNED'] },
+    },
+  });
 }
 
 async function resolveDoctor(

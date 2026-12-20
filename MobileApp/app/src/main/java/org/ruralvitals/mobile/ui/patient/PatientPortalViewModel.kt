@@ -29,6 +29,7 @@ import org.ruralvitals.mobile.data.pdf.PrescriptionPdfGenerator
 import org.ruralvitals.mobile.data.remote.PrescriptionView
 import org.ruralvitals.mobile.data.remote.RegisterPatientRequest
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
+import org.ruralvitals.mobile.data.remote.UpdatePatientRequest
 import org.ruralvitals.mobile.data.security.ClinicalRole
 import org.ruralvitals.mobile.data.security.SessionTokenStore
 import org.ruralvitals.mobile.domain.model.TriageTier
@@ -78,17 +79,22 @@ data class PatientPortalUiState(
     val pdfStatusBanner: String? = null,
     val lastExportedPdfUri: Uri? = null,
     val syncStatusBanner: String? = null,
+    val syncError: String? = null,
     val isRefreshing: Boolean = false
 ) {
     val visiblePrescriptions: List<SavedPrescription>
         get() {
-            val q = lookupQuery.trim()
+            val q = lookupQuery.trim().removePrefix("#").trim()
             if (q.isEmpty()) return allPrescriptions
             return allPrescriptions.filter { rx ->
-                rx.patientName.contains(q, ignoreCase = true) ||
-                    rx.patientId.contains(q, ignoreCase = true) ||
+                rx.prescriptionId.contains(q, ignoreCase = true) ||
                     rx.encounterId.contains(q, ignoreCase = true) ||
-                    rx.drugAndStrength.contains(q, ignoreCase = true)
+                    rx.patientName.contains(q, ignoreCase = true) ||
+                    rx.patientId.contains(q, ignoreCase = true) ||
+                    rx.drugAndStrength.contains(q, ignoreCase = true) ||
+                    rx.dosageSig.contains(q, ignoreCase = true) ||
+                    rx.doctorName.contains(q, ignoreCase = true) ||
+                    rx.doctorId.contains(q, ignoreCase = true)
             }
         }
 
@@ -263,87 +269,144 @@ class PatientPortalViewModel @Inject constructor(
         _uiState.update { it.copy(regForm = transform(it.regForm).copy(validationError = null)) }
     }
 
+    private fun isValidUuid(raw: String?): Boolean =
+        !raw.isNullOrBlank() && runCatching { UUID.fromString(raw) }.isSuccess
+
+    private fun normalizeBdPhone(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[\\s-]"), "")
+        return when {
+            cleaned.startsWith("+") -> cleaned
+            cleaned.startsWith("880") -> "+$cleaned"
+            cleaned.startsWith("01") -> "+88$cleaned"
+            else -> cleaned
+        }
+    }
+
     fun submitPatientRegistration() {
         val form = _uiState.value.regForm
         val cleanName = form.fullName.trim()
-        if (cleanName.isEmpty()) {
+        if (cleanName.length < 2) {
             _uiState.update {
-                it.copy(regForm = it.regForm.copy(validationError = "Full name is required."))
+                it.copy(regForm = it.regForm.copy(validationError = "Full name must be at least 2 characters."))
             }
             return
         }
-        val existingId = _uiState.value.registeredProfile?.patientId
-            ?.takeIf { isValidUuid(it) }
-            ?: UUID.randomUUID().toString()
+
+        val priorId = _uiState.value.registeredProfile?.patientId
+        val hasBackendUuid = isValidUuid(priorId)
+        val targetPatientId = if (hasBackendUuid) priorId!! else UUID.randomUUID().toString()
+        val normalizedPhone = form.phoneNumber.trim().takeIf { it.isNotEmpty() }?.let(::normalizeBdPhone).orEmpty()
+        val normalizedEmergency = form.emergencyContactPhone.trim().takeIf { it.isNotEmpty() }?.let(::normalizeBdPhone).orEmpty()
 
         val profile = PatientRegistrationProfile(
-            patientId = existingId,
+            patientId = targetPatientId,
             fullName = cleanName,
             age = form.age.trim(),
             gender = form.gender.trim().ifEmpty { "Unknown" },
-            phoneNumber = form.phoneNumber.trim(),
+            phoneNumber = normalizedPhone,
             bloodGroup = form.bloodGroup.trim().ifEmpty { "UNKNOWN" },
             villageOrWard = form.villageOrWard.trim(),
             unionOrPourashava = form.unionOrPourashava.trim(),
             upazila = form.upazila.trim(),
             district = form.district.trim(),
             emergencyContactName = form.emergencyContactName.trim(),
-            emergencyContactPhone = form.emergencyContactPhone.trim()
+            emergencyContactPhone = normalizedEmergency
         )
         ordersStore.savePatientProfile(profile)
         _uiState.update {
             it.copy(
                 showRegistrationDialog = false,
+                syncError = null,
                 syncStatusBanner = "Saved profile for ${profile.fullName} (${profile.patientId.take(8)})"
             )
         }
 
-        // Best-effort sync to backend when an authenticated staff session is active
         val session = tokenStore.getCurrentSession()
         val canSyncToServer = session != null &&
             session.accessToken != "offline-local-session" &&
             session.role != ClinicalRole.PATIENT &&
-            profile.phoneNumber.isNotBlank()
+            normalizedPhone.isNotBlank()
         if (canSyncToServer) {
             viewModelScope.launch {
-                val ageInt = profile.age.toIntOrNull()?.coerceIn(0, 120) ?: 30
+                val ageInt = profile.age.toIntOrNull()?.coerceIn(0, 125) ?: 30
                 val dob = LocalDate.now().minusYears(ageInt.toLong()).toString()
-                val normalizedPhone = if (profile.phoneNumber.startsWith("01")) {
-                    "+88${profile.phoneNumber}"
-                } else {
-                    profile.phoneNumber
-                }
                 val sex = when (profile.gender.uppercase()) {
                     "MALE" -> "MALE"
                     "FEMALE" -> "FEMALE"
                     "OTHER" -> "OTHER"
                     else -> "UNKNOWN"
                 }
-                val res = runCatching {
-                    api.registerPatient(
-                        RegisterPatientRequest(
-                            patientId = profile.patientId,
-                            fullName = profile.fullName,
-                            dateOfBirth = dob,
-                            sex = sex,
-                            bloodGroup = mapBloodGroup(profile.bloodGroup),
-                            phoneE164 = normalizedPhone,
-                            villageName = profile.villageOrWard.ifBlank { "Rural Ward" },
-                            upazila = profile.upazila.ifBlank { "Char Rajibpur" },
-                            emergencyContactPhone = profile.emergencyContactPhone.takeIf { it.isNotBlank() },
-                            nidOrBrn = null,
-                            smsConsent = true,
-                            phoneOwnership = "PERSONAL",
-                            smsLanguage = "BN",
-                            smsPin = null,
-                            registeredFacilityId = session?.facilityId,
-                            card = null
+                val village = profile.villageOrWard.ifBlank { "Rural Ward" }
+                val upazila = profile.upazila.ifBlank { "Char Rajibpur" }
+                val blood = mapBloodGroup(profile.bloodGroup)
+
+                var res = if (hasBackendUuid) {
+                    runCatching {
+                        api.updatePatient(
+                            id = targetPatientId,
+                            body = UpdatePatientRequest(
+                                full_name = cleanName,
+                                date_of_birth = dob,
+                                sex = sex,
+                                blood_group = blood,
+                                phone_e164 = normalizedPhone,
+                                village_name = village,
+                                upazila = upazila,
+                                emergency_contact_phone = normalizedEmergency.takeIf { it.isNotBlank() }
+                            )
                         )
-                    )
-                }.getOrNull()
+                    }.getOrNull()
+                } else null
+
+                if (!hasBackendUuid || res?.code() == 404) {
+                    res = runCatching {
+                        api.registerPatient(
+                            RegisterPatientRequest(
+                                patientId = targetPatientId,
+                                fullName = cleanName,
+                                dateOfBirth = dob,
+                                sex = sex,
+                                bloodGroup = blood,
+                                phoneE164 = normalizedPhone,
+                                villageName = village,
+                                upazila = upazila,
+                                emergencyContactPhone = normalizedEmergency.takeIf { it.isNotBlank() },
+                                nidOrBrn = null,
+                                smsConsent = true,
+                                phoneOwnership = "PERSONAL",
+                                smsLanguage = "BN",
+                                smsPin = null,
+                                registeredFacilityId = session?.facilityId,
+                                card = null
+                            )
+                        )
+                    }.getOrNull()
+                }
+
                 if (res?.isSuccessful == true) {
+                    val backendPatient = res.body()?.data
+                    val savedProfile = if (backendPatient != null) {
+                        profile.copy(patientId = backendPatient.patientId, fullName = backendPatient.fullName)
+                    } else profile
+                    ordersStore.savePatientProfile(savedProfile)
                     _uiState.update {
-                        it.copy(syncStatusBanner = "Registered & synced ${profile.fullName} to server.")
+                        it.copy(
+                            registeredProfile = savedProfile,
+                            patientName = savedProfile.fullName,
+                            syncError = null,
+                            syncStatusBanner = "Registered & synced ${savedProfile.fullName} to server."
+                        )
+                    }
+                } else {
+                    val code = res?.code()
+                    _uiState.update {
+                        it.copy(
+                            syncError = if (code == null) {
+                                "Offline — saved locally"
+                            } else {
+                                "Server sync returned HTTP $code — saved locally"
+                            }
+                        )
                     }
                 }
             }
@@ -404,15 +467,18 @@ class PatientPortalViewModel @Inject constructor(
                 _uiState.update { state ->
                     state.copy(
                         isRefreshing = false,
+                        syncError = null,
                         syncStatusBanner = "Offline view • $rxCount prescription(s), ${state.allCheckups.size} checkup(s). Sign in to sync."
                     )
                 }
                 return@launch
             }
 
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update { it.copy(isRefreshing = true, syncError = null) }
             val profileId = _uiState.value.registeredProfile?.patientId?.takeIf { isValidUuid(it) }
-            val rxRes = runCatching { api.listPrescriptions(patientId = profileId) }.getOrNull()
+            val rxRes = runCatching {
+                api.listPrescriptions(patientId = profileId, page = 1, limit = 50)
+            }.getOrNull()
             if (rxRes?.isSuccessful == true) {
                 val mapped = rxRes.body()?.data.orEmpty().map { mapRemotePrescription(it) }
                 ordersStore.upsertRemotePrescriptions(mapped)
@@ -421,6 +487,7 @@ class PatientPortalViewModel @Inject constructor(
                     state.copy(
                         isRefreshing = false,
                         allPrescriptions = ordersStore.prescriptions.value,
+                        syncError = null,
                         syncStatusBanner = "Synced • $totalRx prescription(s), ${state.allCheckups.size} checkup(s)"
                     )
                 }
@@ -435,7 +502,8 @@ class PatientPortalViewModel @Inject constructor(
                 _uiState.update { state ->
                     state.copy(
                         isRefreshing = false,
-                        syncStatusBanner = "Sync paused ($reason) • showing $totalRx local prescription(s)"
+                        syncError = "Sync paused ($reason)",
+                        syncStatusBanner = "Showing $totalRx local prescription(s)"
                     )
                 }
             }
@@ -479,9 +547,6 @@ class PatientPortalViewModel @Inject constructor(
             issuedAtIso = view.issuedAt ?: ""
         )
     }
-
-    private fun isValidUuid(raw: String): Boolean =
-        runCatching { UUID.fromString(raw) }.isSuccess
 
     private fun mapBloodGroup(raw: String): String = when (raw.trim().uppercase()) {
         "A+" -> "A_POS"

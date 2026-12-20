@@ -3,18 +3,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { referralApi } from '@/api';
 
-export function useReferralQueue(params?: {
-  facilityId?: string;
-  status?: 'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED';
-  tier?: 'RED' | 'YELLOW' | 'GREEN';
-  facility?: string;
-  assignedDoctorId?: string;
-  page?: number;
-  limit?: number;
-}) {
+export function useReferralQueue(
+  params?: {
+    facilityId?: string;
+    status?: 'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED';
+    tier?: 'RED' | 'YELLOW' | 'GREEN';
+    facility?: string;
+    assignedDoctorId?: string;
+    page?: number;
+    limit?: number;
+  },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: ['referral-queue', params],
     queryFn: () => referralApi.listReferrals(params),
+    enabled: options?.enabled ?? true,
     refetchInterval: 10000,
   });
 }
@@ -37,5 +41,13 @@ export function useUpdateReferral() {
       void queryClient.invalidateQueries({ queryKey: ['referral', id] });
       void queryClient.invalidateQueries({ queryKey: ['referrals'] });
     },
+  });
+}
+
+export function useReferralCount(assignedDoctorId?: string) {
+  return useQuery({
+    queryKey: ['referral-count', assignedDoctorId],
+    queryFn: () => referralApi.countReferrals({ assignedDoctorId }),
+    enabled: !!assignedDoctorId,
   });
 }
