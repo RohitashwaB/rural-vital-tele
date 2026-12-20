@@ -16,9 +16,13 @@ function logRedisError(scope: string, error: unknown): void {
 
 export const redis = new Redis(config.redisUrl, {
   lazyConnect: true,
+  connectTimeout: 4000,
   maxRetriesPerRequest: 2,
   enableReadyCheck: true,
-  retryStrategy: (attempt) => Math.min(attempt * 250, 3000),
+  retryStrategy: (attempt) => {
+    if (process.env.VERCEL && attempt > 2) return null;
+    return Math.min(attempt * 250, 3000);
+  },
 });
 
 redis.on('error', (error) => logRedisError('client', error));
@@ -33,17 +37,25 @@ function sweepLocalLocks(): void {
   }
 }
 
+let connectInFlight: Promise<boolean> | null = null;
+
 export async function connectRedis(): Promise<boolean> {
-  try {
-    if (redis.status === 'wait') {
-      await redis.connect();
+  if (connectInFlight) return connectInFlight;
+  connectInFlight = (async () => {
+    try {
+      if (redis.status === 'wait') {
+        await redis.connect();
+      }
+      await redis.ping();
+      return true;
+    } catch (error) {
+      logRedisError('connect', error);
+      return false;
+    } finally {
+      connectInFlight = null;
     }
-    await redis.ping();
-    return true;
-  } catch (error) {
-    logRedisError('connect', error);
-    return false;
-  }
+  })();
+  return connectInFlight;
 }
 
 export function isRedisReady(): boolean {
@@ -61,6 +73,7 @@ export async function acquireLock(key: string, ttlSeconds: number): Promise<bool
 
   if (localLocks.has(localKey)) return false;
 
+  if (!isRedisReady()) await connectRedis();
   if (!isRedisReady()) {
     localLocks.set(localKey, Date.now() + ttlSeconds * 1000);
     return true;
@@ -88,6 +101,7 @@ export async function releaseLock(key: string): Promise<void> {
 }
 
 export async function enqueueSmsDispatch(smsLogId: string): Promise<void> {
+  if (!isRedisReady()) await connectRedis();
   if (!isRedisReady()) return;
   try {
     await redis.lpush(SMS_QUEUE_KEY, smsLogId);
@@ -97,6 +111,7 @@ export async function enqueueSmsDispatch(smsLogId: string): Promise<void> {
 }
 
 export async function publishRedAlert(payload: unknown): Promise<void> {
+  if (!isRedisReady()) await connectRedis();
   if (!isRedisReady()) return;
   try {
     await redis.publish(RED_ALERT_CHANNEL, JSON.stringify(payload));

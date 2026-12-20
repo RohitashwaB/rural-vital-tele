@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { config } from './app/config';
 import { prisma } from './app/lib/prisma';
-import { isRedisReady } from './app/lib/redis';
+import { connectRedis } from './app/lib/redis';
 import { catchAsync } from './app/utils/catchAsync';
 import { globalErrorHandler } from './app/middleware/globalErrorHandler';
 import { notFound } from './app/middleware/notFound';
@@ -59,7 +59,7 @@ app.get(
       databaseOk = false;
     }
 
-    const redisOk = isRedisReady();
+    const redisOk = await connectRedis();
     const healthy = databaseOk;
 
     res.status(healthy ? 200 : 503).json({
