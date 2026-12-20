@@ -12,6 +12,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -68,6 +70,9 @@ class OutboxRepository @Inject constructor(
                 "stale_ruleset" in text
         }
     }
+
+    private val syncMutex = Mutex()
+    @Volatile private var lastPushSummary: String? = null
 
     fun observeUnsyncedEncounters(): Flow<List<EncounterEntity>> =
         db.encounterDao().observeUnsynced()
@@ -242,8 +247,26 @@ class OutboxRepository @Inject constructor(
     suspend fun pushPendingEncountersNow(
         onAcceptedOrDuplicate: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
-        val pending = db.encounterDao().getPendingBatch(50)
-        if (pending.isEmpty()) return@withContext "Outbox is empty (0 pending)"
+        val waitedForInFlight = syncMutex.isLocked
+        syncMutex.withLock {
+            val pending = db.encounterDao().getPendingBatch(50)
+            if (pending.isEmpty()) {
+                return@withLock if (waitedForInFlight && lastPushSummary != null) {
+                    lastPushSummary!!
+                } else {
+                    "Outbox is empty (0 pending)"
+                }
+            }
+            pushPendingEncountersLocked(pending, onAcceptedOrDuplicate).also {
+                lastPushSummary = it
+            }
+        }
+    }
+
+    private suspend fun pushPendingEncountersLocked(
+        pending: List<EncounterEntity>,
+        onAcceptedOrDuplicate: (String) -> Unit
+    ): String {
         val session = tokenStore.getCurrentSession()
         if (session != null && session.accessToken != "offline-local-session" &&
             uuidOrNull(tokenStore.getEnrolledDeviceId()) == null
@@ -259,7 +282,7 @@ class OutboxRepository @Inject constructor(
                 )
             )
         } catch (e: Exception) {
-            return@withContext "Sync network error: ${e.message ?: e.javaClass.simpleName}"
+            return "Sync network error: ${e.message ?: e.javaClass.simpleName}"
         }
 
         if (response.code() == 422) {
@@ -300,7 +323,7 @@ class OutboxRepository @Inject constructor(
             }
             val hint = batchErr.take(120).ifBlank { "schema validation" }
             val rSuffix = rejectedReasons.distinct().take(2).joinToString("; ").let { if (it.isNotBlank()) " [$it]" else "" }
-            return@withContext "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry$rSuffix"
+            return "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry$rSuffix"
         }
 
         if (!response.isSuccessful) {
@@ -315,7 +338,7 @@ class OutboxRepository @Inject constructor(
                 detail.isNotBlank() -> ": $detail"
                 else -> ""
             }
-            return@withContext "Sync failed: HTTP ${response.code()}$hint"
+            return "Sync failed: HTTP ${response.code()}$hint"
         }
 
         val body = response.body()?.data
@@ -489,7 +512,7 @@ class OutboxRepository @Inject constructor(
         }
 
         val reasonSuffix = batchRejectedReasons.distinct().take(2).joinToString("; ").let { if (it.isNotBlank()) " [$it]" else "" }
-        "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry$reasonSuffix"
+        return "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry$reasonSuffix"
     }
 
     fun enqueueImmediateSync() {
