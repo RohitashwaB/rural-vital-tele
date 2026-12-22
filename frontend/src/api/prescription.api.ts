@@ -1,5 +1,5 @@
 import { apiClient } from '@/lib/apiClient';
-import type { FormularyDrug, Prescription, PaginatedResponse } from '@/types';
+import type { FormularyDrug, Prescription } from '@/types';
 import { cacheFormulary, type DrugFormulary } from '@/lib/offlineJwksCache';
 
 export const prescriptionApi = {
@@ -40,7 +40,7 @@ export const prescriptionApi = {
   }),
 
   getPrescriptions: (params?: { patientId?: string; page?: number; limit?: number }) =>
-    apiClient.get<PaginatedResponse<Prescription>>('/prescriptions', { params }),
+    apiClient.getPaginated<Prescription>('/prescriptions', { params }),
 
   getPrescription: (id: string) => apiClient.get<Prescription>(`/prescriptions/${id}`),
 };

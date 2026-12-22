@@ -1,5 +1,5 @@
 import { apiClient } from '@/lib/apiClient';
-import type { Referral, ReferralSummary, PaginatedResponse } from '@/types';
+import type { Referral, ReferralSummary } from '@/types';
 
 export const referralApi = {
   listReferrals: (params?: {
@@ -22,7 +22,7 @@ export const referralApi = {
           ...(params.limit !== undefined ? { limit: params.limit } : {}),
         }
       : undefined;
-    return apiClient.get<PaginatedResponse<ReferralSummary>>('/referrals', { params: query });
+    return apiClient.getPaginated<ReferralSummary>('/referrals', { params: query });
   },
 
   getReferral: (id: string) => apiClient.get<Referral>(`/referrals/${id}`),

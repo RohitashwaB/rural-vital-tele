@@ -29,12 +29,14 @@ import org.ruralvitals.mobile.data.remote.CreatePrescriptionRequest
 import org.ruralvitals.mobile.data.remote.CreatePrescriptionDiagnosis
 import org.ruralvitals.mobile.data.remote.CreatePrescriptionItem
 import org.ruralvitals.mobile.data.remote.CreateReferralRequest
+import org.ruralvitals.mobile.data.remote.DrugFormularyView
 import org.ruralvitals.mobile.data.remote.FacilityView
 import org.ruralvitals.mobile.data.remote.LoginRequest
 import org.ruralvitals.mobile.data.remote.PrescriptionView
 import org.ruralvitals.mobile.data.remote.RefreshRequest
 import org.ruralvitals.mobile.data.remote.ReferralView
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
+import org.ruralvitals.mobile.data.repository.AuthRepository
 import org.ruralvitals.mobile.data.repository.OutboxRepository
 import org.ruralvitals.mobile.data.security.ClinicalRole
 import org.ruralvitals.mobile.data.security.UserSession
@@ -99,6 +101,7 @@ class DoctorWorkbenchViewModel @Inject constructor(
     private val api: RuralVitalsApi,
     private val db: AppDatabase,
     private val outboxRepository: OutboxRepository,
+    private val authRepository: AuthRepository,
     private val ordersStore: ClinicalOrdersStore,
     private val tokenStore: SessionTokenStore
 ) : ViewModel() {
@@ -178,6 +181,13 @@ class DoctorWorkbenchViewModel @Inject constructor(
         }
         loadFacilities()
         refreshReferrals()
+    }
+
+    fun logout(onLoggedOut: () -> Unit) {
+        viewModelScope.launch {
+            authRepository.logout()
+            onLoggedOut()
+        }
     }
 
     private suspend fun ensureLiveDoctorAuth(): Boolean {
@@ -324,18 +334,21 @@ class DoctorWorkbenchViewModel @Inject constructor(
     }
 
     fun onPrescriptionDrugChanged(value: String) {
-        _uiState.update { it.copy(prescriptionDrugInput = value) }
+        _uiState.update { it.copy(prescriptionDrugInput = value, drugInputError = null, prescriptionError = null) }
     }
 
     fun onPrescriptionDosageChanged(value: String) {
-        _uiState.update { it.copy(prescriptionDosageInput = value) }
+        _uiState.update { it.copy(prescriptionDosageInput = value, dosageInputError = null, prescriptionError = null) }
     }
 
     fun applyQuickRxPreset(drug: String, sig: String) {
         _uiState.update {
             it.copy(
                 prescriptionDrugInput = drug,
-                prescriptionDosageInput = sig
+                prescriptionDosageInput = sig,
+                drugInputError = null,
+                dosageInputError = null,
+                prescriptionError = null
             )
         }
     }
@@ -444,33 +457,27 @@ class DoctorWorkbenchViewModel @Inject constructor(
         val baseNote = rawNotes.ifEmpty { "Reviewed by $docDisplay [${currentState.activeDoctorId}]" }
         val tierLabel = (target.effectiveTier ?: target.initialTier ?: TriageTier.GREEN).name
 
-        // Always persist prescription/care plan locally so the patient can view it in Patient Portal
         val resolvedDrugTitle = rxDrug.ifEmpty { "Clinical Care Plan & Follow-Up" }
         val resolvedDosage = rxDose.ifEmpty { "Follow physician instructions" }
-        ordersStore.savePrescription(
-            SavedPrescription(
-                encounterId = target.encounterId,
-                patientId = target.patientId,
-                patientName = target.patientFullName ?: "Patient",
-                doctorId = currentState.activeDoctorId,
-                doctorName = docDisplay,
-                drugAndStrength = resolvedDrugTitle,
-                dosageSig = resolvedDosage,
-                clinicalNotes = baseNote,
-                triageTier = tierLabel
-            )
-        )
-
         val fullDisposition = "$baseNote | Rx: $resolvedDrugTitle ($resolvedDosage)"
         val toFacilityId = currentState.selectedFacility?.facility_id
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmittingAction = true, statusBanner = null) }
+            _uiState.update {
+                it.copy(
+                    isSubmittingAction = true,
+                    statusBanner = null,
+                    drugInputError = null,
+                    prescriptionError = null
+                )
+            }
 
             // Persist prescription to backend API
             var prescriptionRes: Response<ApiEnvelope<PrescriptionView>>? = null
             var rxLocalNote: String? = null
             val isEncounterUuid = runCatching { java.util.UUID.fromString(target.encounterId) }.isSuccess
+            var matchedDrugId: String? = null
+            var matchedGeneric: String? = null
             if (isEncounterUuid) {
                 ensureLiveDoctorAuth()
                 val searchToken = rxDrug.split(Regex("\\s+")).firstOrNull()?.takeIf { it.length >= 2 }
@@ -485,62 +492,86 @@ class DoctorWorkbenchViewModel @Inject constructor(
                     val fallbackRes = runCatching { api.listFormulary(search = null, essentialOnly = false) }.getOrNull()
                     drugs = fallbackRes?.takeIf { it.isSuccessful }?.body()?.data.orEmpty()
                 }
-                val lowerDrug = rxDrug.lowercase()
-                val matchedDrug = drugs.firstOrNull { d ->
-                    val gen = d.genericName?.lowercase().orEmpty()
-                    val brand = d.brandExample?.lowercase().orEmpty()
-                    (gen.isNotBlank() && (lowerDrug.contains(gen) || (searchToken != null && gen.contains(searchToken.lowercase())))) ||
-                        (brand.isNotBlank() && (lowerDrug.contains(brand) || (searchToken != null && brand.contains(searchToken.lowercase()))))
-                } ?: drugs.firstOrNull()
-
-                val matchedDrugId = matchedDrug?.drugId?.takeIf {
+                val matchedDrug = findMatchingFormularyDrug(rxDrug, drugs)
+                matchedDrugId = matchedDrug?.drugId?.takeIf {
                     runCatching { java.util.UUID.fromString(it) }.isSuccess
                 }
-                val matchedGeneric = matchedDrug?.genericName
-                if (matchedDrugId != null) {
-                    val rxNotes = buildString {
-                        append("Rx: ")
-                        append(resolvedDrugTitle)
-                        append(" (")
-                        append(resolvedDosage)
-                        append(")")
-                        if (matchedGeneric != null && !lowerDrug.contains(matchedGeneric.lowercase())) {
-                            append(" [formulary match: ")
-                            append(matchedGeneric)
-                            append("]")
-                        }
-                        append(" | ")
-                        append(baseNote)
-                    }.take(3900)
-                    val dxTitle = rawNotes.ifEmpty { "Clinical Assessment & Telemedicine Review" }.take(190)
-                    val req = CreatePrescriptionRequest(
-                        encounter_id = target.encounterId,
-                        diagnosis = CreatePrescriptionDiagnosis(
-                            icd10_code = "Z00.0",
-                            diagnosis_title = if (dxTitle.length >= 2) dxTitle else "Clinical Assessment",
-                            clinical_notes = baseNote.take(3900)
-                        ),
-                        items = listOf(
-                            CreatePrescriptionItem(
-                                drug_id = matchedDrugId,
-                                dosage_schedule = resolvedDosage.take(64),
-                                duration_days = 7,
-                                quantity_dispensed = 7
-                            )
-                        ),
-                        doctor_notes = rxNotes,
-                        valid_days = 7
-                    )
-                    prescriptionRes = runCatching { api.createPrescription(req) }.getOrNull()
-                    if (prescriptionRes?.code() == 401) {
-                        if (refreshDoctorSession()) {
-                            prescriptionRes = runCatching { api.createPrescription(req) }.getOrNull()
-                        }
+                matchedGeneric = matchedDrug?.genericName
+                if (matchedDrugId == null) {
+                    val errMsg = if (drugs.isEmpty()) {
+                        "Could not verify \"$rxDrug\" against the formulary. Check connection and select a formulary drug."
+                    } else {
+                        "\"$rxDrug\" was not found in the formulary. Pick a formulary drug before submitting."
                     }
-                } else {
-                    rxLocalNote = "No formulary drug returned from backend"
+                    _uiState.update {
+                        it.copy(
+                            isSubmittingAction = false,
+                            drugInputError = errMsg,
+                            prescriptionError = errMsg,
+                            statusBanner = errMsg
+                        )
+                    }
+                    return@launch
                 }
-            } else {
+            }
+
+            // Persist prescription/care plan locally only after formulary validation succeeds
+            ordersStore.savePrescription(
+                SavedPrescription(
+                    encounterId = target.encounterId,
+                    patientId = target.patientId,
+                    patientName = target.patientFullName ?: "Patient",
+                    doctorId = currentState.activeDoctorId,
+                    doctorName = docDisplay,
+                    drugAndStrength = resolvedDrugTitle,
+                    dosageSig = resolvedDosage,
+                    clinicalNotes = baseNote,
+                    triageTier = tierLabel
+                )
+            )
+
+            if (isEncounterUuid && matchedDrugId != null) {
+                val lowerDrug = rxDrug.lowercase()
+                val rxNotes = buildString {
+                    append("Rx: ")
+                    append(resolvedDrugTitle)
+                    append(" (")
+                    append(resolvedDosage)
+                    append(")")
+                    if (matchedGeneric != null && !lowerDrug.contains(matchedGeneric.lowercase())) {
+                        append(" [formulary match: ")
+                        append(matchedGeneric)
+                        append("]")
+                    }
+                    append(" | ")
+                    append(baseNote)
+                }.take(3900)
+                val dxTitle = rawNotes.ifEmpty { "Clinical Assessment & Telemedicine Review" }.take(190)
+                val req = CreatePrescriptionRequest(
+                    encounter_id = target.encounterId,
+                    diagnosis = CreatePrescriptionDiagnosis(
+                        icd10_code = "Z00.0",
+                        diagnosis_title = if (dxTitle.length >= 2) dxTitle else "Clinical Assessment",
+                        clinical_notes = baseNote.take(3900)
+                    ),
+                    items = listOf(
+                        CreatePrescriptionItem(
+                            drug_id = matchedDrugId,
+                            dosage_schedule = resolvedDosage.take(64),
+                            duration_days = 7,
+                            quantity_dispensed = 7
+                        )
+                    ),
+                    doctor_notes = rxNotes,
+                    valid_days = 7
+                )
+                prescriptionRes = runCatching { api.createPrescription(req) }.getOrNull()
+                if (prescriptionRes?.code() == 401) {
+                    if (refreshDoctorSession()) {
+                        prescriptionRes = runCatching { api.createPrescription(req) }.getOrNull()
+                    }
+                }
+            } else if (!isEncounterUuid) {
                 rxLocalNote = "Encounter pending sync (local ID)"
             }
 
@@ -696,5 +727,22 @@ class DoctorWorkbenchViewModel @Inject constructor(
             compareBy<ReferralItem> { tierWeight(it.effectiveTier ?: it.initialTier) }
                 .thenByDescending { it.news2TotalScore ?: -1 }
         )
+    }
+
+    companion object {
+        internal fun findMatchingFormularyDrug(
+            rxDrug: String,
+            drugs: List<DrugFormularyView>
+        ): DrugFormularyView? {
+            val lowerDrug = rxDrug.trim().lowercase()
+            if (lowerDrug.isEmpty()) return null
+            val searchToken = lowerDrug.split(Regex("\\s+")).firstOrNull()?.takeIf { it.length >= 2 }
+            return drugs.firstOrNull { d ->
+                val gen = d.genericName?.lowercase().orEmpty()
+                val brand = d.brandExample?.lowercase().orEmpty()
+                (gen.isNotBlank() && (lowerDrug.contains(gen) || (searchToken != null && gen.contains(searchToken)))) ||
+                    (brand.isNotBlank() && (lowerDrug.contains(brand) || (searchToken != null && brand.contains(searchToken))))
+            }
+        }
     }
 }

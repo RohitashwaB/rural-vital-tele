@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ShieldCheck, ShieldAlert, Loader2, QrCode, Pill, Stethoscope } from 'lucide-react';
+import { ArrowLeft, ShieldCheck, ShieldAlert, QrCode, Pill, Stethoscope } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,16 +22,11 @@ function computeAge(dateOfBirth: string): number | null {
 const cardStatusVariant = (status: string) =>
   status === 'ACTIVE' ? 'success' : status === 'LOST' ? 'warning' : status === 'REPLACED' ? 'primary' : 'error';
 
-export default function DoctorPatientPage({ params }: { params: Promise<{ patientId: string }> }) {
-  const [resolvedParams, setResolvedParams] = useState<{ patientId: string } | null>(null);
+export default function DoctorPatientPage({ params }: { params: { patientId: string } }) {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [verification, setVerification] = useState<VerificationResult | null>(null);
 
-  useEffect(() => {
-    void params.then(setResolvedParams);
-  }, [params]);
-
-  const patientId = resolvedParams?.patientId || '';
+  const patientId = params.patientId;
   const { data: patient, isLoading } = usePatientClinicalView(patientId);
   const { data: prescriptionsData } = usePatientPrescriptions({ patientId, limit: 50 });
 
@@ -40,14 +35,6 @@ export default function DoctorPatientPage({ params }: { params: Promise<{ patien
   const age = p?.dateOfBirth ? computeAge(p.dateOfBirth) : null;
 
   const cryptoStatus = verification ? (verification.valid ? 'verified' : 'failed') : p ? 'pending' : 'pending';
-
-  if (!resolvedParams) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px] text-on-surface-variant">
-        <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading patient…
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col gap-gutter-lg">

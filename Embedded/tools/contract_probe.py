@@ -74,10 +74,7 @@ def der_to_raw(der: bytes) -> bytes:
     s = der[i:i + slen]
 
     def pad(b: bytes) -> bytes:
-        b = b.lstrip(b"\x00")
-        if b[0] & 0x80:
-            b = b"\x00" + b
-        return b.rjust(32, b"\x00")[-32:]
+        return b.lstrip(b"\x00").rjust(32, b"\x00")[-32:]
 
     return pad(r) + pad(s)
 
@@ -128,8 +125,8 @@ def build_encounter(device_id: str, priv: ec.EllipticCurvePrivateKey):
 
     raw = canonical_cbor(payload)
     digest = hashlib.sha256(raw).digest()
-    # Deterministic-ish sign (cryptography library; RFC 6979 default for EC in newer versions)
-    sig_der = priv.sign(digest, ec.ECDSA(hashes.SHA256()))
+    # Sign raw bytes once (ec.ECDSA(hashes.SHA256()) hashes internally).
+    sig_der = priv.sign(raw, ec.ECDSA(hashes.SHA256()))
     sig_raw = der_to_raw(sig_der)
 
     return {

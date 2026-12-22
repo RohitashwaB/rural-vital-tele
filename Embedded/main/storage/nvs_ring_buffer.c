@@ -2,8 +2,11 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
+#ifndef RVT_NATIVE_HOST
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#endif
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "nvs_ring";
@@ -11,19 +14,17 @@ static const char *TAG = "nvs_ring";
 static nvs_handle_t g_nvs = 0;
 static bool g_nvs_open = false;
 
-#define RVT_NVS_PERSIST_SLOTS 8
-
 static ActiveEncounter_t s_ring_buf[RVT_RING_RECORDS];
 static uint32_t s_ring_idx = 0;
 static bool s_ring_loaded = false;
+#ifndef RVT_NATIVE_HOST
 static StaticSemaphore_t s_ring_mtx_cb;
 static SemaphoreHandle_t s_ring_mtx = NULL;
+#endif
 
 static void slot_key(uint32_t slot, char out[8])
 {
-    out[0] = 'e';
-    out[1] = (char)('0' + (slot % RVT_NVS_PERSIST_SLOTS));
-    out[2] = '\0';
+    snprintf(out, 8, "e%02u", (unsigned)(slot % RVT_RING_RECORDS));
 }
 
 static void load_ring_locked(void)
@@ -37,11 +38,12 @@ static void load_ring_locked(void)
         s_ring_idx >= RVT_RING_RECORDS) {
         s_ring_idx = 0;
     }
-    for (uint32_t i = 0; i < RVT_NVS_PERSIST_SLOTS; i++) {
+    for (uint32_t i = 0; i < RVT_RING_RECORDS; i++) {
         char k[8];
         slot_key(i, k);
         size_t esz = sizeof(ActiveEncounter_t);
-        if (nvs_get_blob(g_nvs, k, &s_ring_buf[i], &esz) != ESP_OK) {
+        if (nvs_get_blob(g_nvs, k, &s_ring_buf[i], &esz) != ESP_OK ||
+            esz != sizeof(ActiveEncounter_t)) {
             memset(&s_ring_buf[i], 0, sizeof(ActiveEncounter_t));
         }
     }
@@ -50,17 +52,21 @@ static void load_ring_locked(void)
 
 static inline void ring_lock(void)
 {
+#ifndef RVT_NATIVE_HOST
     if (!s_ring_mtx) {
         s_ring_mtx = xSemaphoreCreateMutexStatic(&s_ring_mtx_cb);
     }
     xSemaphoreTake(s_ring_mtx, portMAX_DELAY);
+#endif
 }
 
 static inline void ring_unlock(void)
 {
+#ifndef RVT_NATIVE_HOST
     if (s_ring_mtx) {
         xSemaphoreGive(s_ring_mtx);
     }
+#endif
 }
 
 /*--------------------------------------------------------------------------
@@ -68,14 +74,16 @@ static inline void ring_unlock(void)
  *--------------------------------------------------------------------------*/
 esp_err_t rvt_nvs_ring_init(void)
 {
+#ifndef RVT_NATIVE_HOST
     if (!s_ring_mtx) {
         s_ring_mtx = xSemaphoreCreateMutexStatic(&s_ring_mtx_cb);
     }
+#endif
     if (g_nvs_open) return ESP_OK;
     esp_err_t err = nvs_open(RVT_NVS_NS, NVS_READWRITE, &g_nvs);
     if (err != ESP_OK) return err;
     g_nvs_open = true;
-    ESP_LOGI(TAG, "NVS namespace '%s' opened (encrypted)", RVT_NVS_NS);
+    ESP_LOGI(TAG, "NVS namespace '%s' opened", RVT_NVS_NS);
     return ESP_OK;
 }
 
@@ -109,7 +117,7 @@ esp_err_t rvt_nvs_ring_store_ruleset(const uint8_t *ruleset, size_t len)
 
 /*--------------------------------------------------------------------------
  * 50-record offline ring buffer of ActiveEncounter_t.
- * Stored as a single NVS blob: [ActiveEncounter_t x 50][uint32 write_idx].
+ * Stored as 50 distinct NVS blobs ("e00".."e49") plus a write index.
  *--------------------------------------------------------------------------*/
 esp_err_t rvt_nvs_ring_append_encounter(const ActiveEncounter_t *enc)
 {
@@ -121,11 +129,12 @@ esp_err_t rvt_nvs_ring_append_encounter(const ActiveEncounter_t *enc)
 
     uint32_t write_slot = s_ring_idx;
     s_ring_buf[write_slot] = *enc;
+    s_ring_buf[write_slot].valid = 1;
     s_ring_idx = (s_ring_idx + 1) % RVT_RING_RECORDS;
 
     char k[8];
     slot_key(write_slot, k);
-    esp_err_t err = nvs_set_blob(g_nvs, k, enc, sizeof(ActiveEncounter_t));
+    esp_err_t err = nvs_set_blob(g_nvs, k, &s_ring_buf[write_slot], sizeof(ActiveEncounter_t));
     if (err == ESP_OK) {
         nvs_set_blob(g_nvs, RVT_NVS_KEY_RINGIDX, &s_ring_idx, sizeof(s_ring_idx));
         err = nvs_commit(g_nvs);
@@ -148,7 +157,8 @@ esp_err_t rvt_nvs_ring_mark_synced(const rvt_uuid_t *encounter_id)
 
     bool found = false;
     for (int i = 0; i < RVT_RING_RECORDS; i++) {
-        if (memcmp(s_ring_buf[i].encounter_id.bytes, encounter_id->bytes, RVT_UUID_LEN) == 0) {
+        if (s_ring_buf[i].valid &&
+            memcmp(s_ring_buf[i].encounter_id.bytes, encounter_id->bytes, RVT_UUID_LEN) == 0) {
             s_ring_buf[i].synced = 1;
             found = true;
             char k[8];
@@ -175,7 +185,7 @@ size_t rvt_nvs_ring_read_pending(ActiveEncounter_t *out, size_t max_count)
     load_ring_locked();
     size_t n = 0;
     for (int i = 0; i < RVT_RING_RECORDS && n < max_count; i++) {
-        if (s_ring_buf[i].encounter_id.bytes[0] != 0 && !s_ring_buf[i].synced) {
+        if (s_ring_buf[i].valid && !s_ring_buf[i].synced) {
             out[n++] = s_ring_buf[i];
         }
     }
@@ -191,7 +201,7 @@ size_t rvt_nvs_ring_pending_count(void)
     load_ring_locked();
     size_t n = 0;
     for (int i = 0; i < RVT_RING_RECORDS; i++) {
-        if (s_ring_buf[i].encounter_id.bytes[0] != 0 && !s_ring_buf[i].synced) n++;
+        if (s_ring_buf[i].valid && !s_ring_buf[i].synced) n++;
     }
     ring_unlock();
     return n;

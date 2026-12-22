@@ -5,6 +5,7 @@ import * as syncController from './sync.controller';
 import {
   createEncounterValidation,
   listAuditLogsValidation,
+  listGatewayRejectionsValidation,
   pullValidation,
   syncPushValidation,
 } from './sync.validation';
@@ -37,6 +38,13 @@ router.get(
   checkAuth('ADMIN'),
   validateRequest(listAuditLogsValidation),
   syncController.listAuditLogs,
+);
+
+router.get(
+  '/audit/gateway-rejections',
+  checkAuth('ADMIN'),
+  validateRequest(listGatewayRejectionsValidation),
+  syncController.listGatewayRejections,
 );
 
 export const syncRouter = router;

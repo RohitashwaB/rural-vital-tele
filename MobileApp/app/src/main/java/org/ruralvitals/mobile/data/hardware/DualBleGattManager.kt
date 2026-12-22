@@ -196,6 +196,53 @@ object Esp32CborParser {
     }
 }
 
+/** Serializes 0xFFEF ACK writes so at most one GATT characteristic write is in flight. */
+internal class SerializedAckQueue {
+    private val pendingIds = LinkedHashSet<String>()
+    private var inFlightId: String? = null
+
+    @Synchronized
+    fun enqueue(encounterId: String) {
+        pendingIds.add(encounterId)
+    }
+
+    @Synchronized
+    fun nextToDispatch(): String? {
+        if (inFlightId != null) return null
+        val next = pendingIds.firstOrNull() ?: return null
+        inFlightId = next
+        return next
+    }
+
+    @Synchronized
+    fun onWriteStartFailed(encounterId: String) {
+        if (inFlightId == encounterId) {
+            inFlightId = null
+        }
+    }
+
+    @Synchronized
+    fun onWriteCompleted(success: Boolean): Boolean {
+        val completed = inFlightId
+        inFlightId = null
+        if (success && completed != null) {
+            pendingIds.remove(completed)
+        }
+        return success && pendingIds.isNotEmpty()
+    }
+
+    @Synchronized
+    fun onDisconnected() {
+        inFlightId = null
+    }
+
+    @Synchronized
+    fun pendingCount(): Int = pendingIds.size
+
+    @Synchronized
+    fun hasPending(): Boolean = pendingIds.isNotEmpty()
+}
+
 @Singleton
 @SuppressLint("MissingPermission")
 class DualBleGattManager @Inject constructor(
@@ -254,6 +301,52 @@ class DualBleGattManager @Inject constructor(
             val espDbp = if (bytes.size >= 9) (buf.getShort(7).toInt() and 0xFFFF) else 0
             val bpSrc = if (bytes.size >= 10) (buf.get(9).toInt() and 0xFF) else 0
             return DecodedLiveVitalsPacket(spo2, hr, tempRaw, sqi, espSbp, espDbp, bpSrc)
+        }
+
+        /** Parses a reassembled 0xFFE7 record payload into status, optional extra, CBOR, and sig64. */
+        internal fun parseReassembledRecordPayload(payload: ByteArray): RelayedEsp32Record {
+            require(payload.isNotEmpty()) { "FFE7 payload empty" }
+            val status = payload[0].toInt() and 0xFF
+            var pos = 1
+            var extra: Int? = null
+            if (status == REC_MISSING_VITALS) {
+                require(payload.size >= 2) { "FFE7 missing-vitals payload truncated" }
+                extra = payload[pos++].toInt() and 0xFF
+            }
+            require(payload.size >= pos + 2) { "FFE7 payload header truncated" }
+            val bodyLen = (payload[pos].toInt() and 0xFF) or ((payload[pos + 1].toInt() and 0xFF) shl 8)
+            pos += 2
+            require(payload.size == pos + bodyLen) { "FFE7 body_len $bodyLen inconsistent with payload ${payload.size}" }
+            return if (status == REC_OK || status == REC_OK_NO_NFC) {
+                require(bodyLen >= 64) { "FFE7 body shorter than sig64" }
+                val cbor = payload.copyOfRange(pos, pos + bodyLen - 64)
+                val sig = payload.copyOfRange(pos + bodyLen - 64, pos + bodyLen)
+                val fields = Esp32CborParser.decodeTopLevelMap(cbor)
+                RelayedEsp32Record(status, extra, cbor, sig, fields)
+            } else {
+                RelayedEsp32Record(status, extra, ByteArray(0), ByteArray(0), emptyMap())
+            }
+        }
+
+        /** Reassembles ordered 0xFFE7 indication chunks (seq, flags, data...) and parses the payload. */
+        internal fun reassembleRecordChunks(chunks: List<ByteArray>): RelayedEsp32Record {
+            val out = ByteArrayOutputStream()
+            var nextSeq = 0
+            var finished = false
+            for (chunk in chunks) {
+                require(chunk.size >= 2) { "FFE7 chunk too short" }
+                val seq = chunk[0].toInt() and 0xFF
+                val flags = chunk[1].toInt() and 0xFF
+                require(seq == nextSeq) { "FFE7 chunk seq $seq, expected $nextSeq" }
+                out.write(chunk, 2, chunk.size - 2)
+                nextSeq++
+                if (flags and REC_FLAG_LAST != 0) {
+                    finished = true
+                    break
+                }
+            }
+            require(finished) { "FFE7 stream truncated before LAST chunk" }
+            return parseReassembledRecordPayload(out.toByteArray())
         }
 
         /** Maps raw 0xFFE4 tempC*10 to °C, or null when sensor is absent (0). */
@@ -383,7 +476,7 @@ class DualBleGattManager @Inject constructor(
     private var userRequestedDisconnect = false
     private var autoReconnectAttempted = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val pendingAckEncounterIds = mutableSetOf<String>()
+    private val ackQueue = SerializedAckQueue()
 
     private var directBpMeasurement: BpMeasurement? = null
     private var esp32BpMeasurement: BpMeasurement? = null
@@ -500,8 +593,16 @@ class DualBleGattManager @Inject constructor(
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
-            val deferred = synchronized(writeResults) { writeResults.remove(characteristic.uuid) }
-            deferred?.complete(status == BluetoothGatt.GATT_SUCCESS)
+            val success = status == BluetoothGatt.GATT_SUCCESS
+            if (characteristic.uuid == UUID_ESP32_ACK) {
+                if (ackQueue.onWriteCompleted(success)) {
+                    drainPendingAckQueue()
+                }
+            } else {
+                val deferred = synchronized(writeResults) { writeResults.remove(characteristic.uuid) }
+                deferred?.complete(success)
+                drainPendingAckQueue()
+            }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -662,7 +763,7 @@ class DualBleGattManager @Inject constructor(
                 if (esp32RecordEnabled && _esp32State.value != BleLinkState.READY) {
                     _esp32State.value = BleLinkState.READY
                 }
-                val acked = flushPendingRecordAcks()
+                val acked = drainPendingAckQueue()
                 if (!acked) {
                     // Snapshot current ESP32 vitals + Omron BP immediately if 0xFFE4 supports READ.
                     esp32Characteristic(UUID_ESP32_VITALS_CHAR)?.let { chr ->
@@ -731,6 +832,7 @@ class DualBleGattManager @Inject constructor(
             esp32Gatt = null
             esp32RecordEnabled = false
             esp32BpMeasurement = null
+            ackQueue.onDisconnected()
             recordDeferred?.completeExceptionally(IllegalStateException("ESP32 disconnected (status $status)"))
             recordDeferred = null
             _esp32State.value = BleLinkState.DISCONNECTED
@@ -904,6 +1006,7 @@ class DualBleGattManager @Inject constructor(
         esp32RecordEnabled = false
         esp32BpMeasurement = null
         directBpMeasurement = null
+        ackQueue.onDisconnected()
         synchronized(this) {
             cccdWriteQueue.clear()
             activeDescriptorWrite = null
@@ -977,28 +1080,7 @@ class DualBleGattManager @Inject constructor(
             recordBuffer.write(chunk, 2, chunk.size - 2)
             recordNextSeq++
             if (flags and REC_FLAG_LAST != 0) {
-                val payload = recordBuffer.toByteArray()
-                require(payload.isNotEmpty()) { "FFE7 payload empty" }
-                val status = payload[0].toInt() and 0xFF
-                var pos = 1
-                var extra: Int? = null
-                if (status == REC_MISSING_VITALS) {
-                    require(payload.size >= 2) { "FFE7 missing-vitals payload truncated" }
-                    extra = payload[pos++].toInt() and 0xFF
-                }
-                require(payload.size >= pos + 2) { "FFE7 payload header truncated" }
-                val bodyLen = (payload[pos].toInt() and 0xFF) or ((payload[pos + 1].toInt() and 0xFF) shl 8)
-                pos += 2
-                require(payload.size == pos + bodyLen) { "FFE7 body_len $bodyLen inconsistent with payload ${payload.size}" }
-                if (status == REC_OK || status == REC_OK_NO_NFC) {
-                    require(bodyLen >= 64) { "FFE7 body shorter than sig64" }
-                    val cbor = payload.copyOfRange(pos, pos + bodyLen - 64)
-                    val sig = payload.copyOfRange(pos + bodyLen - 64, pos + bodyLen)
-                    val fields = Esp32CborParser.decodeTopLevelMap(cbor)
-                    deferred.complete(RelayedEsp32Record(status, extra, cbor, sig, fields))
-                } else {
-                    deferred.complete(RelayedEsp32Record(status, extra, ByteArray(0), ByteArray(0), emptyMap()))
-                }
+                deferred.complete(parseReassembledRecordPayload(recordBuffer.toByteArray()))
             }
         } catch (e: Exception) {
             deferred.completeExceptionally(e)
@@ -1153,7 +1235,6 @@ class DualBleGattManager @Inject constructor(
                 cborBytes = record.cborBytes,
                 sigRaw = record.sigRaw
             )
-            synchronized(pendingAckEncounterIds) { pendingAckEncounterIds.add(entity.encounterId) }
             return entity
         } finally {
             synchronized(this) { if (recordDeferred === deferred) recordDeferred = null }
@@ -1161,32 +1242,41 @@ class DualBleGattManager @Inject constructor(
     }
 
     /**
-     * Writes encounter_id[16] to 0xFFEF. Call ONLY after the backend accepted
+     * Queues encounter_id[16] for 0xFFEF. Call ONLY after the backend accepted
      * the encounter (2xx from /sync/push); deletes the record from the ESP32 outbox.
      */
     fun sendRecordAck(encounterId: String): Boolean {
-        val pending = synchronized(pendingAckEncounterIds) { pendingAckEncounterIds.contains(encounterId) }
-        if (!pending) return false
-        val gatt = esp32Gatt ?: return false
-        val chr = esp32Characteristic(UUID_ESP32_ACK) ?: return false
-        val bytes = runCatching { uuidToBytes(encounterId) }.getOrNull() ?: return false
-        val started: Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(chr, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            chr.value = bytes
-            @Suppress("DEPRECATION")
-            gatt.writeCharacteristic(chr)
-        }
-        if (started) synchronized(pendingAckEncounterIds) { pendingAckEncounterIds.remove(encounterId) }
-        return started
+        if (runCatching { uuidToBytes(encounterId) }.isFailure) return false
+        ackQueue.enqueue(encounterId)
+        return drainPendingAckQueue()
     }
 
-    private fun flushPendingRecordAcks(): Boolean {
-        val ids = synchronized(pendingAckEncounterIds) { pendingAckEncounterIds.toList() }
-        var sentAny = false
-        ids.forEach { if (sendRecordAck(it)) sentAny = true }
-        return sentAny
+    private fun drainPendingAckQueue(): Boolean {
+        val gatt = esp32Gatt ?: return false
+        if (writingDescriptor) return false
+        if (synchronized(writeResults) { writeResults.isNotEmpty() }) return false
+        val chr = esp32Characteristic(UUID_ESP32_ACK) ?: return false
+        val id = ackQueue.nextToDispatch() ?: return false
+        val bytes = runCatching { uuidToBytes(id) }.getOrNull()
+        if (bytes == null) {
+            ackQueue.onWriteCompleted(true)
+            return false
+        }
+        val started: Boolean = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(chr, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                chr.value = bytes
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(chr)
+            }
+        }.getOrDefault(false)
+        if (!started) {
+            ackQueue.onWriteStartFailed(id)
+            return false
+        }
+        return true
     }
 
     private fun enableNotifyOrIndicate(

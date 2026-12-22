@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.ruralvitals.mobile.data.local.EncounterSyncStatus
 import org.ruralvitals.mobile.data.local.NearbyHealthcareProvider
 import org.ruralvitals.mobile.data.local.SavedPrescription
 import org.ruralvitals.mobile.ui.components.TriageTierBadge
@@ -44,7 +45,8 @@ import org.ruralvitals.mobile.ui.components.VitalMetricCard
 @Composable
 fun PatientPortalScreen(
     viewModel: PatientPortalViewModel,
-    onBackToLanding: () -> Unit = {}
+    onBackToLanding: () -> Unit = {},
+    onLogout: () -> Unit = onBackToLanding
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -91,10 +93,10 @@ fun PatientPortalScreen(
                     )
                 }
                 OutlinedButton(
-                    onClick = onBackToLanding,
+                    onClick = { viewModel.logout(onLogout) },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text("Switch Role", maxLines = 1, softWrap = false)
+                    Text("Logout", maxLines = 1, softWrap = false)
                 }
             }
 
@@ -493,9 +495,13 @@ fun PatientPortalScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Doctor: ${item.routedDoctorLabel} • ${if (item.isSynced) "Synced" else "Pending"}",
+                                    text = "Doctor: ${item.routedDoctorLabel} • ${item.syncStatusLabel}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (item.syncStatus == EncounterSyncStatus.REJECTED) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                             TriageTierBadge(tier = item.triageTier, news2Score = item.news2Score)

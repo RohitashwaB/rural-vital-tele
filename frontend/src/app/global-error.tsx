@@ -10,7 +10,7 @@ export default function GlobalError({ error: _error, reset }: { error: Error & {
         <meta charSet="utf-8" />
         <title>Error - Rural Vitals</title>
       </head>
-      <body className="bg-clinical-slate">
+      <body className="bg-slate-900">
         <div className="min-h-screen flex items-center justify-center p-4">
           <div className="text-center max-w-md">
             <AlertTriangle className="h-16 w-16 text-news2-red mx-auto mb-4" />

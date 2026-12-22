@@ -95,12 +95,23 @@ function validateVitalsRanges(vitals: CBORPayload['vitals']): { valid: boolean; 
   return { valid: errors.length === 0, errors };
 }
 
-function validateTimestamp(timestamp: number): { valid: boolean; error?: string } {
+export const DEFAULT_MAX_CARD_AGE_MS = 48 * 60 * 60 * 1000;
+
+export interface VerifyCardOptions {
+  maxAgeMs?: number;
+  getJwks?: () => Promise<{ keys: JsonWebKey[]; revokedAt?: Record<string, number> } | null>;
+  checkRevoked?: (kid: string) => Promise<boolean>;
+}
+
+function validateTimestamp(
+  timestamp: number,
+  maxAgeMs: number = DEFAULT_MAX_CARD_AGE_MS
+): { valid: boolean; error?: string } {
   const now = Date.now();
-  const fiveMinutesAgo = now - 5 * 60 * 1000;
+  const oldestAllowed = now - maxAgeMs;
   const oneHourFuture = now + 60 * 60 * 1000;
 
-  if (timestamp < fiveMinutesAgo) {
+  if (timestamp < oldestAllowed) {
     return { valid: false, error: `Timestamp too old: ${new Date(timestamp).toISOString()}` };
   }
   if (timestamp > oneHourFuture) {
@@ -109,7 +120,13 @@ function validateTimestamp(timestamp: number): { valid: boolean; error?: string 
   return { valid: true };
 }
 
-export async function verifyCborCardPayload(cborBytes: Uint8Array): Promise<VerificationResult> {
+export async function verifyCborCardPayload(
+  cborBytes: Uint8Array,
+  options: VerifyCardOptions = {}
+): Promise<VerificationResult> {
+  const maxAgeMs = options.maxAgeMs ?? DEFAULT_MAX_CARD_AGE_MS;
+  const loadJwks = options.getJwks ?? getCachedJWKS;
+  const checkRevoked = options.checkRevoked ?? isKeyRevoked;
   let payload: CBORPayload;
 
   try {
@@ -189,7 +206,7 @@ export async function verifyCborCardPayload(cborBytes: Uint8Array): Promise<Veri
 
   // Payload timestamp is Unix seconds from DS3231 RTC; convert to ms for comparison
   const payloadTimestampMs = payload.timestamp * 1000;
-  const timestampValidation = validateTimestamp(payloadTimestampMs);
+  const timestampValidation = validateTimestamp(payloadTimestampMs, maxAgeMs);
   if (!timestampValidation.valid) {
     return {
       valid: false,
@@ -201,24 +218,26 @@ export async function verifyCborCardPayload(cborBytes: Uint8Array): Promise<Veri
   }
 
   // Check key revocation: reject if key was revoked BEFORE or AT the payload signing time
-  const revoked = await isKeyRevoked(payload.kid);
+  const revoked = await checkRevoked(payload.kid);
   if (revoked) {
     // isKeyRevoked only returns boolean; we need to compare timestamps
     // Fetch full JWKS to get revocation timestamp
-    const jwks = await getCachedJWKS();
+    const jwks = await loadJwks();
     const revokedAt = jwks?.revokedAt?.[payload.kid];
-    if (revokedAt && revokedAt <= payloadTimestampMs) {
+    if (revokedAt === undefined || revokedAt <= payloadTimestampMs) {
+      const revokedLabel =
+        revokedAt !== undefined ? new Date(revokedAt).toISOString() : 'unknown time';
       return {
         valid: false,
         payload: null,
         verifiedAt: Date.now(),
         keyId: payload.kid,
-        error: `Key ${payload.kid} was revoked at ${new Date(revokedAt).toISOString()} (payload signed at ${new Date(payloadTimestampMs).toISOString()})`,
+        error: `Key ${payload.kid} was revoked at ${revokedLabel} (payload signed at ${new Date(payloadTimestampMs).toISOString()})`,
       };
     }
   }
 
-  const jwks = await getCachedJWKS();
+  const jwks = await loadJwks();
   if (!jwks) {
     return {
       valid: false,

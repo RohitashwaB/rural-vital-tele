@@ -15,7 +15,7 @@ export const enrollDevice = catchAsync(async (req: Request, res: Response) => {
       throw new AppError(403, 'Caregivers may only enroll devices for their own account');
     }
   }
-  const device = await deviceService.enrollDevice(req.body);
+  const device = await deviceService.enrollDevice(req.body, actor);
   sendResponse(res, { statusCode: 201, message: 'Edge device enrolled', data: device });
 });
 

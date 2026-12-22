@@ -8,6 +8,7 @@ import {
   verifyEcdsaP256Signature,
   type PublicJwk,
 } from '../../utils/ecdsaVerifier';
+import type { AuthenticatedUser } from '../../middleware/checkAuth';
 import type { DeviceView, EnrollDeviceInput, JwksResponse } from './device.interface';
 
 function toDeviceView(device: {
@@ -42,7 +43,7 @@ function toDeviceView(device: {
   };
 }
 
-export async function enrollDevice(input: EnrollDeviceInput): Promise<DeviceView> {
+export async function enrollDevice(input: EnrollDeviceInput, actor: AuthenticatedUser): Promise<DeviceView> {
   const facility = await prisma.facility.findUnique({
     where: { facility_id: input.assigned_facility_id },
   });
@@ -65,6 +66,16 @@ export async function enrollDevice(input: EnrollDeviceInput): Promise<DeviceView
   if (existing) {
     if (existing.status === 'REVOKED') {
       throw new AppError(403, 'Device is revoked and cannot be re-enrolled');
+    }
+    if (actor.role !== 'ADMIN') {
+      const sameFacility = existing.assigned_facility_id === actor.facilityId;
+      const sameChw =
+        existing.assigned_chw_id !== null &&
+        existing.assigned_chw_id === actor.userId &&
+        (!input.assigned_chw_id || input.assigned_chw_id === actor.userId);
+      if (existing.status !== 'ACTIVE' || !sameFacility || !sameChw) {
+        throw new AppError(403, 'You are not authorized to re-enroll this hardware serial');
+      }
     }
     const { jwk, pem } = pemToPublicJwk(input.public_key_pem, existing.device_id);
     const updated = await prisma.edgeDevice.update({
@@ -206,7 +217,6 @@ export async function getJwks(): Promise<JwksResponse> {
   const devices = await prisma.edgeDevice.findMany({
     select: {
       device_id: true,
-      hardware_serial: true,
       status: true,
       revoked_at: true,
       public_key_jwk: true,
@@ -240,7 +250,6 @@ export async function getJwks(): Promise<JwksResponse> {
       alg: 'ES256',
       status: device.status,
       revoked_at: device.revoked_at ? device.revoked_at.toISOString() : null,
-      serial: device.hardware_serial,
     });
   }
 

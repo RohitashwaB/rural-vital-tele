@@ -16,7 +16,7 @@ export function Header() {
             <Link href="/login" className="text-sm font-medium text-slate-300 hover:text-white transition-colors">
               Sign In
             </Link>
-            <Link href="/login" className="bg-deep-teal text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-deep-teal/90 transition-colors">
+            <Link href="/login" className="bg-primary text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-primary-hover transition-colors">
               Get Started
             </Link>
           </nav>

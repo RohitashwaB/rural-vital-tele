@@ -105,7 +105,7 @@ export function generateOpaqueRefCode(): string {
 }
 
 export function hashRecipientPhone(phoneE164: string): string {
-  return crypto.createHash('sha256').update(phoneE164).digest('hex');
+  return crypto.createHmac('sha256', config.sms.phoneHashSecret).update(phoneE164).digest('hex');
 }
 
 export function maskPhonePreview(phoneE164: string): string {
@@ -219,7 +219,7 @@ export async function resolveSmsContent(input: {
   return { body, ...analysis, templateId: record?.template_id ?? null };
 }
 
-async function processSmsLog(smsLogId: string): Promise<void> {
+export async function processSmsLog(smsLogId: string): Promise<void> {
   const log = await prisma.smsDispatchLog.findUnique({
     where: { sms_log_id: smsLogId },
     include: { patient: true },
@@ -245,7 +245,7 @@ async function processSmsLog(smsLogId: string): Promise<void> {
       return;
     }
 
-    const language = log.patient.sms_language as SmsLanguageCode;
+    const language = (log.language ?? log.patient.sms_language) as SmsLanguageCode;
     const content = await resolveSmsContent({
       templateCode: log.template_code,
       language,
@@ -282,32 +282,39 @@ async function processSmsLog(smsLogId: string): Promise<void> {
 
 let workerStarted = false;
 let sweepTimer: NodeJS.Timeout | null = null;
+let sweepInFlight = false;
 let queueLoopRunning = false;
 let queueClient: ReturnType<typeof redis.duplicate> | null = null;
 
 async function sweepQueuedSms(): Promise<void> {
-  // Recover logs that were claimed but never handed to the gateway (e.g. a crash
-  // between claiming and sending) so they are retried instead of sticking.
-  await prisma.smsDispatchLog.updateMany({
-    where: {
-      delivery_status: 'SENT_TO_GATEWAY',
-      gateway_message_id: null,
-      queued_at: { lt: new Date(Date.now() - 2 * 60 * 1000) },
-    },
-    data: { delivery_status: 'QUEUED' },
-  });
-
-  const pending = await prisma.smsDispatchLog.findMany({
-    where: { delivery_status: 'QUEUED' },
-    orderBy: { queued_at: 'asc' },
-    take: 10,
-    select: { sms_log_id: true },
-  });
-
-  for (const entry of pending) {
-    await processSmsLog(entry.sms_log_id).catch((error) => {
-      console.error('[sms-worker] failed to process', entry.sms_log_id, error);
+  if (sweepInFlight) return;
+  sweepInFlight = true;
+  try {
+    // Recover logs that were claimed but never handed to the gateway (e.g. a crash
+    // between claiming and sending) so they are retried instead of sticking.
+    await prisma.smsDispatchLog.updateMany({
+      where: {
+        delivery_status: 'SENT_TO_GATEWAY',
+        gateway_message_id: null,
+        queued_at: { lt: new Date(Date.now() - 2 * 60 * 1000) },
+      },
+      data: { delivery_status: 'QUEUED' },
     });
+
+    const pending = await prisma.smsDispatchLog.findMany({
+      where: { delivery_status: 'QUEUED' },
+      orderBy: { queued_at: 'asc' },
+      take: 10,
+      select: { sms_log_id: true },
+    });
+
+    for (const entry of pending) {
+      await processSmsLog(entry.sms_log_id).catch((error) => {
+        console.error('[sms-worker] failed to process', entry.sms_log_id, error);
+      });
+    }
+  } finally {
+    sweepInFlight = false;
   }
 }
 
@@ -324,7 +331,7 @@ async function consumeRedisQueue(): Promise<void> {
       return;
     }
 
-    queueClient = redis.duplicate();
+    queueClient = redis.duplicate({ maxRetriesPerRequest: null });
     queueClient.on('error', () => undefined);
     if (queueClient.status === 'wait') await queueClient.connect();
 

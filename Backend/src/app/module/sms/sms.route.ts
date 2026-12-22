@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { checkAuth } from '../../middleware/checkAuth';
 import { validateRequest } from '../../middleware/validateRequest';
-import { auditLogger } from '../../middleware/auditLogger';
 import * as smsController from './sms.controller';
 import {
   deliveryCallbackValidation,
@@ -15,7 +14,6 @@ router.post(
   '/sms/dispatch',
   checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
   validateRequest(dispatchSmsValidation),
-  auditLogger('SMS_DISPATCH_REQUEST', 'sync_audit', 'sms_dispatch_logs'),
   smsController.dispatch,
 );
 

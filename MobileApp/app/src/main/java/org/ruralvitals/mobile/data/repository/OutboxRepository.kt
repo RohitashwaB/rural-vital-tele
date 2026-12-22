@@ -22,6 +22,7 @@ import org.ruralvitals.mobile.data.local.AppDatabase
 import org.ruralvitals.mobile.data.local.CachedJwksEntity
 import org.ruralvitals.mobile.data.local.CachedRulesetEntity
 import org.ruralvitals.mobile.data.local.EncounterEntity
+import org.ruralvitals.mobile.data.local.EncounterSyncStatus
 import org.ruralvitals.mobile.data.local.SyncCursorEntity
 import org.ruralvitals.mobile.data.remote.EncounterSyncItemInput
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
@@ -46,6 +47,30 @@ data class EnqueuedEncounterResult(
     val cborBytes: ByteArray
 )
 
+data class SyncPushOutcome(
+    val accepted: Int = 0,
+    val duplicate: Int = 0,
+    val rejected: Int = 0,
+    val retry: Int = 0,
+    val networkError: Boolean = false,
+    val httpErrorCode: Int? = null,
+    val summary: String
+) {
+    val shouldRetryWork: Boolean
+        get() = networkError ||
+            retry > 0 ||
+            httpErrorCode == 408 ||
+            httpErrorCode == 429 ||
+            (httpErrorCode != null && httpErrorCode >= 500)
+
+    val isHardClientError: Boolean
+        get() = !shouldRetryWork &&
+            httpErrorCode != null &&
+            httpErrorCode in 400..499 &&
+            httpErrorCode != 408 &&
+            httpErrorCode != 429
+}
+
 @Singleton
 class OutboxRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -60,7 +85,11 @@ class OutboxRepository @Inject constructor(
 ) {
     companion object {
         private const val UNIQUE_SYNC_WORK = "rural_vitals_outbox_sync"
-        private const val CURSOR_GLOBAL = "global"
+        private const val CURSOR_PATIENTS = "patients"
+        private const val CURSOR_CARDS = "cards"
+        private const val CURSOR_ENCOUNTERS = "encounters"
+        private const val CURSOR_REFERRALS = "referrals"
+        private const val CURSOR_PRESCRIPTIONS = "prescriptions"
 
         internal fun isRecoverableSyncRejection(reason: String?, message: String?): Boolean {
             val text = "${reason.orEmpty()} ${message.orEmpty()}".lowercase()
@@ -69,10 +98,18 @@ class OutboxRepository @Inject constructor(
                 "chw_user_id" in text ||
                 "stale_ruleset" in text
         }
+
+        internal fun isEsp32RelayedRow(vitalsJson: String, news2InputsJson: String): Boolean {
+            return vitalsJson.contains("\"spo2_pct\"") ||
+                news2InputsJson.contains("\"respiratory_rate_bpm\"")
+        }
+
+        private fun isTransientHttpStatus(code: Int): Boolean =
+            code == 401 || code == 408 || code == 429 || code >= 500
     }
 
     private val syncMutex = Mutex()
-    @Volatile private var lastPushSummary: String? = null
+    @Volatile private var lastPushOutcome: SyncPushOutcome? = null
 
     fun observeUnsyncedEncounters(): Flow<List<EncounterEntity>> =
         db.encounterDao().observeUnsynced()
@@ -162,7 +199,7 @@ class OutboxRepository @Inject constructor(
             cborPayloadB64 = signed.cborPayloadB64,
             payloadSha256Hex = signed.payloadSha256Hex,
             ecdsaSigRawHex = signed.ecdsaSigRawHex,
-            synced = false
+            syncStatus = EncounterSyncStatus.PENDING
         )
 
         db.encounterDao().insertPending(entity)
@@ -220,7 +257,7 @@ class OutboxRepository @Inject constructor(
             cborPayloadB64 = Base64.encodeToString(cborBytes, Base64.NO_WRAP),
             payloadSha256Hex = deviceSigner.sha256Hex(cborBytes),
             ecdsaSigRawHex = sigRaw.joinToString("") { "%02x".format(it) },
-            synced = false
+            syncStatus = EncounterSyncStatus.PENDING
         )
         db.encounterDao().insertPending(entity)
         enqueueImmediateSync()
@@ -246,19 +283,19 @@ class OutboxRepository @Inject constructor(
 
     suspend fun pushPendingEncountersNow(
         onAcceptedOrDuplicate: (String) -> Unit = {}
-    ): String = withContext(Dispatchers.IO) {
+    ): SyncPushOutcome = withContext(Dispatchers.IO) {
         val waitedForInFlight = syncMutex.isLocked
         syncMutex.withLock {
             val pending = db.encounterDao().getPendingBatch(50)
             if (pending.isEmpty()) {
-                return@withLock if (waitedForInFlight && lastPushSummary != null) {
-                    lastPushSummary!!
+                return@withLock if (waitedForInFlight && lastPushOutcome != null) {
+                    lastPushOutcome!!
                 } else {
-                    "Outbox is empty (0 pending)"
+                    SyncPushOutcome(summary = "Outbox is empty (0 pending)")
                 }
             }
             pushPendingEncountersLocked(pending, onAcceptedOrDuplicate).also {
-                lastPushSummary = it
+                lastPushOutcome = it
             }
         }
     }
@@ -266,7 +303,7 @@ class OutboxRepository @Inject constructor(
     private suspend fun pushPendingEncountersLocked(
         pending: List<EncounterEntity>,
         onAcceptedOrDuplicate: (String) -> Unit
-    ): String {
+    ): SyncPushOutcome {
         val session = tokenStore.getCurrentSession()
         if (session != null && session.accessToken != "offline-local-session" &&
             uuidOrNull(tokenStore.getEnrolledDeviceId()) == null
@@ -282,7 +319,11 @@ class OutboxRepository @Inject constructor(
                 )
             )
         } catch (e: Exception) {
-            return "Sync network error: ${e.message ?: e.javaClass.simpleName}"
+            return SyncPushOutcome(
+                retry = pending.size,
+                networkError = true,
+                summary = "Sync network error: ${e.message ?: e.javaClass.simpleName}"
+            )
         }
 
         if (response.code() == 422) {
@@ -291,17 +332,30 @@ class OutboxRepository @Inject constructor(
             var dup = 0
             var rej = 0
             var retry = 0
+            var sawNetworkErr = false
+            var lastTransientHttp: Int? = null
             val rejectedReasons = mutableListOf<String>()
             for (enc in pending) {
                 val singleRes = runCatching {
                     api.syncPush(SyncPushRequest(clientDeviceUuid, listOf(toSyncItem(enc))))
-                }.getOrNull() ?: continue
+                }.getOrNull()
+                if (singleRes == null) {
+                    sawNetworkErr = true
+                    retry++
+                    continue
+                }
                 if (singleRes.code() == 422) {
                     db.encounterDao().markRejected(enc.encounterId)
                     rej++
                     continue
                 }
-                if (!singleRes.isSuccessful) continue
+                if (!singleRes.isSuccessful) {
+                    if (isTransientHttpStatus(singleRes.code())) {
+                        lastTransientHttp = singleRes.code()
+                        retry++
+                    }
+                    continue
+                }
                 val b = singleRes.body()?.data
                 val singleResults = (b?.results?.takeIf { it.isNotEmpty() }
                     ?: listOfNotNull(b?.accepted, b?.duplicate, b?.retry, b?.rejected).flatten())
@@ -323,10 +377,19 @@ class OutboxRepository @Inject constructor(
             }
             val hint = batchErr.take(120).ifBlank { "schema validation" }
             val rSuffix = rejectedReasons.distinct().take(2).joinToString("; ").let { if (it.isNotBlank()) " [$it]" else "" }
-            return "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry$rSuffix"
+            return SyncPushOutcome(
+                accepted = acc,
+                duplicate = dup,
+                rejected = rej,
+                retry = retry,
+                networkError = sawNetworkErr,
+                httpErrorCode = lastTransientHttp,
+                summary = "Sync recovered from 422 ($hint): $acc accepted, $dup dup, $rej quarantined, $retry retry$rSuffix"
+            )
         }
 
         if (!response.isSuccessful) {
+            val code = response.code()
             val errBody = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
             val detail = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").findAll(errBody)
                 .map { it.groupValues[1] }
@@ -334,11 +397,15 @@ class OutboxRepository @Inject constructor(
                 .joinToString("; ")
                 .ifBlank { errBody.take(180) }
             val hint = when {
-                response.code() == 401 -> " - sign in on Login screen"
+                code == 401 -> " - sign in on Login screen"
                 detail.isNotBlank() -> ": $detail"
                 else -> ""
             }
-            return "Sync failed: HTTP ${response.code()}$hint"
+            return SyncPushOutcome(
+                retry = if (code == 408 || code == 429 || code >= 500) pending.size else 0,
+                httpErrorCode = code,
+                summary = "Sync failed: HTTP $code$hint"
+            )
         }
 
         val body = response.body()?.data
@@ -350,9 +417,11 @@ class OutboxRepository @Inject constructor(
         var dupCount = 0
         var rejectedCount = 0
         var retryCount = 0
+        var sawNetworkError = false
+        var transientHttpCode: Int? = null
         val batchRejectedReasons = mutableListOf<String>()
         val pendingById = pending.associateBy { it.encounterId }
-        val recoverable = mutableListOf<EncounterEntity>()
+        val recoverable = mutableListOf<Pair<EncounterEntity, String>>()
 
         allResults.forEach { result ->
             val id = result.uuid ?: result.encounterId ?: return@forEach
@@ -368,12 +437,12 @@ class OutboxRepository @Inject constructor(
                     dupCount++
                 }
                 "REJECTED" -> {
+                    val detail = listOfNotNull(result.reason, result.message).joinToString(": ").ifBlank { "unknown" }
                     if (isRecoverableSyncRejection(result.reason, result.message)) {
-                        pendingById[id]?.let { recoverable.add(it) }
+                        pendingById[id]?.let { recoverable.add(it to detail) }
                     } else {
                         db.encounterDao().markRejected(id)
                         rejectedCount++
-                        val detail = listOfNotNull(result.reason, result.message).joinToString(": ").ifBlank { "unknown" }
                         batchRejectedReasons.add(detail)
                     }
                 }
@@ -413,7 +482,15 @@ class OutboxRepository @Inject constructor(
             val freshChwId = uuidOrNull(updatedSession?.userId)
 
             val resigned = mutableListOf<EncounterEntity>()
-            recoverable.forEach { enc ->
+            recoverable.forEach { (enc, originalReason) ->
+                // Never attempt to decode or re-sign ESP32-relayed encounters; hardware signatures must stay verbatim.
+                if (isEsp32RelayedRow(enc.vitalsJson, enc.news2InputsJson)) {
+                    db.encounterDao().markRejected(enc.encounterId)
+                    rejectedCount++
+                    batchRejectedReasons.add("ESP32_RECOVERY_SKIPPED: $originalReason")
+                    return@forEach
+                }
+
                 val targetDeviceId = uuidOrNull(refreshedDeviceId) ?: uuidOrNull(enc.deviceId)
                 val vitals = runCatching { json.decodeFromString<VitalsFrame>(enc.vitalsJson) }.getOrNull()
                 val inputs = runCatching { json.decodeFromString<News2Inputs>(enc.news2InputsJson) }.getOrNull()
@@ -421,7 +498,7 @@ class OutboxRepository @Inject constructor(
                 if (targetDeviceId == null || vitals == null || inputs == null || tier == null) {
                     db.encounterDao().markRejected(enc.encounterId)
                     rejectedCount++
-                    batchRejectedReasons.add("RECOVERY_SKIPPED: missing local fields")
+                    batchRejectedReasons.add("RECOVERY_SKIPPED: missing local fields ($originalReason)")
                     return@forEach
                 }
                 val prior = cborSigner.decodeOrNull(enc.cborPayloadB64)
@@ -466,7 +543,7 @@ class OutboxRepository @Inject constructor(
                         cborPayloadB64 = reSigned.cborPayloadB64,
                         payloadSha256Hex = reSigned.payloadSha256Hex,
                         ecdsaSigRawHex = reSigned.ecdsaSigRawHex,
-                        synced = false
+                        syncStatus = EncounterSyncStatus.PENDING
                     )
                 )
             }
@@ -476,7 +553,12 @@ class OutboxRepository @Inject constructor(
                 val retryRes = runCatching {
                     api.syncPush(SyncPushRequest(retryClientUuid, resigned.map(::toSyncItem)))
                 }.getOrNull()
-                if (retryRes?.isSuccessful == true) {
+                if (retryRes == null) {
+                    // Keep valid encounters PENDING on transient network drops so WorkManager retries them.
+                    sawNetworkError = true
+                    retryCount += resigned.size
+                    batchRejectedReasons.add("RECOVERY_DEFERRED: network error")
+                } else if (retryRes.isSuccessful) {
                     val rb = retryRes.body()?.data
                     val retryResults = (rb?.results?.takeIf { it.isNotEmpty() }
                         ?: listOfNotNull(rb?.accepted, rb?.duplicate, rb?.retry, rb?.rejected).flatten())
@@ -503,16 +585,30 @@ class OutboxRepository @Inject constructor(
                             "RETRY" -> retryCount++
                         }
                     }
+                } else if (isTransientHttpStatus(retryRes.code())) {
+                    // Keep valid encounters PENDING on 401/408/429/5xx.
+                    transientHttpCode = retryRes.code()
+                    retryCount += resigned.size
+                    batchRejectedReasons.add("RECOVERY_DEFERRED: HTTP ${retryRes.code()}")
                 } else {
+                    // Only quarantine on explicit non-transient 4xx responses.
                     resigned.forEach { db.encounterDao().markRejected(it.encounterId) }
                     rejectedCount += resigned.size
-                    batchRejectedReasons.add("RECOVERY_FAILED: HTTP ${retryRes?.code() ?: "network"}")
+                    batchRejectedReasons.add("RECOVERY_FAILED: HTTP ${retryRes.code()}")
                 }
             }
         }
 
         val reasonSuffix = batchRejectedReasons.distinct().take(2).joinToString("; ").let { if (it.isNotBlank()) " [$it]" else "" }
-        return "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry$reasonSuffix"
+        return SyncPushOutcome(
+            accepted = acceptedCount,
+            duplicate = dupCount,
+            rejected = rejectedCount,
+            retry = retryCount,
+            networkError = sawNetworkError,
+            httpErrorCode = transientHttpCode,
+            summary = "Sync complete: $acceptedCount accepted, $dupCount duplicate, $rejectedCount rejected, $retryCount retry$reasonSuffix"
+        )
     }
 
     fun enqueueImmediateSync() {
@@ -534,16 +630,20 @@ class OutboxRepository @Inject constructor(
     }
 
     suspend fun pullServerDeltas() {
-        val since = db.syncCursorDao().getCursor(CURSOR_GLOBAL)
+        val sincePatients = db.syncCursorDao().getCursor(CURSOR_PATIENTS) ?: "0"
+        val sinceCards = db.syncCursorDao().getCursor(CURSOR_CARDS) ?: "0"
+        val sinceEncounters = db.syncCursorDao().getCursor(CURSOR_ENCOUNTERS) ?: "0"
+        val sinceReferrals = db.syncCursorDao().getCursor(CURSOR_REFERRALS) ?: "0"
+        val sincePrescriptions = db.syncCursorDao().getCursor(CURSOR_PRESCRIPTIONS) ?: "0"
         val pullRes = runCatching {
             api.syncPull(
-                since = since,
+                since = "0",
                 limit = 100,
-                sincePatients = null,
-                sinceCards = null,
-                sinceEncounters = null,
-                sinceReferrals = null,
-                sincePrescriptions = null
+                sincePatients = sincePatients,
+                sinceCards = sinceCards,
+                sinceEncounters = sinceEncounters,
+                sinceReferrals = sinceReferrals,
+                sincePrescriptions = sincePrescriptions
             )
         }.getOrNull() ?: return
 
@@ -564,8 +664,10 @@ class OutboxRepository @Inject constructor(
                     }
                 }
             }
-            body.nextCursor?.let { next ->
-                db.syncCursorDao().upsert(SyncCursorEntity(entityName = CURSOR_GLOBAL, cursor = next))
+            body.cursors?.forEach { (entityName, cursorValue) ->
+                if (cursorValue.isNotBlank()) {
+                    db.syncCursorDao().upsert(SyncCursorEntity(entityName = entityName, cursor = cursorValue))
+                }
             }
             body.latestRuleset?.versionTag?.let { tag ->
                 db.rulesetDao().upsert(

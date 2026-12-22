@@ -40,7 +40,7 @@ static int8_t score_sbp(int16_t sbp)
     return 3; /* >= 220 */
 }
 
-static int8_t score_hr(int8_t hr)
+static int8_t score_hr(int16_t hr)
 {
     int h = hr;
     if (h <= 40)  return 3;
@@ -74,7 +74,7 @@ rvt_news2_result_t rvt_news2_score(int8_t respiratory_rate_bpm,
                                    int16_t body_temp_c_x10,
                                    rvt_acvpu_t acvpu,
                                    uint8_t supplemental_o2,
-                                   int8_t heart_rate_bpm)
+                                   int16_t heart_rate_bpm)
 {
     rvt_news2_result_t r = {0};
     r.subscores.resp_subscore  = score_respiratory(respiratory_rate_bpm);
@@ -129,7 +129,7 @@ uint16_t rvt_news2_trigger_mask(const rvt_news2_subscores_t *sub)
     return m;
 }
 
-bool rvt_vitals_plausible(int8_t spo2, int8_t hr, int16_t temp_x10,
+bool rvt_vitals_plausible(int8_t spo2, int16_t hr, int16_t temp_x10,
                           int16_t sbp, int16_t dbp, int8_t rr, int16_t glucose)
 {
     /* Section 6.5 gates: SpO2 50-100, HR 20-250, temp 30.0-43.0 C,

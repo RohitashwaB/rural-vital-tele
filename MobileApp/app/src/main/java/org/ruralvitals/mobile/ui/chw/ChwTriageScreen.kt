@@ -69,7 +69,10 @@ import org.ruralvitals.mobile.ui.components.VitalMetricCard
 import org.ruralvitals.mobile.ui.theme.LocalTriageColors
 
 @Composable
-fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
+fun ChwTriageScreen(
+    viewModel: ChwTriageViewModel,
+    onLogout: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsState()
     var showDoctorPortal by remember { mutableStateOf(false) }
     var showBleDialog by remember { mutableStateOf(false) }
@@ -215,7 +218,8 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                 doctorChipLabel = state.selectedDoctorId,
                 onDoctorChipClick = { showDoctorPortal = true },
                 triageTier = state.liveEvaluation.tier,
-                news2Score = state.liveEvaluation.score.totalScore
+                news2Score = state.liveEvaluation.score.totalScore,
+                onLogoutClick = { viewModel.logout(onLogout) }
             )
 
             Column(
@@ -661,6 +665,7 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
                         ChestEcgWaveformCard(
                             ringBuffer = viewModel.ecgRingBuffer,
                             ecgStatus = state.ecgStatus,
+                            isConnected = state.esp32State == BleLinkState.READY,
                             isSimulated = state.isSimulatedVitals,
                             simHrBpm = state.vitals.heartRateBpm
                         )
@@ -907,6 +912,7 @@ fun ChwTriageScreen(viewModel: ChwTriageViewModel) {
 private fun ChestEcgWaveformCard(
     ringBuffer: EcgRingBuffer,
     ecgStatus: EcgStatus?,
+    isConnected: Boolean,
     isSimulated: Boolean,
     simHrBpm: Int
 ) {
@@ -930,8 +936,10 @@ private fun ChestEcgWaveformCard(
         else -> ecgStatus?.ecgHrBpm?.takeIf { it in 30..220 }
     }
 
-    // Drive Canvas redraw via frame clock without recomposing the parent screen.
-    LaunchedEffect(ringBuffer, isSimulated) {
+    // Drive Canvas redraw via frame clock only while actively receiving live ECG or simulating.
+    val shouldAnimate = isSimulated || (isConnected && !leadsOff)
+    LaunchedEffect(ringBuffer, isSimulated, shouldAnimate) {
+        if (!shouldAnimate) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->

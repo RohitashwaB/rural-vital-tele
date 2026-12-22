@@ -30,7 +30,7 @@ npx prisma migrate deploy >/dev/null
 npx tsx src/app/utils/seed.ts >/dev/null
 npx tsx scripts/smoke-seed.ts >/dev/null
 
-nohup npx tsx src/server.ts > "$SMOKE_DIR/test_backend.log" 2>&1 &
+nohup ./node_modules/.bin/tsx src/server.ts > "$SMOKE_DIR/test_backend.log" 2>&1 &
 echo $! > "$SMOKE_DIR/test_backend.pid"
 
 for i in $(seq 1 40); do

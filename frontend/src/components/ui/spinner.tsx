@@ -19,7 +19,7 @@ export const Spinner = forwardRef<HTMLDivElement, SpinnerProps>(
     return (
       <div
         ref={ref}
-        className={cn('animate-spin text-deep-teal', sizes[size], className)}
+        className={cn('animate-spin text-primary', sizes[size], className)}
         {...props}
       >
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" className="h-full w-full">

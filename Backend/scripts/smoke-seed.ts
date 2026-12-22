@@ -1,9 +1,5 @@
 import { prisma, disconnectPrisma } from '../src/app/lib/prisma';
-import { randomUUID } from 'crypto';
-
-const SEED_PATIENT_ID = '11111111-1111-4111-8111-111111111111';
-const SEED_CARD_NFC = '04A1B2C3D4E5F6';
-const SEED_CARD_QR = 'RVT-QR-0001';
+import type { BpSource, Facility, Patient, Prisma, User } from '../src/generated/prisma/client';
 
 const RED_ENCOUNTER_ID = '11111111-1111-4111-8111-111111111111';
 const RED_VITAL_ID = '22222222-2222-4222-8222-222222222222';
@@ -48,8 +44,19 @@ async function getExistingData() {
   return { facilities: { village, uhc, district, usc }, users: { admin, doctor, chw, patientUser }, drugs };
 }
 
-async function seedSmokePatients(users: any, facilities: any) {
-  const patients = [
+type SeedFacilities = { village: Facility; uhc: Facility; district: Facility; usc: Facility };
+type SeedUsers = { admin: User; doctor: User; chw: User; patientUser: User };
+type SeedReferrals = {
+  redEncounter: { encounter_id: string };
+  redReferral: { referral_id: string };
+  yellowEncounter: { encounter_id: string };
+  yellowReferral: { referral_id: string };
+  greenReferral: { referral_id: string };
+  green2Referral: { referral_id: string };
+};
+
+async function seedSmokePatients(users: SeedUsers, facilities: SeedFacilities): Promise<Patient[]> {
+  const patients: Prisma.PatientUncheckedCreateInput[] = [
     {
       patient_id: '22222222-2222-4222-8222-222222222222',
       full_name: 'Abdul Karim',
@@ -143,15 +150,22 @@ async function seedSmokePatients(users: any, facilities: any) {
   return createdPatients;
 }
 
-async function seedEncountersAndReferrals(users: any, facilities: any, patients: any, uhcDoctor: any, villageDoctor: any, ayesha: any) {
-  const { uhc, village, district } = facilities;
+async function seedEncountersAndReferrals(
+  users: SeedUsers,
+  facilities: SeedFacilities,
+  patients: Patient[],
+  uhcDoctor: User | undefined,
+  villageDoctor: User | undefined,
+  ayesha: User | undefined,
+): Promise<SeedReferrals> {
+  const { uhc, village } = facilities;
   const { chw } = users;
 
   // Find patient IDs
-  const karim = patients.find(p => p.full_name === 'Abdul Karim')!;
-  const fatema = patients.find(p => p.full_name === 'Fatema Begum')!;
-  const mohammad = patients.find(p => p.full_name === 'Mohammad Ali')!;
-  const shahana = patients.find(p => p.full_name === 'Shahana Akter')!;
+  const karim = patients.find((p) => p.full_name === 'Abdul Karim')!;
+  const fatema = patients.find((p) => p.full_name === 'Fatema Begum')!;
+  const mohammad = patients.find((p) => p.full_name === 'Mohammad Ali')!;
+  const shahana = patients.find((p) => p.full_name === 'Shahana Akter')!;
 
   const edgeDevice = await prisma.edgeDevice.upsert({
     where: { hardware_serial: 'SMOKE-DEVICE-001' },
@@ -207,7 +221,7 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
     });
   }
 
-  function createVitals(id: string, encounterId: string, vitals: { spo2_pct: number; heart_rate_bpm: number; body_temp_c: number; systolic_bp_mmhg: number; diastolic_bp_mmhg: number; bp_source: string; signal_quality_idx: number }) {
+  function createVitals(id: string, encounterId: string, vitals: { spo2_pct: number; heart_rate_bpm: number; body_temp_c: number; systolic_bp_mmhg: number; diastolic_bp_mmhg: number; bp_source: BpSource; signal_quality_idx: number }) {
     return prisma.encounterVitals.upsert({
       where: { encounter_id: encounterId },
       update: vitals,
@@ -259,7 +273,7 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
   }
 
   // RED encounter/referral: Karim at Village CC, referred UP to UHC (critical)
-  const redEncounter = await createEncounter(RED_ENCOUNTER_ID, karim.patient_id, karimCard.card_id, village.facility_id, 'RED', 9, ['spo2']);
+  await createEncounter(RED_ENCOUNTER_ID, karim.patient_id, karimCard.card_id, village.facility_id, 'RED', 9, ['spo2']);
   await createVitals(RED_VITAL_ID, RED_ENCOUNTER_ID, {
     spo2_pct: 85, heart_rate_bpm: 125, body_temp_c: 38.5,
     systolic_bp_mmhg: 85, diastolic_bp_mmhg: 55,
@@ -270,10 +284,10 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
     resp_subscore: 3, spo2_subscore: 3, temp_subscore: 1,
     sbp_subscore: 2, hr_subscore: 2, acvpu_subscore: 3, o2_subscore: 1,
   });
-  const redReferral = await createReferral(RED_REFERRAL_ID, RED_ENCOUNTER_ID, karim.patient_id, village.facility_id, uhc.facility_id, uhcDoctor?.user_id ?? null, 'RED');
+  await createReferral(RED_REFERRAL_ID, RED_ENCOUNTER_ID, karim.patient_id, village.facility_id, uhc.facility_id, uhcDoctor?.user_id ?? null, 'RED');
 
   // YELLOW encounter/referral: Fatema at UHC, referred DOWN to Village CC
-  const yellowEncounter = await createEncounter(YELLOW_ENCOUNTER_ID, fatema.patient_id, fatemaCard.card_id, uhc.facility_id, 'YELLOW', 5, ['spo2_pct', 'respiratory_rate_bpm']);
+  await createEncounter(YELLOW_ENCOUNTER_ID, fatema.patient_id, fatemaCard.card_id, uhc.facility_id, 'YELLOW', 5, ['spo2_pct', 'respiratory_rate_bpm']);
   await createVitals(YELLOW_VITAL_ID, YELLOW_ENCOUNTER_ID, {
     spo2_pct: 92, heart_rate_bpm: 95, body_temp_c: 37.8,
     systolic_bp_mmhg: 130, diastolic_bp_mmhg: 85,
@@ -284,10 +298,10 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
     resp_subscore: 2, spo2_subscore: 2, temp_subscore: 1,
     sbp_subscore: 0, hr_subscore: 0, acvpu_subscore: 0, o2_subscore: 0,
   });
-  const yellowReferral = await createReferral(YELLOW_REFERRAL_ID, YELLOW_ENCOUNTER_ID, fatema.patient_id, uhc.facility_id, village.facility_id, villageDoctor?.user_id ?? null, 'YELLOW');
+  await createReferral(YELLOW_REFERRAL_ID, YELLOW_ENCOUNTER_ID, fatema.patient_id, uhc.facility_id, village.facility_id, villageDoctor?.user_id ?? null, 'YELLOW');
 
   // GREEN encounter/referral: Mohammad Ali at Village CC, referred to UHC
-  const greenEncounter = await createEncounter(GREEN_ENCOUNTER_ID, mohammad.patient_id, mohammadCard.card_id, village.facility_id, 'GREEN', 2, []);
+  await createEncounter(GREEN_ENCOUNTER_ID, mohammad.patient_id, mohammadCard.card_id, village.facility_id, 'GREEN', 2, []);
   await createVitals(GREEN_VITAL_ID, GREEN_ENCOUNTER_ID, {
     spo2_pct: 97, heart_rate_bpm: 78, body_temp_c: 36.8,
     systolic_bp_mmhg: 118, diastolic_bp_mmhg: 76,
@@ -298,10 +312,10 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
     resp_subscore: 0, spo2_subscore: 0, temp_subscore: 0,
     sbp_subscore: 0, hr_subscore: 0, acvpu_subscore: 0, o2_subscore: 0,
   });
-  const greenReferral = await createReferral(GREEN_REFERRAL_ID, GREEN_ENCOUNTER_ID, mohammad.patient_id, village.facility_id, uhc.facility_id, ayesha?.user_id ?? uhcDoctor?.user_id ?? null, 'GREEN');
+  await createReferral(GREEN_REFERRAL_ID, GREEN_ENCOUNTER_ID, mohammad.patient_id, village.facility_id, uhc.facility_id, ayesha?.user_id ?? uhcDoctor?.user_id ?? null, 'GREEN');
 
   // GREEN encounter/referral: Shahana at UHC, referred to Village CC
-  const green2Encounter = await createEncounter(GREEN2_ENCOUNTER_ID, shahana.patient_id, shahanaCard.card_id, uhc.facility_id, 'GREEN', 3, []);
+  await createEncounter(GREEN2_ENCOUNTER_ID, shahana.patient_id, shahanaCard.card_id, uhc.facility_id, 'GREEN', 3, []);
   await createVitals(GREEN2_VITAL_ID, GREEN2_ENCOUNTER_ID, {
     spo2_pct: 95, heart_rate_bpm: 82, body_temp_c: 37.0,
     systolic_bp_mmhg: 122, diastolic_bp_mmhg: 80,
@@ -312,7 +326,7 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
     resp_subscore: 0, spo2_subscore: 0, temp_subscore: 0,
     sbp_subscore: 0, hr_subscore: 0, acvpu_subscore: 0, o2_subscore: 0,
   });
-  const green2Referral = await createReferral(GREEN2_REFERRAL_ID, GREEN2_ENCOUNTER_ID, shahana.patient_id, uhc.facility_id, village.facility_id, villageDoctor?.user_id ?? null, 'GREEN');
+  await createReferral(GREEN2_REFERRAL_ID, GREEN2_ENCOUNTER_ID, shahana.patient_id, uhc.facility_id, village.facility_id, villageDoctor?.user_id ?? null, 'GREEN');
 
   return { 
     redEncounter: { encounter_id: RED_ENCOUNTER_ID }, 
@@ -324,12 +338,10 @@ async function seedEncountersAndReferrals(users: any, facilities: any, patients:
   };
 }
 
-async function seedAuditLogs(users: any, facilities: any, patients: any, referrals: any) {
+async function seedAuditLogs(users: SeedUsers, patients: Patient[], referrals: SeedReferrals) {
   const { doctor, chw, admin } = users;
-  const { uhc, village, district } = facilities;
-  const { redReferral, yellowReferral, redEncounter, yellowEncounter } = referrals;
-  const karim = patients.find(p => p.full_name === 'Abdul Karim')!;
-  const fatema = patients.find(p => p.full_name === 'Fatema Begum')!;
+  const { yellowReferral, redEncounter, yellowEncounter } = referrals;
+  const fatema = patients.find((p) => p.full_name === 'Fatema Begum')!;
   
   const auditLogs = [
     {
@@ -393,13 +405,13 @@ async function seedAuditLogs(users: any, facilities: any, patients: any, referra
   }
 }
 
-async function seedSmsLogs(users: any, patients: any, referrals: any) {
+async function seedSmsLogs(users: SeedUsers, patients: Patient[], referrals: SeedReferrals) {
   const { doctor } = users;
-  const karim = patients.find(p => p.full_name === 'Abdul Karim')!;
-  const fatema = patients.find(p => p.full_name === 'Fatema Begum')!;
-  const { redReferral, yellowReferral, redEncounter, yellowEncounter } = referrals;
-  
-  const smsLogs = [
+  const karim = patients.find((p) => p.full_name === 'Abdul Karim')!;
+  const fatema = patients.find((p) => p.full_name === 'Fatema Begum')!;
+  const { redEncounter, yellowEncounter } = referrals;
+
+  const smsLogs: Prisma.SmsDispatchLogUncheckedCreateInput[] = [
     {
       patient_id: karim.patient_id,
       encounter_id: redEncounter.encounter_id,
@@ -511,7 +523,7 @@ async function main(): Promise<void> {
     green2: referrals.green2Referral.referral_id
   });
   
-  await seedAuditLogs(users, facilities, patients, referrals);
+  await seedAuditLogs(users, patients, referrals);
   console.log('[smoke-seed] audit logs created');
   
   await seedSmsLogs(users, patients, referrals);

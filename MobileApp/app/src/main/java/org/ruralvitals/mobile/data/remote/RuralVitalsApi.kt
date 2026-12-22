@@ -38,7 +38,11 @@ interface RuralVitalsApi {
     suspend fun registerPatient(@Body body: RegisterPatientRequest): Response<ApiEnvelope<PatientView>>
 
     @GET("patients")
-    suspend fun listPatients(@Query("cardUid") cardUid: String?): Response<ApiEnvelope<PatientListResponse>>
+    suspend fun listPatients(
+        @Query("cardUid") cardUid: String? = null,
+        @Query("phone") phone: String? = null,
+        @Query("search") search: String? = null
+    ): Response<ApiEnvelope<List<PatientView>>>
 
     @PATCH("patients/{id}")
     suspend fun updatePatient(

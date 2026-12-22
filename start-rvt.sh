@@ -16,7 +16,7 @@ log "Checking PostgreSQL on 5434..."
 if ss -tulpn 2>/dev/null | grep -q ':5434\b'; then
   log "Port 5434 already listening."
 else
-  if docker ps --format '{{.Names}}' | grep -q '^postgres-rvt$'; then
+  if docker ps -a --format '{{.Names}}' | grep -q '^postgres-rvt$'; then
     log "Starting existing container postgres-rvt..."
     docker start postgres-rvt
   else

@@ -12,6 +12,7 @@ export interface SmsLogView {
   encounterId: string | null;
   prescriptionId: string | null;
   templateCode: string;
+  language: 'BN' | 'EN';
   maskedPhonePreview: string;
   opaqueRefCode: string;
   gatewayProvider: string;

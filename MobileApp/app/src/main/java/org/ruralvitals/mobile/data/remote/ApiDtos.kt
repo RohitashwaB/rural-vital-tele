@@ -121,28 +121,28 @@ data class RulesetView(
 
 @Serializable
 data class RegisterPatientRequest(
-    val patientId: String?,
-    val fullName: String,
-    val dateOfBirth: String,
+    @SerialName("patient_id") val patientId: String?,
+    @SerialName("full_name") val fullName: String,
+    @SerialName("date_of_birth") val dateOfBirth: String,
     val sex: String?,
-    val bloodGroup: String?,
-    val phoneE164: String,
-    val villageName: String,
+    @SerialName("blood_group") val bloodGroup: String?,
+    @SerialName("phone_e164") val phoneE164: String,
+    @SerialName("village_name") val villageName: String,
     val upazila: String,
-    val emergencyContactPhone: String?,
-    val nidOrBrn: String?,
-    val smsConsent: Boolean?,
-    val phoneOwnership: String?,
-    val smsLanguage: String?,
-    val smsPin: String?,
-    val registeredFacilityId: String?,
+    @SerialName("emergency_contact_phone") val emergencyContactPhone: String?,
+    @SerialName("nid_or_brn") val nidOrBrn: String?,
+    @SerialName("sms_consent") val smsConsent: Boolean?,
+    @SerialName("phone_ownership") val phoneOwnership: String?,
+    @SerialName("sms_language") val smsLanguage: String?,
+    @SerialName("sms_pin") val smsPin: String?,
+    @SerialName("registered_facility_id") val registeredFacilityId: String?,
     val card: CardRequest?
 )
 
 @Serializable
 data class CardRequest(
-    val nfcUidHex: String,
-    val qrSerialCode: String
+    @SerialName("nfc_uid_hex") val nfcUidHex: String,
+    @SerialName("qr_serial_code") val qrSerialCode: String
 )
 
 @Serializable

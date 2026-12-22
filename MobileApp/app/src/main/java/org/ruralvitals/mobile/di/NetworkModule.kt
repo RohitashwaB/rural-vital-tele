@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import org.ruralvitals.mobile.BuildConfig
 import org.ruralvitals.mobile.data.config.ServerConfigStore
 import okhttp3.logging.HttpLoggingInterceptor
 import org.ruralvitals.mobile.data.remote.AuthInterceptor
@@ -28,7 +29,16 @@ object NetworkModule {
     @Singleton
     fun provideOkHttp(
         serverConfigStore: ServerConfigStore,authInterceptor: AuthInterceptor): OkHttpClient {
-        val logging = HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY)
+        val logging = HttpLoggingInterceptor().apply {
+            redactHeader("Authorization")
+            redactHeader("Cookie")
+            redactHeader("Set-Cookie")
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BODY
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
+        }
         return OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val original = chain.request()

@@ -6,6 +6,7 @@
 #include "nvs.h"
 #include "psa/crypto.h"
 #include "mbedtls/base64.h"
+#include "mbedtls/platform_util.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -101,9 +102,11 @@ bool rvt_ecdsa_device_key_init(void)
     }
 
     if (!import_scalar_any(g_priv_key, &g_key_handle)) {
+        mbedtls_platform_zeroize(g_priv_key, sizeof(g_priv_key));
         ESP_LOGE(TAG, "psa_import_key failed for stored scalar");
         return false;
     }
+    mbedtls_platform_zeroize(g_priv_key, sizeof(g_priv_key));
     key_ready = true;
     ESP_LOGI(TAG, "ECDSA P-256 key initialized (alg=0x%lx)",
              (unsigned long)g_sign_alg);

@@ -74,21 +74,82 @@ data class SignedEncounterArtifacts(
 class EncounterCborSigner @Inject constructor(
     private val deviceSigner: AndroidKeystoreDeviceSigner
 ) {
-    @OptIn(ExperimentalSerializationApi::class)
-    private val cbor = Cbor { encodeDefaults = true }
+    companion object {
+        @OptIn(ExperimentalSerializationApi::class)
+        private val cbor = Cbor { encodeDefaults = true }
 
-    private fun normalizeAcvpu(raw: String): String = when (raw.trim().uppercase()) {
-        "A", "ALERT" -> "ALERT"
-        "C", "CONFUSION" -> "CONFUSION"
-        "V", "VOICE" -> "VOICE"
-        "P", "PAIN" -> "PAIN"
-        "U", "UNRESPONSIVE" -> "UNRESPONSIVE"
-        else -> "ALERT"
-    }
+        private fun normalizeAcvpu(raw: String): String = when (raw.trim().uppercase()) {
+            "A", "ALERT" -> "ALERT"
+            "C", "CONFUSION" -> "CONFUSION"
+            "V", "VOICE" -> "VOICE"
+            "P", "PAIN" -> "PAIN"
+            "U", "UNRESPONSIVE" -> "UNRESPONSIVE"
+            else -> "ALERT"
+        }
 
-    private fun normalizeBpSource(raw: String): String = when (raw.trim().uppercase()) {
-        "BLE_GATT_0X1810", "BLE_GATT_0x1810" -> "BLE_GATT_0x1810"
-        else -> "MANUAL_CUFF_ENTRY"
+        private fun normalizeBpSource(raw: String): String = when (raw.trim().uppercase()) {
+            "BLE_GATT_0X1810", "BLE_GATT_0x1810" -> "BLE_GATT_0x1810"
+            else -> "MANUAL_CUFF_ENTRY"
+        }
+
+        @OptIn(ExperimentalSerializationApi::class)
+        internal fun encodeCanonicalBytes(
+            encounterId: String,
+            patientId: String?,
+            cardId: String?,
+            deviceId: String,
+            facilityId: String?,
+            chwUserId: String?,
+            rulesetId: String?,
+            recordedAtRtc: String,
+            vitals: VitalsFrame,
+            inputs: News2Inputs,
+            news2TotalScore: Int,
+            triageTier: TriageTier,
+            patientName: String? = null,
+            patientPhone: String? = null,
+            patientSex: String? = null,
+            patientAge: Int? = null,
+            villageName: String? = null
+        ): ByteArray {
+            val canonical = CanonicalEncounterCbor(
+                encounterId = encounterId,
+                patientId = patientId,
+                cardId = cardId,
+                deviceId = deviceId,
+                facilityId = facilityId,
+                chwUserId = chwUserId,
+                rulesetId = rulesetId,
+                recordedAtRtc = recordedAtRtc,
+                vitals = CanonicalVitalsCbor(
+                    spo2Pct = vitals.spo2Pct,
+                    heartRateBpm = vitals.heartRateBpm,
+                    bodyTempC = vitals.bodyTempC,
+                    systolicBpMmHg = vitals.systolicBpMmHg,
+                    diastolicBpMmHg = vitals.diastolicBpMmHg,
+                    bpSource = normalizeBpSource(vitals.bpSource),
+                    signalQualityIdx = vitals.signalQualityIdx,
+                    measuredAt = vitals.measuredAt.ifBlank { recordedAtRtc }
+                ),
+                news2Inputs = CanonicalNews2InputsCbor(
+                    respiratoryRateBpm = inputs.respiratoryRateBpm,
+                    supplementalOxygen = inputs.supplementalOxygen,
+                    consciousnessAcvpu = normalizeAcvpu(inputs.consciousnessAcvpu)
+                ),
+                news2TotalScore = news2TotalScore,
+                triageTier = triageTier.name,
+                patientName = patientName,
+                patientPhone = patientPhone,
+                patientSex = patientSex,
+                patientAge = patientAge,
+                villageName = villageName
+            )
+            return cbor.encodeToByteArray(canonical)
+        }
+
+        @OptIn(ExperimentalSerializationApi::class)
+        internal fun decodeBytesOrNull(cborBytes: ByteArray): CanonicalEncounterCbor? =
+            runCatching { cbor.decodeFromByteArray<CanonicalEncounterCbor>(cborBytes) }.getOrNull()
     }
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -111,7 +172,7 @@ class EncounterCborSigner @Inject constructor(
         patientAge: Int? = null,
         villageName: String? = null
     ): SignedEncounterArtifacts {
-        val canonical = CanonicalEncounterCbor(
+        val cborBytes = encodeCanonicalBytes(
             encounterId = encounterId,
             patientId = patientId,
             cardId = cardId,
@@ -120,30 +181,16 @@ class EncounterCborSigner @Inject constructor(
             chwUserId = chwUserId,
             rulesetId = rulesetId,
             recordedAtRtc = recordedAtRtc,
-            vitals = CanonicalVitalsCbor(
-                spo2Pct = vitals.spo2Pct,
-                heartRateBpm = vitals.heartRateBpm,
-                bodyTempC = vitals.bodyTempC,
-                systolicBpMmHg = vitals.systolicBpMmHg,
-                diastolicBpMmHg = vitals.diastolicBpMmHg,
-                bpSource = normalizeBpSource(vitals.bpSource),
-                signalQualityIdx = vitals.signalQualityIdx,
-                measuredAt = vitals.measuredAt.ifBlank { recordedAtRtc }
-            ),
-            news2Inputs = CanonicalNews2InputsCbor(
-                respiratoryRateBpm = inputs.respiratoryRateBpm,
-                supplementalOxygen = inputs.supplementalOxygen,
-                consciousnessAcvpu = normalizeAcvpu(inputs.consciousnessAcvpu)
-            ),
+            vitals = vitals,
+            inputs = inputs,
             news2TotalScore = news2TotalScore,
-            triageTier = triageTier.name,
+            triageTier = triageTier,
             patientName = patientName,
             patientPhone = patientPhone,
             patientSex = patientSex,
             patientAge = patientAge,
             villageName = villageName
         )
-        val cborBytes = cbor.encodeToByteArray(canonical)
         val cborB64 = Base64.encodeToString(cborBytes, Base64.NO_WRAP)
         val sha256Hex = deviceSigner.sha256Hex(cborBytes)
         val sigRawHex = deviceSigner.signRawHex(cborBytes)
@@ -161,7 +208,7 @@ class EncounterCborSigner @Inject constructor(
         if (cborPayloadB64.isNullOrBlank()) return null
         return runCatching {
             val bytes = Base64.decode(cborPayloadB64, Base64.NO_WRAP)
-            cbor.decodeFromByteArray<CanonicalEncounterCbor>(bytes)
+            decodeBytesOrNull(bytes)
         }.getOrNull()
     }
 }

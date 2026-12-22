@@ -5,6 +5,7 @@
 #include "config.h"
 #include "sjf.h"
 #include "news2.h"
+#include "utc_time.h"
 
 /* Stage 3: the native test binary links sjf.c, news2.c and cbor_encoder.c
  * directly so host tests exercise the real firmware sources. */
@@ -23,6 +24,7 @@ extern "C" void test_oled_format_leads_off_absent_temp_and_oxi_none(void);
 extern "C" void test_oled_format_settling_clip_and_live_zero_hr(void);
 extern "C" void test_oled_format_live_temp_and_oxi_models(void);
 extern "C" void test_oled_framebuffer_divider_and_trace_mapping(void);
+extern "C" void test_nvs_ring_buffer_durability_and_zero_uuid(void);
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -51,7 +53,7 @@ static int8_t ref_sbp(int16_t v) {
     if (v <= 219) return 0;
     return 3;
 }
-static int8_t ref_hr(int8_t v) {
+static int8_t ref_hr(int16_t v) {
     if (v <= 40) return 3;
     if (v <= 50) return 1;
     if (v <= 90) return 0;
@@ -66,7 +68,7 @@ static int8_t ref_temp(double c) {
     if (c <= 39.0) return 1;
     return 2;
 }
-static void ref_score(int8_t rr, int8_t spo2, int o2, int16_t sbp, int8_t hr,
+static void ref_score(int8_t rr, int8_t spo2, int o2, int16_t sbp, int16_t hr,
                       double temp, int acvpu_alert, int8_t *total, int *tier) {
     int s = ref_resp(rr) + ref_spo2(spo2) + (o2 ? 2 : 0) + ref_sbp(sbp) +
             ref_hr(hr) + ref_temp(temp) + (acvpu_alert ? 0 : 3);
@@ -217,7 +219,7 @@ static bool cbor_read_text(const uint8_t *buf, size_t len, size_t *pos, char *ou
 /*--------------------------------------------------------------------------
  * NEWS2 golden vectors (8 clinical tiers, backend oracle authoritative).
  *--------------------------------------------------------------------------*/
-static void news2_case(int8_t rr, int8_t spo2, int o2, int16_t sbp, int8_t hr,
+static void news2_case(int8_t rr, int8_t spo2, int o2, int16_t sbp, int16_t hr,
                        double temp, int acvpu_alert,
                        int8_t exp_total, int exp_tier, const char *label)
 {
@@ -246,10 +248,23 @@ void test_news2_golden_vectors(void) {
     news2_case(20, 93, 0, 100, 110, 38.0, 1,  5, 1, "G6 yellow");
     news2_case(24, 92, 0, 110, 110, 36.0, 1,  7, 2, "G7 exactly 7 -> RED");
     news2_case(21, 95, 0, 115, 91, 36.5, 1,  4, 0, "G8 green");
+    news2_case(16, 98, 0, 120, 128, 36.8, 1, 2, 0, "G9 HR 128 no int8 overflow");
+    news2_case(16, 98, 0, 120, 130, 36.8, 1, 2, 0, "G10 HR 130 boundary");
+    news2_case(16, 98, 0, 120, 131, 36.8, 1, 3, 2, "G11 HR 131 single-param-3 RED");
+}
+
+void test_vitals_plausible_hr_range(void) {
+    TEST_ASSERT_FALSE(rvt_vitals_plausible(98, 19, 368, 120, 80, 16, 100));
+    TEST_ASSERT_TRUE(rvt_vitals_plausible(98, 20, 368, 120, 80, 16, 100));
+    TEST_ASSERT_TRUE(rvt_vitals_plausible(98, 128, 368, 120, 80, 16, 100));
+    TEST_ASSERT_TRUE(rvt_vitals_plausible(98, 130, 368, 120, 80, 16, 100));
+    TEST_ASSERT_TRUE(rvt_vitals_plausible(98, 200, 368, 120, 80, 16, 100));
+    TEST_ASSERT_TRUE(rvt_vitals_plausible(98, 250, 368, 120, 80, 16, 100));
+    TEST_ASSERT_FALSE(rvt_vitals_plausible(98, 251, 368, 120, 80, 16, 100));
 }
 
 void test_news2_boundary_sweep(void) {
-    int8_t rr_n = 16, spo2_n = 98; int16_t sbp_n = 120; int8_t hr_n = 70;
+    int8_t rr_n = 16, spo2_n = 98; int16_t sbp_n = 120; int16_t hr_n = 70;
     double temp_n = 36.8; int acvpu_n = RVT_ACVPU_ALERT; int o2_n = 0;
     int mismatches = 0, checked = 0;
     int8_t etotal; int etier;
@@ -277,8 +292,8 @@ void test_news2_boundary_sweep(void) {
     }
     for (int hr = 20; hr <= 250; hr++) {
         rvt_news2_result_t r = rvt_news2_score(rr_n, spo2_n, sbp_n, (int16_t)(temp_n * 10),
-            RVT_ACVPU_ALERT, (uint8_t)o2_n, (int8_t)hr);
-        ref_score(rr_n, spo2_n, o2_n, sbp_n, (int8_t)hr, temp_n, 1, &etotal, &etier);
+            RVT_ACVPU_ALERT, (uint8_t)o2_n, (int16_t)hr);
+        ref_score(rr_n, spo2_n, o2_n, sbp_n, (int16_t)hr, temp_n, 1, &etotal, &etier);
         checked++;
         if (r.total_score != etotal || r.tier != etier) mismatches++;
     }
@@ -326,7 +341,7 @@ void test_news2_sensor_fault_and_manual_override(void) {
     v.bp_source = RVT_BP_SOURCE_MANUAL;
     r = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10), v.systolic_bp,
                         v.body_temp_c_x10, (rvt_acvpu_t)v.acvpu, v.supplemental_o2,
-                        (int8_t)(v.hr_bpm_x10 / 10));
+                        (int16_t)(v.hr_bpm_x10 / 10));
     TEST_ASSERT_EQUAL_INT8(5, r.total_score); /* RR24=2 SpO2 92=2 SBP105=1 => 5 */
     TEST_ASSERT_EQUAL_INT(1, r.tier);         /* YELLOW */
 }
@@ -471,10 +486,66 @@ void test_cbor_contract_encoding(void)
     }
 }
 
+static void test_civil_to_unix_utc(void) {
+    TEST_ASSERT_EQUAL_UINT32(0U,          rvt_civil_to_unix_utc(1970, 1, 1, 0, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(951782400U,  rvt_civil_to_unix_utc(2000, 2, 29, 0, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(1709210096U, rvt_civil_to_unix_utc(2024, 2, 29, 12, 34, 56));
+    TEST_ASSERT_EQUAL_UINT32(1709251200U, rvt_civil_to_unix_utc(2024, 3, 1, 0, 0, 0));
+    TEST_ASSERT_EQUAL_UINT32(1797935400U, rvt_civil_to_unix_utc(2026, 12, 22, 10, 30, 0));
+    TEST_ASSERT_EQUAL_UINT32(2145916799U, rvt_civil_to_unix_utc(2037, 12, 31, 23, 59, 59));
+}
+
+static void test_sjf_chained_pipeline_ordering(void) {
+    rvt_sjf_init();
+    int stage_seq[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
+    int step = 0;
+
+    // Push only first stage for both manual (critical) and background encounter
+    TEST_ASSERT_TRUE(rvt_sjf_push(0, RVT_JOB_CBOR_ENCODE, 1000, true, (void *)0));
+    TEST_ASSERT_TRUE(rvt_sjf_push(1, RVT_JOB_CBOR_ENCODE, 1000, false, (void *)1));
+
+    rvt_sjf_job_t job;
+    while (rvt_sjf_pop(1000, &job)) {
+        int slot = (int)job.id;
+        switch (job.type) {
+        case RVT_JOB_CBOR_ENCODE:
+            stage_seq[slot][0] = step++;
+            TEST_ASSERT_TRUE(rvt_sjf_push(job.id, RVT_JOB_ECDSA_SIGN, 1001, job.critical != 0, job.payload_ref));
+            break;
+        case RVT_JOB_ECDSA_SIGN:
+            stage_seq[slot][1] = step++;
+            TEST_ASSERT_TRUE(rvt_sjf_push(job.id, RVT_JOB_JOURNAL_COMMIT, 1002, job.critical != 0, job.payload_ref));
+            break;
+        case RVT_JOB_JOURNAL_COMMIT:
+            stage_seq[slot][2] = step++;
+            TEST_ASSERT_TRUE(rvt_sjf_push(job.id, RVT_JOB_UPLINK_BATCH, 1003, job.critical != 0, job.payload_ref));
+            break;
+        case RVT_JOB_UPLINK_BATCH:
+            stage_seq[slot][3] = step++;
+            break;
+        default:
+            TEST_FAIL_MESSAGE("unexpected job type");
+        }
+    }
+
+    for (int s = 0; s < 2; s++) {
+        TEST_ASSERT_TRUE(stage_seq[s][0] >= 0);
+        TEST_ASSERT_TRUE(stage_seq[s][0] < stage_seq[s][1]);
+        TEST_ASSERT_TRUE(stage_seq[s][1] < stage_seq[s][2]);
+        TEST_ASSERT_TRUE(stage_seq[s][2] < stage_seq[s][3]);
+    }
+    // Critical encounter (slot 0) must complete before non-critical (slot 1)
+    TEST_ASSERT_TRUE(stage_seq[0][3] < stage_seq[1][0]);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_sjf_scheduler);
+    RUN_TEST(test_sjf_chained_pipeline_ordering);
+    RUN_TEST(test_civil_to_unix_utc);
+    RUN_TEST(test_nvs_ring_buffer_durability_and_zero_uuid);
     RUN_TEST(test_news2_golden_vectors);
+    RUN_TEST(test_vitals_plausible_hr_range);
     RUN_TEST(test_news2_boundary_sweep);
     RUN_TEST(test_news2_sensor_fault_and_manual_override);
     RUN_TEST(test_cbor_contract_encoding);

@@ -4,12 +4,13 @@ import { useState, useEffect, useCallback } from 'react';
 import { Wifi, WifiOff, RefreshCw, Database, AlertTriangle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { getAccessToken } from '@/lib/apiClient';
+import { useCurrentUser } from '@/hooks/auth.hooks';
 import { deviceApi } from '@/api/device.api';
 import { prescriptionApi } from '@/api/prescription.api';
 import { getCachedJWKS, getCachedFormulary } from '@/lib/offlineJwksCache';
 
 export function OfflineStatusBanner() {
+  const { user } = useCurrentUser();
   const [online, setOnline] = useState(true);
   const [jwksStatus, setJwksStatus] = useState<'FRESH' | 'STALE' | 'EXPIRED' | 'MISSING'>('MISSING');
   const [formularyStatus, setFormularyStatus] = useState<'FRESH' | 'STALE' | 'EXPIRED' | 'MISSING'>('MISSING');
@@ -43,7 +44,7 @@ export function OfflineStatusBanner() {
       const tasks: Promise<unknown>[] = [
         deviceApi.getJWKS().catch((e) => console.warn('[cache] JWKS refresh failed:', e)),
       ];
-      if (getAccessToken()) {
+      if (user) {
         tasks.push(
           prescriptionApi.getFormulary().catch((e) => console.warn('[cache] Formulary refresh failed:', e)),
         );
@@ -54,7 +55,7 @@ export function OfflineStatusBanner() {
     } finally {
       setSyncing(false);
     }
-  }, [checkCacheStatus]);
+  }, [checkCacheStatus, user]);
 
   useEffect(() => {
     const handleOnline = () => {

@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "lib/core/news2.h"
+#include "lib/core/utc_time.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -701,7 +702,7 @@ esp_err_t rvt_sim_read_vitals(VitalsFrame_t *vitals)
 
     rvt_news2_result_t news2 = rvt_news2_score(
         rr, (int8_t)(spo2_x10 / 10), sbp, temp_x10, acvpu,
-        supplemental_o2, (int8_t)(hr_x10 / 10));
+        supplemental_o2, (int16_t)(hr_x10 / 10));
     vitals->news2_total   = news2.total_score;
     vitals->triage_tier   = (int8_t)news2.tier;
     vitals->triggered_mask = news2.triggered_param_mask;
@@ -909,16 +910,24 @@ esp_err_t rvt_ds3231_read_time(ds3231_sample_t *out)
     if (err != ESP_OK) return err;
     uint8_t sec  = bcd_to_bin(regs[0] & 0x7F);
     uint8_t min  = bcd_to_bin(regs[1] & 0x7F);
-    uint8_t hour = bcd_to_bin(regs[2] & 0x3F);
+    uint8_t hour;
+    if (regs[2] & 0x40) {
+        /* 12-hour mode: bit 5 is PM flag, bits 4..0 are BCD hour 1..12 */
+        hour = bcd_to_bin(regs[2] & 0x1F);
+        if (hour == 12) hour = 0;
+        if (regs[2] & 0x20) hour = (uint8_t)(hour + 12);
+    } else {
+        /* 24-hour mode: bits 5..0 are BCD hour 0..23 */
+        hour = bcd_to_bin(regs[2] & 0x3F);
+    }
     uint8_t date = bcd_to_bin(regs[4] & 0x3F);
     uint8_t mon  = bcd_to_bin(regs[5] & 0x1F);
     uint8_t year = bcd_to_bin(regs[6]);
-    out->unix_seconds = (((uint32_t)year + 2000 - 1970) * 31536000UL) +
-                        ((uint32_t)(mon - 1) * 2592000UL) +
-                        ((uint32_t)(date - 1) * 86400UL) +
-                        ((uint32_t)hour * 3600UL) +
-                        ((uint32_t)min * 60UL) +
-                        (uint32_t)sec;
+    uint16_t full_year = (regs[5] & 0x80) ? (uint16_t)(2100 + year) : (uint16_t)(2000 + year);
+    if (mon < 1 || mon > 12 || date < 1 || date > 31 || hour > 23 || min > 59 || sec > 59) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    out->unix_seconds = rvt_civil_to_unix_utc(full_year, mon, date, hour, min, sec);
     return ESP_OK;
 }
 

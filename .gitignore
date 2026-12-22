@@ -14,5 +14,11 @@ Embedded/sdkconfig.esp32_sim*
 
 .gradle/
 *.bak
+*.keystore
 MobileApp/local.properties
 smoke_reports/
+SystemSmoke/.venv/
+.venv/
+frontend/.test-dist/
+__pycache__/
+*.pyc

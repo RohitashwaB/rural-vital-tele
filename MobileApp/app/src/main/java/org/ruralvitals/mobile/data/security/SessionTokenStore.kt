@@ -8,6 +8,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.KeyStore
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -40,11 +41,20 @@ data class UserSession(
 )
 
 @Singleton
-class SessionTokenStore @Inject constructor(
-    @ApplicationContext context: Context
+class SessionTokenStore internal constructor(
+    private val prefs: SharedPreferences
 ) {
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        openOrRecreateEncryptedPrefs(
+            createEncrypted = { createEncryptedPrefs(context) },
+            wipeCorrupted = { wipeCorruptedKeyAndPrefs(context) }
+        )
+    )
+
     companion object {
         private const val PREFS_NAME = "rural_vitals_secure_session"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val OFFLINE_GRACE_MILLIS = 72L * 60L * 60L * 1000L // 72-hour offline grace window
 
         private const val KEY_ACCESS_TOKEN = "access_token"
@@ -59,23 +69,56 @@ class SessionTokenStore @Inject constructor(
         private const val KEY_AUTH_TS = "last_auth_ts"
         private const val KEY_DEVICE_ID = "enrolled_device_id"
         private const val KEY_SAVED_IDENTIFIER = "saved_identifier"
-        private const val KEY_SAVED_PASSWORD = "saved_password"
+        internal const val KEY_SAVED_PASSWORD = "saved_password" // legacy purge only
         private const val KEY_REMEMBER_CREDS = "remember_creds"
+
+        private fun createEncryptedPrefs(context: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+
+        private fun wipeCorruptedKeyAndPrefs(context: Context) {
+            runCatching { context.deleteSharedPreferences(PREFS_NAME) }
+            runCatching {
+                val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                    ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+                }
+            }
+        }
+
+        internal fun openOrRecreateEncryptedPrefs(
+            createEncrypted: () -> SharedPreferences,
+            wipeCorrupted: () -> Unit
+        ): SharedPreferences {
+            return try {
+                createEncrypted()
+            } catch (_: Exception) {
+                wipeCorrupted()
+                try {
+                    createEncrypted()
+                } catch (retryEx: Exception) {
+                    throw IllegalStateException(
+                        "Unable to initialize encrypted session storage",
+                        retryEx
+                    )
+                }
+            }
+        }
     }
 
-    private val prefs: SharedPreferences = runCatching {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    }.getOrElse {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    init {
+        if (prefs.contains(KEY_SAVED_PASSWORD)) {
+            prefs.edit().remove(KEY_SAVED_PASSWORD).apply()
+        }
     }
 
     private val _sessionFlow = MutableStateFlow(readSessionFromPrefs())
@@ -107,6 +150,7 @@ class SessionTokenStore @Inject constructor(
             .putString(KEY_FACILITY_NAME, session.facilityName)
             .putString(KEY_BMDC, session.bmdcRegNo)
             .putLong(KEY_AUTH_TS, session.lastAuthenticatedAtMillis)
+            .remove(KEY_SAVED_PASSWORD)
             .apply()
         if (!session.enrolledDeviceId.isNullOrBlank()) {
             prefs.edit().putString(KEY_DEVICE_ID, session.enrolledDeviceId).apply()
@@ -128,22 +172,20 @@ class SessionTokenStore @Inject constructor(
         _sessionFlow.value = readSessionFromPrefs()
     }
 
-    fun saveCredentials(identifier: String, password: String) {
+    fun saveSavedIdentifier(identifier: String) {
         prefs.edit()
             .putString(KEY_SAVED_IDENTIFIER, identifier.trim())
-            .putString(KEY_SAVED_PASSWORD, password)
+            .remove(KEY_SAVED_PASSWORD)
             .putBoolean(KEY_REMEMBER_CREDS, true)
             .apply()
     }
 
-    fun getSavedCredentials(): Pair<String, String>? {
+    fun getSavedIdentifier(): String? {
         if (!prefs.getBoolean(KEY_REMEMBER_CREDS, true)) return null
-        val id = prefs.getString(KEY_SAVED_IDENTIFIER, null)?.takeIf { it.isNotBlank() } ?: return null
-        val pw = prefs.getString(KEY_SAVED_PASSWORD, null)?.takeIf { it.isNotBlank() } ?: return null
-        return id to pw
+        return prefs.getString(KEY_SAVED_IDENTIFIER, null)?.takeIf { it.isNotBlank() }
     }
 
-    fun clearSavedCredentials() {
+    fun clearSavedIdentifier() {
         prefs.edit()
             .remove(KEY_SAVED_IDENTIFIER)
             .remove(KEY_SAVED_PASSWORD)
@@ -166,18 +208,17 @@ class SessionTokenStore @Inject constructor(
 
     fun clearSession() {
         val preservedDeviceId = getEnrolledDeviceId()
-        val preservedCreds = getSavedCredentials()
+        val preservedIdentifier = getSavedIdentifier()
         val preservedRemember = prefs.getBoolean(KEY_REMEMBER_CREDS, true)
         prefs.edit().clear().apply()
         val editor = prefs.edit().putBoolean(KEY_REMEMBER_CREDS, preservedRemember)
         if (!preservedDeviceId.isNullOrBlank()) {
             editor.putString(KEY_DEVICE_ID, preservedDeviceId)
         }
-        if (preservedCreds != null) {
-            editor.putString(KEY_SAVED_IDENTIFIER, preservedCreds.first)
-            editor.putString(KEY_SAVED_PASSWORD, preservedCreds.second)
+        if (!preservedIdentifier.isNullOrBlank()) {
+            editor.putString(KEY_SAVED_IDENTIFIER, preservedIdentifier)
         }
-        editor.apply()
+        editor.remove(KEY_SAVED_PASSWORD).apply()
         _sessionFlow.value = null
     }
 

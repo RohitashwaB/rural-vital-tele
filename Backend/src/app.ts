@@ -24,9 +24,17 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
+if (config.isProduction && (config.corsOrigins.length === 0 || config.corsOrigins.includes('*'))) {
+  throw new Error('CORS_ORIGINS must specify explicit origins (not "*") in production');
+}
+
 app.use(
   cors({
-    origin: config.corsOrigins.includes('*') ? true : config.corsOrigins,
+    origin: config.isProduction
+      ? config.corsOrigins
+      : config.corsOrigins.includes('*')
+        ? true
+        : config.corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Gateway-Secret'],

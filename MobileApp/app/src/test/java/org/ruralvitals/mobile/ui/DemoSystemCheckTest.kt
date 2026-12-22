@@ -4,10 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.ruralvitals.mobile.data.local.EncounterSyncStatus
 import org.ruralvitals.mobile.data.local.SavedPrescription
+import org.ruralvitals.mobile.data.remote.DrugFormularyView
 import org.ruralvitals.mobile.data.security.ClinicalRole
 import org.ruralvitals.mobile.domain.model.TriageTier
 import org.ruralvitals.mobile.ui.chw.ChwTriageViewModel
+import org.ruralvitals.mobile.ui.doctor.DoctorWorkbenchViewModel
 import org.ruralvitals.mobile.ui.patient.PatientCheckupRecord
 import org.ruralvitals.mobile.ui.patient.PatientPortalUiState
 
@@ -41,7 +44,7 @@ class DemoSystemCheckTest {
             news2Score = 8,
             patientName = "Patient #001",
             routedDoctorLabel = "Dr. A. Rahman",
-            isSynced = true,
+            syncStatus = EncounterSyncStatus.SYNCED,
             telemetry = null
         )
         val rx1 = SavedPrescription(
@@ -65,5 +68,40 @@ class DemoSystemCheckTest {
         assertEquals("rx-001", state.currentPrescription?.prescriptionId)
         assertEquals(0, state.visibleCheckups.size)
         assertNull(state.selectedCheckup)
+    }
+
+    @Test
+    fun formularyLookupNeverFallsBackToFirstDrug() {
+        val drugs = listOf(
+            DrugFormularyView(
+                drugId = "00000000-0000-4000-8000-000000000001",
+                genericName = "Amoxicillin",
+                brandExample = "Moxacil",
+                dosageForm = "Capsule",
+                strengthLabel = "500mg",
+                defaultSigCode = "1+1+1",
+                isEssentialList = true
+            ),
+            DrugFormularyView(
+                drugId = "00000000-0000-4000-8000-000000000002",
+                genericName = "Paracetamol",
+                brandExample = "Napa",
+                dosageForm = "Tablet",
+                strengthLabel = "500mg",
+                defaultSigCode = "1+0+1",
+                isEssentialList = true
+            )
+        )
+        assertEquals(
+            "00000000-0000-4000-8000-000000000002",
+            DoctorWorkbenchViewModel.findMatchingFormularyDrug("Paracetamol 500mg", drugs)?.drugId
+        )
+        assertEquals(
+            "00000000-0000-4000-8000-000000000002",
+            DoctorWorkbenchViewModel.findMatchingFormularyDrug("Napa Extra", drugs)?.drugId
+        )
+        assertNull(DoctorWorkbenchViewModel.findMatchingFormularyDrug("Amoxcillin 500mg", drugs))
+        assertNull(DoctorWorkbenchViewModel.findMatchingFormularyDrug("UnknownDrug 10mg", drugs))
+        assertNull(DoctorWorkbenchViewModel.findMatchingFormularyDrug("Paracetamol 500mg", emptyList()))
     }
 }

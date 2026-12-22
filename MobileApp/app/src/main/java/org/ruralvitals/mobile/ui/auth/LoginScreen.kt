@@ -66,6 +66,7 @@ fun LoginScreen(
 
     LaunchedEffect(state.authenticatedSession) {
         state.authenticatedSession?.let { session ->
+            viewModel.onNavigationHandled()
             onAuthenticated(session.role)
         }
     }

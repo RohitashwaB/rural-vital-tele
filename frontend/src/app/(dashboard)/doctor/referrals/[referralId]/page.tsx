@@ -40,8 +40,8 @@ const statusBadgeVariant = (status: string) => {
 const inputClass =
   'min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container';
 
-export default function DoctorReferralPage({ params }: { params: Promise<{ referralId: string }> }) {
-  const [resolvedParams, setResolvedParams] = useState<{ referralId: string } | null>(null);
+export default function DoctorReferralPage({ params }: { params: { referralId: string } }) {
+  const referralId = params.referralId;
   const [smsDrawerOpen, setSmsDrawerOpen] = useState(false);
   const [rxOpen, setRxOpen] = useState(false);
   const [overrideTier, setOverrideTier] = useState<'RED' | 'YELLOW' | 'GREEN' | ''>('');
@@ -66,13 +66,8 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
   const doctors: User[] = doctorsData ?? [];
   const facilities: Facility[] = facilitiesData ?? [];
 
-  useEffect(() => {
-    const resolved = typeof (params as { then?: unknown })?.then === 'function' ? (params as unknown as Promise<{ referralId: string }>) : Promise.resolve(params as unknown as { referralId: string });
-    void resolved.then(setResolvedParams);
-  }, [params]);
-
   const { user } = useCurrentUser();
-  const { data: referral } = useReferralDetail(resolvedParams?.referralId || '');
+  const { data: referral } = useReferralDetail(referralId);
   const updateReferralMutation = useUpdateReferral();
   const { data: smsTemplates } = useSmsTemplates();
   const dispatchSms = useDispatchSms();
@@ -130,7 +125,7 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
     }
   };
 
-  if (!resolvedParams || !r) {
+  if (!r) {
     return (
       <div className="flex items-center justify-center min-h-[400px] text-on-surface-variant">
         <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading referral…
@@ -178,13 +173,109 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
   const sqi = vitals?.signal_quality_idx;
   const bpSource = vitals?.bp_source;
 
+  const acvpuNormalized = (acvpu ?? '').toUpperCase();
+  const isUnresponsive = acvpuNormalized === 'U' || acvpuNormalized === 'UNRESPONSIVE';
+  const isAltered = acvpuNormalized === 'V' || acvpuNormalized === 'P' || acvpuNormalized === 'C' || acvpuNormalized === 'VOICE' || acvpuNormalized === 'PAIN' || acvpuNormalized === 'CONFUSION';
+
+  const cryptoStatus =
+    r.signatureVerified === true
+      ? 'verified'
+      : r.signatureVerified === false
+        ? 'failed'
+        : 'pending';
+
+  const hasSmsConsent = Boolean(r.patient.smsConsent && r.patient.phoneOwnership !== 'NONE');
+
   const vitalsGrid: { label: string; value: string; note: string; tone: 'red' | 'yellow' | 'neutral' }[] = [
-    { label: 'SpO₂', value: spo2 != null ? `${spo2}%` : '—', note: spo2 != null ? (spo2 < 92 ? 'Critical (<92%)' : 'Normal') : 'No data', tone: spo2 != null && spo2 < 92 ? 'red' : spo2 != null && spo2 <= 93 ? 'yellow' : 'neutral' },
-    { label: 'Heart Rate', value: hr != null ? `${hr} bpm` : '—', note: hr != null ? (hr > 110 || hr < 41 ? 'Tachycardia' : 'Normal') : 'No data', tone: hr != null && (hr > 110 || hr < 41) ? 'red' : 'neutral' },
-    { label: 'Temperature', value: temp != null ? `${temp} °C` : '—', note: temp != null ? (temp >= 39.1 || temp <= 35 ? 'High Fever' : temp > 38 ? 'Fever' : 'Normal') : 'No data', tone: temp != null && (temp >= 39.1 || temp <= 35) ? 'red' : temp != null && temp > 38 ? 'yellow' : 'neutral' },
-    { label: 'Blood Pressure', value: bpSys != null && bpDia != null ? `${bpSys}/${bpDia}` : '—', note: bpSource === 'BLE_GATT_0x1810' ? 'mmHg · BLE Cuff' : bpSource === 'MANUAL_CUFF_ENTRY' ? 'mmHg · Manual' : 'mmHg', tone: 'neutral' },
-    { label: 'Resp Rate', value: rr != null ? `${rr} /min` : '—', note: rr != null ? (rr >= 25 || rr <= 8 ? 'Tachypnea' : 'Normal') : 'No data', tone: rr != null && (rr >= 25 || rr <= 8) ? 'red' : 'neutral' },
-    { label: 'ACVPU', value: acvpu ?? '—', note: `SQI: ${sqi ?? '—'}/100`, tone: acvpu === 'U' ? 'red' : acvpu === 'V' || acvpu === 'P' ? 'yellow' : 'neutral' },
+    {
+      label: 'SpO₂',
+      value: spo2 != null ? `${spo2}%` : '—',
+      note: spo2 != null ? (spo2 <= 91 ? 'Critical (≤91%)' : spo2 <= 93 ? 'Low (92–93%)' : spo2 <= 95 ? 'Borderline' : 'Normal') : 'No data',
+      tone: spo2 != null && spo2 <= 91 ? 'red' : spo2 != null && spo2 <= 95 ? 'yellow' : 'neutral',
+    },
+    {
+      label: 'Heart Rate',
+      value: hr != null ? `${hr} bpm` : '—',
+      note:
+        hr != null
+          ? hr <= 40
+            ? 'Bradycardia'
+            : hr <= 50
+              ? 'Low HR'
+              : hr >= 131
+                ? 'Tachycardia'
+                : hr > 110
+                  ? 'Tachycardia'
+                  : 'Normal'
+          : 'No data',
+      tone:
+        hr != null && (hr <= 40 || hr >= 131)
+          ? 'red'
+          : hr != null && (hr <= 50 || hr > 110)
+            ? 'yellow'
+            : 'neutral',
+    },
+    {
+      label: 'Temperature',
+      value: temp != null ? `${temp} °C` : '—',
+      note:
+        temp != null
+          ? temp <= 35
+            ? 'Hypothermia'
+            : temp <= 36
+              ? 'Low Temp'
+              : temp >= 39.1
+                ? 'High Fever'
+                : temp > 38
+                  ? 'Fever'
+                  : 'Normal'
+          : 'No data',
+      tone:
+        temp != null && (temp <= 35 || temp >= 39.1)
+          ? 'red'
+          : temp != null && (temp <= 36 || temp > 38)
+            ? 'yellow'
+            : 'neutral',
+    },
+    {
+      label: 'Blood Pressure',
+      value: bpSys != null && bpDia != null ? `${bpSys}/${bpDia}` : '—',
+      note: bpSource === 'BLE_GATT_0x1810' ? 'mmHg · BLE Cuff' : bpSource === 'MANUAL_CUFF_ENTRY' ? 'mmHg · Manual' : 'mmHg',
+      tone:
+        bpSys != null && (bpSys <= 90 || bpSys >= 220)
+          ? 'red'
+          : bpSys != null && bpSys <= 100
+            ? 'yellow'
+            : 'neutral',
+    },
+    {
+      label: 'Resp Rate',
+      value: rr != null ? `${rr} /min` : '—',
+      note:
+        rr != null
+          ? rr <= 8
+            ? 'Bradypnea'
+            : rr <= 11
+              ? 'Low RR'
+              : rr >= 25
+                ? 'Tachypnea'
+                : rr >= 21
+                  ? 'Elevated RR'
+                  : 'Normal'
+          : 'No data',
+      tone:
+        rr != null && (rr <= 8 || rr >= 25)
+          ? 'red'
+          : rr != null && (rr <= 11 || rr >= 21)
+            ? 'yellow'
+            : 'neutral',
+    },
+    {
+      label: 'ACVPU',
+      value: acvpu ?? '—',
+      note: `SQI: ${sqi ?? '—'}/100`,
+      tone: isUnresponsive ? 'red' : isAltered ? 'yellow' : 'neutral',
+    },
     { label: 'O₂ Therapy', value: o2 != null ? (o2 ? 'Yes' : 'No') : '—', note: o2 ? 'Supplemental' : 'Room Air', tone: o2 ? 'red' : 'neutral' },
   ];
 
@@ -287,7 +378,11 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
             )}
 
             <div className="flex items-center gap-gutter-md pt-gutter-md border-t border-outline">
-              <CryptoSignatureBadge status={vitals ? 'verified' : 'pending'} keyId={vitals ? 'edge-device' : undefined} timestamp={vitals?.measured_at ? new Date(vitals.measured_at).getTime() : undefined} />
+              <CryptoSignatureBadge
+                status={cryptoStatus}
+                keyId={r.deviceId ?? undefined}
+                timestamp={vitals?.measured_at ? new Date(vitals.measured_at).getTime() : undefined}
+              />
               <span className="text-body-md text-on-surface-variant">ECDSA P-256 provenance</span>
             </div>
           </Card>
@@ -485,7 +580,8 @@ export default function DoctorReferralPage({ params }: { params: Promise<{ refer
                 patientAge={r.patient.ageYears}
                 patientSex={r.patient.sex}
                 referralId={r.referralId}
-                smsConsent={false}
+                smsConsent={hasSmsConsent}
+                smsLanguage={r.patient.smsLanguage}
                 onClose={() => setRxOpen(false)}
               />
             </div>

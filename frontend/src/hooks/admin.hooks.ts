@@ -92,7 +92,10 @@ export function usePublishRuleset() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: RulesetPublishData) => rulesetApi.publishRuleset(data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['ruleset'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ruleset'] });
+      void queryClient.invalidateQueries({ queryKey: ['rulesets'] });
+    },
   });
 }
 

@@ -51,7 +51,10 @@ import org.ruralvitals.mobile.ui.components.rememberDoctorStethoscopeIcon
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DoctorWorkbenchScreen(viewModel: DoctorWorkbenchViewModel) {
+fun DoctorWorkbenchScreen(
+    viewModel: DoctorWorkbenchViewModel,
+    onLogout: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsState()
     var showDoctorSwitchDialog by remember { mutableStateOf(false) }
 
@@ -179,7 +182,8 @@ fun DoctorWorkbenchScreen(viewModel: DoctorWorkbenchViewModel) {
                 isSyncing = state.isSyncing,
                 onSyncNowClick = viewModel::triggerManualSync,
                 doctorChipLabel = "${state.activeDoctorId} • Switch",
-                onDoctorChipClick = { showDoctorSwitchDialog = true }
+                onDoctorChipClick = { showDoctorSwitchDialog = true },
+                onLogoutClick = { viewModel.logout(onLogout) }
             )
 
             Column(

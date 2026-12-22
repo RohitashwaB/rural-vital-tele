@@ -21,14 +21,23 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        buildConfigField("String", "DEV_CHW_USERNAME", "\"\"")
+        buildConfigField("String", "DEV_CHW_PASSWORD", "\"\"")
+        buildConfigField("String", "DEV_DOCTOR_USERNAME", "\"\"")
+        buildConfigField("String", "DEV_DOCTOR_PASSWORD", "\"\"")
     }
 
+    val releaseStoreFile = System.getenv("RVT_RELEASE_STORE_FILE").orEmpty()
+    val hasReleaseSigning = releaseStoreFile.isNotBlank()
+
     signingConfigs {
-        getByName("debug") {
-            storeFile = rootProject.file("app/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = System.getenv("RVT_RELEASE_STORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("RVT_RELEASE_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("RVT_RELEASE_KEY_PASSWORD").orEmpty()
+            }
         }
     }
 
@@ -40,7 +49,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             isMinifyEnabled = false
@@ -115,7 +126,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
 
@@ -137,13 +147,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.0")
     implementation("androidx.hilt:hilt-work:1.1.0")
     ksp("androidx.hilt:hilt-compiler:1.1.0")
-
-    implementation("androidx.camera:camera-core:1.3.1")
-    implementation("androidx.camera:camera-camera2:1.3.1")
-    implementation("androidx.camera:camera-view:1.3.1")
-    implementation("androidx.camera:camera-lifecycle:1.3.1")
-
-    implementation("com.google.mlkit:barcode-scanning:16.1.0")
 }
 
 

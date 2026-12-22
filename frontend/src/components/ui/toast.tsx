@@ -65,7 +65,7 @@ export const ToastClose = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAt
     <button
       ref={ref}
       className={cn(
-        'absolute right-2 top-2 rounded-md p-1 text-slate-500 opacity-0 transition-opacity hover:text-white focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-deep-teal group-hover:opacity-100',
+        'absolute right-2 top-2 rounded-md p-1 text-slate-500 opacity-0 transition-opacity hover:text-white focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-primary group-hover:opacity-100',
         className
       )}
       {...props}

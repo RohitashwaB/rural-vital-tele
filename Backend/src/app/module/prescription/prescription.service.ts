@@ -89,8 +89,18 @@ function toPrescriptionView(prescription: PrescriptionRecord): PrescriptionView 
   };
 }
 
-function generatePrescriptionCode(): string {
-  return `RX-${crypto.randomInt(1000, 10000)}`;
+export function generatePrescriptionCode(): string {
+  return `RX-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
+export function computeDefaultQuantity(dosageSchedule: string, durationDays: number): number {
+  const dailyDose =
+    dosageSchedule
+      .split('+')
+      .map((slot) => Number.parseInt(slot.trim(), 10))
+      .filter((dose) => Number.isFinite(dose) && dose > 0)
+      .reduce((a, b) => a + b, 0) || 1;
+  return Math.max(1, durationDays * dailyDose);
 }
 
 function isUniqueCodeConflict(error: unknown): boolean {
@@ -126,8 +136,13 @@ async function assertPrescriptionAccess(
     const referral = await prisma.referral.findFirst({
       where: {
         patient_id: record.patient_id,
-        to_facility_id: actor.facilityId,
-        status: { in: ['OPEN', 'IN_CONSULTATION', 'REASSIGNED'] },
+        OR: [
+          {
+            to_facility_id: actor.facilityId,
+            status: { in: ['OPEN', 'IN_CONSULTATION', 'REASSIGNED', 'COMPLETED'] },
+          },
+          { assigned_doctor_id: actor.userId },
+        ],
       },
       select: { referral_id: true },
     });
@@ -218,12 +233,6 @@ export async function createPrescription(
               create: input.items.map((item) => {
                 const drug = drugMap.get(item.drug_id)!;
                 const dosageSchedule = item.dosage_schedule ?? drug.default_sig_code;
-                const doseSlots =
-                  dosageSchedule
-                    .split('+')
-                    .map((slot) => Number.parseInt(slot, 10))
-                    .filter((dose) => Number.isFinite(dose) && dose > 0).length || 1;
-
                 return {
                   drug_id: item.drug_id,
                   dosage_schedule: dosageSchedule,
@@ -231,7 +240,7 @@ export async function createPrescription(
                   route: item.route ?? 'ORAL',
                   meal_instruction: item.meal_instruction ?? 'AFTER_MEAL',
                   quantity_dispensed:
-                    item.quantity_dispensed ?? Math.max(1, item.duration_days * doseSlots),
+                    item.quantity_dispensed ?? computeDefaultQuantity(dosageSchedule, item.duration_days),
                 };
               }),
             },
@@ -308,6 +317,11 @@ export async function listPrescriptions(
     where = { patient_id: patient.patient_id };
   } else if (actor.role === 'ADMIN') {
     where = {};
+  } else if (actor.role === 'DOCTOR') {
+    if (!actor.facilityId) throw new AppError(403, 'Staff account is not assigned to a facility');
+    where = {
+      OR: [{ facility_id: actor.facilityId }, { doctor_user_id: actor.userId }],
+    };
   } else {
     if (!actor.facilityId) throw new AppError(403, 'Staff account is not assigned to a facility');
     where = { facility_id: actor.facilityId };

@@ -1,11 +1,7 @@
-import Cookies from 'js-cookie';
 import type { LoginRequest, LoginResponse, RefreshRequest, RefreshResponse, LogoutRequest, User } from '@/types/auth.types';
+import type { PaginatedResponse } from '@/types';
 
-const ACCESS_TOKEN_KEY = 'rv_access_token';
-const REFRESH_TOKEN_KEY = 'rv_refresh_token';
-const USER_KEY = 'rv_user';
-
-const API_BASE = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:4000/api/v1';
+const API_BASE = process.env['NEXT_PUBLIC_API_URL'] ?? '/api/v1';
 
 export class ApiError extends Error {
   constructor(
@@ -29,76 +25,47 @@ interface ApiEnvelope<T> {
 }
 
 let refreshPromise: Promise<LoginResponse> | null = null;
-
-const COOKIE_MAX_AGE = 86400;
-
-function writeCookie(name: string, value: string, maxAge: number): void {
-  if (typeof document === 'undefined') return;
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; SameSite=Lax; max-age=${maxAge}`;
-}
-
-function expireCookie(name: string): void {
-  if (typeof document === 'undefined') return;
-  document.cookie = `${name}=; path=/; SameSite=Lax; max-age=0`;
-}
+let cachedUser: User | null = null;
 
 function getAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return Cookies.get(ACCESS_TOKEN_KEY) ?? null;
+  return null;
 }
 
-function getRefreshToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return Cookies.get(REFRESH_TOKEN_KEY) ?? null;
-}
-
-function setTokens(accessToken: string, refreshToken: string): void {
-  writeCookie(ACCESS_TOKEN_KEY, accessToken, COOKIE_MAX_AGE);
-  writeCookie(REFRESH_TOKEN_KEY, refreshToken, COOKIE_MAX_AGE);
-}
-
-function clearTokens(): void {
-  expireCookie(ACCESS_TOKEN_KEY);
-  expireCookie(REFRESH_TOKEN_KEY);
-  expireCookie(USER_KEY);
+function clearClientSession(): void {
+  cachedUser = null;
 }
 
 function getStoredUser(): User | null {
-  if (typeof window === 'undefined') return null;
-  const cookie = Cookies.get(USER_KEY);
-  return cookie ? (JSON.parse(cookie) as User) : null;
+  return cachedUser;
 }
 
 function setStoredUser(user: User): void {
-  writeCookie(USER_KEY, JSON.stringify(user), COOKIE_MAX_AGE);
+  cachedUser = user;
 }
 
 async function refreshAccessToken(): Promise<LoginResponse> {
   if (refreshPromise) return refreshPromise;
 
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) throw new ApiError(401, 'NO_REFRESH_TOKEN', 'No refresh token available');
-
   refreshPromise = (async () => {
     const response = await fetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refreshToken }),
+      credentials: 'include',
+      body: JSON.stringify({}),
     });
 
     if (!response.ok) {
-      clearTokens();
+      clearClientSession();
       throw new ApiError(response.status, 'REFRESH_FAILED', 'Token refresh failed');
     }
 
     const envelope = (await response.json()) as ApiEnvelope<LoginResponse>;
     if (!envelope.success) {
-      clearTokens();
+      clearClientSession();
       throw new ApiError(envelope.statusCode, envelope.code ?? 'REFRESH_FAILED', envelope.message);
     }
 
     const data = envelope.data;
-    setTokens(data.accessToken, data.refreshToken);
     setStoredUser(data.user);
     return data;
   })();
@@ -110,37 +77,28 @@ async function refreshAccessToken(): Promise<LoginResponse> {
   }
 }
 
-async function request<T>(
+async function requestEnvelope<T>(
   endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const accessToken = getAccessToken();
-
+  options: RequestInit = {},
+  hasRetried: boolean = false
+): Promise<ApiEnvelope<T>> {
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
-    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     ...options.headers,
   };
 
-  let response = await fetch(`${API_BASE}${endpoint}`, {
+  const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers,
     credentials: 'include',
   });
 
-  if (response.status === 401 && accessToken && !endpoint.includes('/auth/')) {
+  if (response.status === 401 && !hasRetried && !endpoint.includes('/auth/')) {
     try {
       await refreshAccessToken();
-      const newAccessToken = getAccessToken();
-      if (newAccessToken) {
-        response = await fetch(`${API_BASE}${endpoint}`, {
-          ...options,
-          headers: { ...headers, Authorization: `Bearer ${newAccessToken}` },
-          credentials: 'include',
-        });
-      }
+      return await requestEnvelope<T>(endpoint, options, true);
     } catch {
-      clearTokens();
+      clearClientSession();
       if (typeof window !== 'undefined') {
         window.location.href = '/login';
       }
@@ -169,7 +127,9 @@ async function request<T>(
     );
   }
 
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) {
+    return { success: true, statusCode: 204, message: '', data: undefined as T };
+  }
 
   const envelope = (await response.json()) as ApiEnvelope<T>;
   if (!envelope.success) {
@@ -180,44 +140,88 @@ async function request<T>(
     );
   }
 
+  return envelope;
+}
+
+async function request<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  hasRetried: boolean = false
+): Promise<T> {
+  const envelope = await requestEnvelope<T>(endpoint, options, hasRetried);
   return envelope.data;
 }
 
+function buildQueryUrl(endpoint: string, params?: Record<string, unknown>): string {
+  if (!params) return endpoint;
+  const search = new URLSearchParams(
+    Object.entries(params)
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([key, value]) => [key, String(value)]),
+  ).toString();
+  return search ? `${endpoint}?${search}` : endpoint;
+}
+
 export const apiClient = {
-  get: <T>(endpoint: string, options: { params?: Record<string, unknown>; headers?: Record<string, string> } = {}) => {
-    const url = options.params
-      ? `${endpoint}?${new URLSearchParams(
-          Object.entries(options.params)
-            .filter(([, value]) => value !== undefined && value !== null)
-            .map(([key, value]) => [key, String(value)]),
-        ).toString()}`
-      : endpoint;
-    return request<T>(url, { method: 'GET', headers: options.headers });
+  get: <T>(endpoint: string, options: { params?: Record<string, unknown>; headers?: Record<string, string> } = {}) =>
+    request<T>(buildQueryUrl(endpoint, options.params), { method: 'GET', headers: options.headers }),
+  getPaginated: async <T>(
+    endpoint: string,
+    options: { params?: Record<string, unknown>; headers?: Record<string, string> } = {},
+  ): Promise<PaginatedResponse<T>> => {
+    const envelope = await requestEnvelope<T[] | PaginatedResponse<T>>(
+      buildQueryUrl(endpoint, options.params),
+      { method: 'GET', headers: options.headers },
+    );
+    if (Array.isArray(envelope.data)) {
+      const meta = (envelope.meta as PaginatedResponse<T>['meta'] | null | undefined) ?? {
+        total: envelope.data.length,
+        page: 1,
+        limit: envelope.data.length,
+      };
+      return { data: envelope.data, meta };
+    }
+    if (envelope.data && typeof envelope.data === 'object' && Array.isArray(envelope.data.data)) {
+      return envelope.data;
+    }
+    return { data: [], meta: { total: 0, page: 1, limit: 0 } };
   },
   post: <T>(endpoint: string, body: unknown) =>
     request<T>(endpoint, { method: 'POST', body: JSON.stringify(body) }),
   patch: <T>(endpoint: string, body: unknown) =>
     request<T>(endpoint, { method: 'PATCH', body: JSON.stringify(body) }),
   delete: <T>(endpoint: string, options: { params?: Record<string, unknown>; headers?: Record<string, string> } = {}) =>
-    request<T>(endpoint, { method: 'DELETE', headers: options.headers }),
+    request<T>(buildQueryUrl(endpoint, options.params), { method: 'DELETE', headers: options.headers }),
 };
 
 export const authApi = {
   login: async (identifier: string, password: string): Promise<LoginResponse> => {
     const data = await apiClient.post<LoginResponse>('/auth/login', { identifier, password });
-    setTokens(data.accessToken, data.refreshToken);
     setStoredUser(data.user);
     return data;
   },
 
   logout: () => {
-    const refreshToken = getRefreshToken();
-    return apiClient.post('/auth/logout', { refresh_token: refreshToken }).finally(clearTokens);
+    return apiClient.post('/auth/logout', {}).finally(clearClientSession);
+  },
+
+  fetchCurrentUser: async (): Promise<User | null> => {
+    try {
+      const user = await apiClient.get<User>('/auth/me');
+      setStoredUser(user);
+      return user;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        clearClientSession();
+        return null;
+      }
+      throw e;
+    }
   },
 
   getCurrentUser: (): User | null => getStoredUser(),
 
-  isAuthenticated: (): boolean => !!getAccessToken(),
+  isAuthenticated: (): boolean => !!cachedUser,
 
   hasRole: (role: 'ADMIN' | 'DOCTOR'): boolean => {
     const user = getStoredUser();

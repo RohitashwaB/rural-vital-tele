@@ -17,6 +17,7 @@ typedef int gpio_num_t;
 #define GPIO_NUM_21 21
 #define GPIO_NUM_22 22
 #define GPIO_NUM_23 23
+#define GPIO_NUM_27 27
 #define GPIO_NUM_32 32
 #define GPIO_NUM_33 33
 #define GPIO_NUM_34 34
@@ -38,7 +39,7 @@ typedef int gpio_num_t;
 #define RVT_PIN_SPI_MISO     GPIO_NUM_19
 #define RVT_PIN_SPI_CLK      GPIO_NUM_18
 #define RVT_PIN_SPI_CS       GPIO_NUM_5
-#define RVT_PIN_PN532_IRQ    GPIO_NUM_4   /* EXT0 deep-sleep wakeup */
+#define RVT_PIN_PN532_IRQ    GPIO_NUM_27  /* EXT0 deep-sleep wakeup; distinct from 1-Wire GPIO4 */
 
 #define RVT_PIN_MAX30102_INT GPIO_NUM_15   /* vTaskNotifyGiveFromISR */
 #define RVT_PIN_STATUS_LED   GPIO_NUM_2
@@ -315,7 +316,8 @@ typedef struct {
     uint8_t      sig[RVT_SIG_LEN];
     uint8_t      signature_verified;
     uint8_t      synced;          /* 0=pending, 1=synced */
-    uint8_t      pad[3];
+    uint8_t      valid;           /* 0=empty slot, 1=occupied */
+    uint8_t      pad[2];
 } __attribute__((packed)) ActiveEncounter_t;
 
 #endif /* RVT_SYSTEM_CONTRACTS_H */

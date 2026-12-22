@@ -23,7 +23,6 @@ router.post(
   '/prescriptions',
   checkAuth('DOCTOR', 'ADMIN'),
   validateRequest(createPrescriptionValidation),
-  auditLogger('PRESCRIPTION_CREATE', 'rx_ops', 'prescriptions'),
   prescriptionController.createPrescription,
 );
 

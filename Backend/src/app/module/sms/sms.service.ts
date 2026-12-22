@@ -20,6 +20,7 @@ function toSmsLogView(log: {
   encounter_id: string | null;
   prescription_id: string | null;
   template_code: string;
+  language: string;
   masked_phone_preview: string;
   opaque_ref_code: string;
   gateway_provider: string;
@@ -36,6 +37,7 @@ function toSmsLogView(log: {
     encounterId: log.encounter_id,
     prescriptionId: log.prescription_id,
     templateCode: log.template_code,
+    language: log.language as 'BN' | 'EN',
     maskedPhonePreview: log.masked_phone_preview,
     opaqueRefCode: log.opaque_ref_code,
     gatewayProvider: log.gateway_provider,
@@ -118,6 +120,7 @@ export async function dispatchSms(
       prescription_id: input.prescription_id ?? null,
       triggered_by_user_id: actor.userId,
       template_code: input.template_code,
+      language,
       recipient_phone_hash: hashRecipientPhone(patient.phone_e164),
       masked_phone_preview: maskPhonePreview(patient.phone_e164),
       opaque_ref_code: refCode,

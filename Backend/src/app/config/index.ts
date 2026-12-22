@@ -26,6 +26,7 @@ const envSchema = z.object({
   BTRC_SMS_CALLBACK_SECRET: z.string().optional().default(''),
   BTRC_SMS_SENDER_ID: z.string().optional().default('RURALVTL'),
   BTRC_SMS_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  SMS_PHONE_HASH_SECRET: z.string().min(16).optional(),
 
   CORS_ORIGINS: z.string().default('*'),
 });
@@ -41,6 +42,17 @@ if (!parsed.success) {
 }
 
 const env = parsed.data;
+
+export function resolveCorsOrigins(raw: string, isProduction: boolean): string[] {
+  const origins = raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (isProduction && (origins.length === 0 || origins.includes('*'))) {
+    throw new Error('CORS_ORIGINS must specify explicit origins (not "*") in production');
+  }
+  return origins;
+}
 
 export const config = {
   nodeEnv: env.NODE_ENV,
@@ -72,11 +84,10 @@ export const config = {
     callbackSecret: env.BTRC_SMS_CALLBACK_SECRET,
     senderId: env.BTRC_SMS_SENDER_ID,
     timeoutMs: env.BTRC_SMS_REQUEST_TIMEOUT_MS,
+    phoneHashSecret: env.SMS_PHONE_HASH_SECRET || env.JWT_REFRESH_SECRET,
     enabled: Boolean(env.BTRC_SMS_BASE_URL && env.BTRC_SMS_API_KEY),
   },
 
-  corsOrigins: env.CORS_ORIGINS.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  corsOrigins: resolveCorsOrigins(env.CORS_ORIGINS, env.NODE_ENV === 'production'),
 } as const;
 

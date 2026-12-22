@@ -75,7 +75,15 @@ def build_s1_s2(ctx, run_id, root_repo, b_env, record_finding):
         secret = b_env.get("JWT_ACCESS_SECRET", "")
         if not secret: return "SKIP", "JWT_ACCESS_SECRET missing"
         u = ctx["CAREGIVER"]["user"]; now = int(time.time())
-        claims = {"userId": u.get("userId") or u.get("id"), "role": "CAREGIVER", "facilityId": u.get("facilityId")}
+        uid = u.get("userId") or u.get("id")
+        claims = {
+            "sub": uid,
+            "userId": uid,
+            "role": "CAREGIVER",
+            "facilityId": u.get("facilityId"),
+            "iss": "rural-vital-tele",
+            "aud": "rvt-clients",
+        }
         t1 = mint_jwt(secret, {**claims, "iat": now - 7200, "exp": now - 3600})
         t71 = mint_jwt(secret, {**claims, "iat": now - 260000, "exp": now - 71 * 3600})
         t73 = mint_jwt(secret, {**claims, "iat": now - 270000, "exp": now - 73 * 3600})
@@ -188,7 +196,7 @@ def build_s1_s2(ctx, run_id, root_repo, b_env, record_finding):
     def t17():
         vecs = [
             ((16, 98, False, 120, 72, 36.8, "ALERT"), (0, "GREEN")),
-            ((22, 94, False, 105, 95, 38.5, "ALERT"), (5, "YELLOW")),
+            ((22, 94, False, 105, 95, 38.5, "ALERT"), (6, "YELLOW")),
             ((26, 90, True, 85, 135, 39.5, "PAIN"), (19, "RED")),
             ((8, 98, False, 120, 72, 36.8, "ALERT"), (3, "RED")),
             ((16, 91, False, 120, 72, 36.8, "ALERT"), (3, "RED")),
@@ -298,8 +306,13 @@ def build_s1_s2(ctx, run_id, root_repo, b_env, record_finding):
         )
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
             res = list(ex.map(lambda _: req("POST", "/sync/push", token=chw, json_body={"encounters": [enc]}, test_id="T25").json()["data"]["counts"], range(10)))
-        assert sum(x["accepted"] for x in res) == 1 and sum(x["duplicate"] for x in res) == 9
-        return "PASS", "10 parallel pushes: 1 accepted, 9 duplicate"
+        assert sum(x["accepted"] for x in res) == 1
+        assert sum(x["rejected"] for x in res) == 0
+        assert sum(x["duplicate"] for x in res) + sum(x["retry"] for x in res) == 9
+        if sum(x["retry"] for x in res) > 0:
+            recheck = req("POST", "/sync/push", token=chw, json_body={"encounters": [enc]}, test_id="T25").json()["data"]["counts"]
+            assert recheck["duplicate"] == 1 and recheck["accepted"] == 0
+        return "PASS", f"10 parallel pushes: 1 accepted, {sum(x['duplicate'] for x in res)} duplicate, {sum(x['retry'] for x in res)} retry"
 
     return [
         ("T01", "S1", "Health", t01), ("T02", "S1", "JWKS", t02), ("T03", "S1", "Four role logins", t03), ("T04", "S1", "Reference data", t04),

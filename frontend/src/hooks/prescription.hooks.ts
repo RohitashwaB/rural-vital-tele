@@ -23,8 +23,8 @@ export function useCreatePrescription() {
       doctorSigHex?: string;
       validDays?: number;
     }) => prescriptionApi.createPrescription(data),
-    onSuccess: (_, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ['patient-prescriptions', variables.encounterId] });
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['patient-prescriptions'] });
     },
   });
 }

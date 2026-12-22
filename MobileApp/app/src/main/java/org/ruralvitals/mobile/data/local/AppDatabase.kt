@@ -1,5 +1,6 @@
 package org.ruralvitals.mobile.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.Entity
@@ -10,6 +11,13 @@ import androidx.room.Query
 import androidx.room.OnConflictStrategy
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+
+object EncounterSyncStatus {
+    const val PENDING = 0
+    const val SYNCED = 1
+    const val DUPLICATE = 2
+    const val REJECTED = 3
+}
 
 @Entity(tableName = "encounter_outbox")
 data class EncounterEntity(
@@ -28,10 +36,16 @@ data class EncounterEntity(
     val cborPayloadB64: String?,
     val payloadSha256Hex: String?,
     val ecdsaSigRawHex: String?,
-    val synced: Boolean = false,
+    @ColumnInfo(name = "synced") val syncStatus: Int = EncounterSyncStatus.PENDING,
     val syncSeq: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis()
-)
+) {
+    val isSynced: Boolean
+        get() = syncStatus == EncounterSyncStatus.SYNCED || syncStatus == EncounterSyncStatus.DUPLICATE
+
+    val isRejected: Boolean
+        get() = syncStatus == EncounterSyncStatus.REJECTED
+}
 
 @Entity(tableName = "cached_jwks")
 data class CachedJwksEntity(

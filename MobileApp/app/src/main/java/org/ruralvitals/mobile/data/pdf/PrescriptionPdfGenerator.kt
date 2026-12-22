@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.ruralvitals.mobile.data.local.NearbyHealthcareProvider
 import org.ruralvitals.mobile.data.local.PatientRegistrationProfile
@@ -259,11 +260,16 @@ class PrescriptionPdfGenerator @Inject constructor(
                 FileOutputStream(outFile).use { out ->
                     document.writeTo(out)
                 }
+                val contentUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    outFile
+                )
                 PdfExportResult(
                     success = true,
                     fileName = fileName,
                     displayLocation = outFile.absolutePath,
-                    fileUri = Uri.fromFile(outFile)
+                    fileUri = contentUri
                 )
             }
         } catch (t: Throwable) {

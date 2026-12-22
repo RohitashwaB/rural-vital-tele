@@ -224,6 +224,19 @@ static int gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 #define BLE_GATT_CHR_F_READ_WRITE  (BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE)
 #define BLE_GATT_CHR_F_READ_NOTIFY (BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY)
 
+#ifndef RVT_BLE_REQUIRE_ENCRYPTION
+#define RVT_BLE_REQUIRE_ENCRYPTION 1
+#endif
+#if RVT_BLE_REQUIRE_ENCRYPTION
+#define RVT_GATT_F_WRITE        (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC)
+#define RVT_GATT_F_READ_NOTIFY  (BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY)
+#define RVT_GATT_F_WRITE_IND    (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_INDICATE)
+#else
+#define RVT_GATT_F_WRITE        BLE_GATT_CHR_F_WRITE
+#define RVT_GATT_F_READ_NOTIFY  (BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY)
+#define RVT_GATT_F_WRITE_IND    (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_INDICATE)
+#endif
+
 static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -232,36 +245,36 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
             { .uuid = BLE_UUID16_DECLARE(0xFFE1), .access_cb = gatt_access_cb,
               .flags = BLE_GATT_CHR_F_READ, .val_handle = &g_chr_handles[CHR_IDX(0xFFE1)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE2), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE2)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE2)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE3), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE3)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE3)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE4), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE4)] },
+              .flags = RVT_GATT_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE4)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE5), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE5)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE5)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE6), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE6)] },
+              .flags = RVT_GATT_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE6)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE7), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_INDICATE,
+              .flags = RVT_GATT_F_WRITE_IND,
               .val_handle = &g_chr_handles[CHR_IDX(0xFFE7)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE8), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE8)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFE8)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFE9), .access_cb = gatt_access_cb,
               .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFE9)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFEA), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFEA)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFEA)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFEB), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFEB)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFEB)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFEC), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFEC)] },
+              .flags = RVT_GATT_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFEC)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFED), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFED)] },
+              .flags = RVT_GATT_F_READ_NOTIFY, .val_handle = &g_chr_handles[CHR_IDX(0xFFED)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFEE), .access_cb = gatt_access_cb,
               .flags = BLE_GATT_CHR_F_READ, .val_handle = &g_chr_handles[CHR_IDX(0xFFEE)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFEF), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFEF)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFEF)] },
             { .uuid = BLE_UUID16_DECLARE(0xFFF0), .access_cb = gatt_access_cb,
-              .flags = BLE_GATT_CHR_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFF0)] },
+              .flags = RVT_GATT_F_WRITE, .val_handle = &g_chr_handles[CHR_IDX(0xFFF0)] },
             { 0 }, /* terminator */
         },
     },
@@ -273,6 +286,11 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
  * and restarted from the GAP event handler after disconnect / failed
  * connect / advertising completion, always with proper params + cb.
  *--------------------------------------------------------------------------*/
+/* Forward declaration for GAP disconnect / NOTIFY_TX signaling. */
+static StaticSemaphore_t g_ind_sem_cb;
+static SemaphoreHandle_t g_ind_sem;
+static volatile int g_ind_status = 0;
+
 static int gap_event_handler(struct ble_gap_event *event, void *arg);
 
 static int adv_start(void)
@@ -342,8 +360,19 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE disconnected (reason=%d)", event->disconnect.reason);
         g_conn_handle = 0xFFFF;
         g_mtu = RVT_REC_DEFAULT_MTU;
+        g_ind_status = BLE_HS_ENOTCONN;
+        if (g_ind_sem) xSemaphoreGive(g_ind_sem);
         rvt_ble_hub_set_busy(false);
         adv_start();
+        break;
+
+    case BLE_GAP_EVENT_NOTIFY_TX:
+        if (event->notify_tx.indication &&
+            event->notify_tx.attr_handle == g_chr_handles[CHR_IDX(0xFFE7)] &&
+            event->notify_tx.status != 0) {
+            g_ind_status = event->notify_tx.status;
+            if (g_ind_sem) xSemaphoreGive(g_ind_sem);
+        }
         break;
 
     case BLE_GAP_EVENT_MTU:
@@ -403,12 +432,11 @@ static void host_task(void *pv)
 /*--------------------------------------------------------------------------
  * Record TX task: sends 0xFFE7 indications one handshake at a time.
  * NimBLE allows a single outstanding indication per connection
- * (BLE_HS_EALREADY), so each chunk polls until the previous indication
- * is confirmed. Runs outside the host task so polling cannot stall it.
+ * (BLE_HS_EALREADY), so RecTxTask blocks on g_ind_sem signaled from
+ * BLE_GAP_EVENT_NOTIFY_TX (BLE_HS_EDONE) instead of polling every 20 ms.
  *--------------------------------------------------------------------------*/
 #define REC_TX_STACK_SZ 4096
 #define REC_CHUNK_TIMEOUT_MS 10000
-#define REC_CHUNK_POLL_MS 20
 
 typedef enum { REC_FREE = 0, REC_BUILDING, REC_READY } rec_state_t;
 
@@ -445,13 +473,15 @@ static bool rec_send_slot(const rec_slot_t *slot)
             ESP_LOGE(TAG, "record chunk %u build failed", (unsigned)i);
             return false;
         }
-        int waited_ms = 0;
         for (;;) {
             if (g_conn_handle == 0xFFFF) {
                 ESP_LOGW(TAG, "record TX aborted: disconnected at chunk %u",
                          (unsigned)i);
                 return false;
             }
+            /* Drain any stale confirmation before submitting this chunk. */
+            xSemaphoreTake(g_ind_sem, 0);
+            g_ind_status = 0;
             struct os_mbuf *om = ble_hs_mbuf_from_flat(chunk, (uint16_t)chunk_len);
             if (!om) {
                 ESP_LOGE(TAG, "record chunk %u: mbuf alloc failed", (unsigned)i);
@@ -459,15 +489,26 @@ static bool rec_send_slot(const rec_slot_t *slot)
             }
             int rc = ble_gatts_indicate_custom(
                 g_conn_handle, g_chr_handles[CHR_IDX(0xFFE7)], om);
-            if (rc == 0) break;
-            if (rc == BLE_HS_EALREADY) {
-                if (waited_ms >= REC_CHUNK_TIMEOUT_MS) {
+            if (rc == 0) {
+                /* Wait for ATT indication confirmation (BLE_HS_EDONE) before advancing. */
+                if (xSemaphoreTake(g_ind_sem, pdMS_TO_TICKS(REC_CHUNK_TIMEOUT_MS)) != pdTRUE) {
                     ESP_LOGE(TAG, "record chunk %u: indication confirm timeout",
                              (unsigned)i);
                     return false;
                 }
-                vTaskDelay(pdMS_TO_TICKS(REC_CHUNK_POLL_MS));
-                waited_ms += REC_CHUNK_POLL_MS;
+                if (g_ind_status != BLE_HS_EDONE) {
+                    ESP_LOGW(TAG, "record chunk %u: indication ended with status=%d",
+                             (unsigned)i, g_ind_status);
+                    return false;
+                }
+                break;
+            }
+            if (rc == BLE_HS_EALREADY) {
+                if (xSemaphoreTake(g_ind_sem, pdMS_TO_TICKS(REC_CHUNK_TIMEOUT_MS)) != pdTRUE) {
+                    ESP_LOGE(TAG, "record chunk %u: prior indication timeout",
+                             (unsigned)i);
+                    return false;
+                }
                 continue;
             }
             ESP_LOGE(TAG, "record chunk %u indicate failed: %d",
@@ -623,7 +664,8 @@ bool rvt_gatt_triage_service_init(void)
 
     g_rec_mtx = xSemaphoreCreateMutexStatic(&g_rec_mtx_cb);
     g_rec_sem = xSemaphoreCreateBinaryStatic(&g_rec_sem_cb);
-    if (!g_rec_mtx || !g_rec_sem) return false;
+    g_ind_sem = xSemaphoreCreateBinaryStatic(&g_ind_sem_cb);
+    if (!g_rec_mtx || !g_rec_sem || !g_ind_sem) return false;
     if (xTaskCreateStaticPinnedToCore(record_tx_task, "RecTxTask",
                                       REC_TX_STACK_SZ, NULL, 3,
                                       g_rec_stack, &g_rec_tcb, 0) == NULL) {

@@ -58,13 +58,14 @@ interface RapidRxFormProps {
   patientSex?: string;
   referralId?: string;
   smsConsent?: boolean;
+  smsLanguage?: 'BN' | 'EN';
   onClose: () => void;
 }
 
 const inputClass =
   'min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container';
 
-export function RapidRxForm({ encounterId, patientId, patientName, patientAge, patientSex, smsConsent = false, onClose }: RapidRxFormProps) {
+export function RapidRxForm({ encounterId, patientId, patientName, patientAge, patientSex, smsConsent = false, smsLanguage = 'BN', onClose }: RapidRxFormProps) {
   const { data: formulary } = useFormulary();
   const createPrescription = useCreatePrescription();
   const dispatchSms = useDispatchSms();
@@ -160,7 +161,7 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
           patientId,
           encounterId,
           templateCode: 'RX_READY',
-          language: 'BN',
+          language: smsLanguage,
         });
       }
       if (typeof window !== 'undefined') {
@@ -222,10 +223,10 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
               The prescription has been created successfully and sent to print. The printable slip is shown below.
             </p>
             <div className="flex flex-col sm:flex-row items-center gap-gutter-md mt-gutter-md print:hidden">
-              <Button variant="outline" onClick={() => { setPrescriptionCreated(false); setSubmittedPrescription(null); onClose(); }}>
+              <Button type="button" variant="outline" onClick={() => { setPrescriptionCreated(false); setSubmittedPrescription(null); onClose(); }}>
                 Done / Back to Patient Roll
               </Button>
-              <Button variant="primary" onClick={() => { setTimeout(() => window.print(), 100); }}>
+              <Button type="button" variant="primary" onClick={() => { setTimeout(() => window.print(), 100); }}>
                 Print Prescription Again
               </Button>
             </div>
@@ -454,7 +455,7 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
         {smsConsent ? (
           <label className="flex items-center gap-gutter-sm cursor-pointer">
             <input type="checkbox" {...register('smsNotify')} className="h-5 w-5 rounded border-outline text-primary focus:ring-primary" />
-            <span className="font-body text-body-md text-on-surface">Send Zero-PHI RX_READY SMS (Bangla) to patient</span>
+            <span className="font-body text-body-md text-on-surface">Send Zero-PHI RX_READY SMS ({smsLanguage === 'EN' ? 'English' : 'Bangla'}) to patient</span>
           </label>
         ) : (
           <p className="font-body text-body-md text-on-surface-variant">SMS not available — patient has not consented.</p>
@@ -558,16 +559,7 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
                 <div className="flex flex-col">
                   <p className="text-sm text-slate-600 mb-1">Prescribing Doctor</p>
                   <p className="text-sm font-semibold text-black">
-                    {(() => {
-                      if (typeof window === 'undefined') return 'Attending Physician';
-                      try {
-                        const raw = window.localStorage.getItem('rv_user');
-                        const parsed = raw ? (JSON.parse(raw) as { fullName?: string }) : null;
-                        return parsed?.fullName || 'Attending Physician';
-                      } catch {
-                        return 'Attending Physician';
-                      }
-                    })()}
+                    {user?.fullName || 'Attending Physician'}
                   </p>
                   <div className="h-8 w-32 border-b border-slate-600 mt-2"></div>
                 </div>

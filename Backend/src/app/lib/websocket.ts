@@ -1,6 +1,8 @@
 import type { Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { verifyAccessToken, type RoleName } from '../utils/jwt';
+import { prisma } from './prisma';
+import { ACCESS_COOKIE_NAME, parseCookieHeader } from '../utils/cookies';
+import { verifyAccessToken, type AccessTokenClaims, type RoleName } from '../utils/jwt';
 
 export interface TriageAlertPayload {
   type: 'TRIAGE_ALERT';
@@ -28,6 +30,45 @@ interface ClientMetadata {
 
 const ALERT_ROLES: RoleName[] = ['ADMIN', 'DOCTOR', 'CAREGIVER'];
 
+export interface WsUserRecord {
+  user_id: string;
+  role: RoleName;
+  facility_id: string | null;
+  is_active: boolean;
+}
+
+export type WsAuthResult =
+  | { ok: true; facilityId: string; role: RoleName }
+  | { ok: false; code: number; reason: string };
+
+export async function authorizeWsConnection(
+  claims: AccessTokenClaims,
+  requestedFacility: string | null,
+  findUser: (userId: string) => Promise<WsUserRecord | null>,
+): Promise<WsAuthResult> {
+  const user = await findUser(claims.sub);
+  if (!user || !user.is_active) {
+    return { ok: false, code: 4401, reason: 'Account is inactive' };
+  }
+  if (!ALERT_ROLES.includes(user.role)) {
+    return { ok: false, code: 4403, reason: 'Forbidden' };
+  }
+  if (user.role !== 'ADMIN') {
+    if (!user.facility_id) {
+      return { ok: false, code: 4403, reason: 'Staff account is not assigned to a facility' };
+    }
+    if (requestedFacility && requestedFacility !== user.facility_id) {
+      return { ok: false, code: 4403, reason: 'Facility scope violation' };
+    }
+    return { ok: true, facilityId: user.facility_id, role: user.role };
+  }
+  const facilityId = requestedFacility ?? user.facility_id;
+  if (!facilityId) {
+    return { ok: false, code: 4400, reason: 'facilityId is required' };
+  }
+  return { ok: true, facilityId, role: user.role };
+}
+
 class WebSocketManager {
   private wss: WebSocketServer | null = null;
   private readonly clients = new Map<WebSocket, ClientMetadata>();
@@ -51,63 +92,62 @@ class WebSocketManager {
     });
 
     this.wss.on('connection', (socket, request) => {
-      const url = new URL(request.url ?? '/ws', 'http://localhost');
-      const pathFacility = /^\/ws\/alerts\/([0-9a-fA-F-]{36})\/?$/.exec(url.pathname)?.[1];
-      const token =
-        url.searchParams.get('token') ??
-        request.headers.authorization?.replace(/^Bearer\s+/i, '') ??
-        '';
+      void (async () => {
+        const url = new URL(request.url ?? '/ws', 'http://localhost');
+        const pathFacility = /^\/ws\/alerts\/([0-9a-fA-F-]{36})\/?$/.exec(url.pathname)?.[1];
+        const cookieToken = parseCookieHeader(request.headers.cookie)[ACCESS_COOKIE_NAME] ?? '';
+        const token =
+          url.searchParams.get('token') ??
+          request.headers.authorization?.replace(/^Bearer\s+/i, '') ??
+          cookieToken;
 
-      let claims;
-      try {
-        claims = verifyAccessToken(token, { graceSeconds: 0 });
-      } catch {
-        socket.close(4401, 'Unauthorized');
-        return;
-      }
+        let claims;
+        try {
+          claims = verifyAccessToken(token, { graceSeconds: 0 });
+        } catch {
+          socket.close(4401, 'Unauthorized');
+          return;
+        }
 
-      if (!ALERT_ROLES.includes(claims.role)) {
-        socket.close(4403, 'Forbidden');
-        return;
-      }
+        const requestedFacility =
+          url.searchParams.get('facility_id') ??
+          url.searchParams.get('facilityId') ??
+          pathFacility ??
+          null;
 
-      const requestedFacility =
-        url.searchParams.get('facility_id') ??
-        url.searchParams.get('facilityId') ??
-        pathFacility ??
-        null;
-      const facilityId = requestedFacility ?? claims.facilityId;
-      if (!facilityId) {
-        socket.close(4400, 'facilityId is required');
-        return;
-      }
-      if (
-        claims.role !== 'ADMIN' &&
-        claims.facilityId !== null &&
-        claims.facilityId !== facilityId
-      ) {
-        socket.close(4403, 'Facility scope violation');
-        return;
-      }
+        const auth = await authorizeWsConnection(claims, requestedFacility, (id) =>
+          prisma.user.findUnique({
+            where: { user_id: id },
+            select: { user_id: true, role: true, facility_id: true, is_active: true },
+          }),
+        );
+        if (!auth.ok) {
+          socket.close(auth.code, auth.reason);
+          return;
+        }
+        if (socket.readyState !== WebSocket.OPEN) return;
 
-      this.clients.set(socket, { facilityId, role: claims.role, isAlive: true });
+        this.clients.set(socket, { facilityId: auth.facilityId, role: auth.role, isAlive: true });
 
-      socket.on('pong', () => {
-        const meta = this.clients.get(socket);
-        if (meta) meta.isAlive = true;
+        socket.on('pong', () => {
+          const meta = this.clients.get(socket);
+          if (meta) meta.isAlive = true;
+        });
+
+        socket.on('close', () => this.clients.delete(socket));
+        socket.on('error', () => this.clients.delete(socket));
+
+        socket.send(
+          JSON.stringify({
+            type: 'CONNECTED',
+            facilityId: auth.facilityId,
+            role: auth.role,
+            serverTime: new Date().toISOString(),
+          }),
+        );
+      })().catch(() => {
+        socket.close(4500, 'Authentication check failed');
       });
-
-      socket.on('close', () => this.clients.delete(socket));
-      socket.on('error', () => this.clients.delete(socket));
-
-      socket.send(
-        JSON.stringify({
-          type: 'CONNECTED',
-          facilityId,
-          role: claims.role,
-          serverTime: new Date().toISOString(),
-        }),
-      );
     });
 
     this.heartbeat = setInterval(() => {

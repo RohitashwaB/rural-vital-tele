@@ -40,7 +40,6 @@ router.patch(
   '/patients/:id/sms-prefs',
   checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
   validateRequest(smsPrefsValidation),
-  auditLogger('PATIENT_SMS_PREFS_UPDATE', 'clinical_core', 'patients'),
   patientController.updateSmsPreferences,
 );
 
@@ -48,7 +47,6 @@ router.patch(
   '/patients/:id',
   checkAuth('ADMIN', 'DOCTOR', 'CAREGIVER'),
   validateRequest(updatePatientValidation),
-  auditLogger('PATIENT_DEMOGRAPHICS_UPDATE', 'clinical_core', 'patients'),
   patientController.updatePatient,
 );
 

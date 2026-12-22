@@ -42,9 +42,7 @@ export default function DoctorProfilePage() {
     { assignedDoctorId: doctorId ?? undefined, limit: 20 },
     { enabled: !!doctorId },
   );
-  // apiClient unwraps envelope.data, so the runtime value is ReferralSummary[] even though
-  // the hook types it as PaginatedResponse<ReferralSummary>.
-  const assignedReferrals: ReferralSummary[] = (assignedReferralsRaw ?? []) as ReferralSummary[];
+  const assignedReferrals: ReferralSummary[] = assignedReferralsRaw?.data ?? [];
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();

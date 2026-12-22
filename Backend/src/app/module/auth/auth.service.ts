@@ -174,3 +174,22 @@ export async function logout(refreshToken: string): Promise<{ revoked: boolean }
   });
   return { revoked: result.count > 0 };
 }
+
+export async function getCurrentUser(userId: string): Promise<UserSummary> {
+  const user = await prisma.user.findUnique({
+    where: { user_id: userId },
+    include: { facility: { select: { name: true } } },
+  });
+  if (!user || !user.is_active) {
+    throw new AppError(401, 'Account is inactive or no longer exists');
+  }
+  return {
+    userId: user.user_id,
+    username: user.username,
+    fullName: user.full_name,
+    role: user.role,
+    facilityId: user.facility_id,
+    facilityName: user.facility?.name ?? null,
+    bmdcRegNo: user.bmdc_reg_no,
+  };
+}

@@ -26,14 +26,14 @@ export const loginValidation = {
 
 export const refreshValidation = {
   body: z.object({
-    refresh_token: z.string().min(20, 'refresh_token is required').max(512),
+    refresh_token: z.string().min(20, 'refresh_token is required').max(512).optional(),
     device_fingerprint: z.string().trim().min(1).max(160).optional(),
   }),
 };
 
 export const logoutValidation = {
   body: z.object({
-    refresh_token: z.string().min(20, 'refresh_token is required').max(512),
+    refresh_token: z.string().min(20, 'refresh_token is required').max(512).optional(),
   }),
 };
 

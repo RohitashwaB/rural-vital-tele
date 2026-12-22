@@ -12,8 +12,14 @@ import {
   maskPhonePreview,
   resolveSmsContent,
 } from '../../utils/smsGateway';
+import { resolveReferralTarget } from '../referral/referralTarget';
 import type { AuthenticatedUser } from '../../middleware/checkAuth';
-import { encounterPayloadSchema, type EncounterPayloadInput, type ListAuditLogsQueryInput } from './sync.validation';
+import {
+  encounterPayloadSchema,
+  type EncounterPayloadInput,
+  type ListAuditLogsQueryInput,
+  type ListGatewayRejectionsQueryInput,
+} from './sync.validation';
 import type {
   EncounterSyncItem,
   EncounterSyncItemInput,
@@ -25,14 +31,11 @@ import type {
   SyncPushResult,
 } from './sync.interface';
 
-const FACILITY_LADDER = [
-  'VILLAGE_CC',
-  'UNION_SUBCENTRE',
-  'UPAZILA_UHC',
-  'DISTRICT_HOSPITAL',
-] as const;
-
 const MAX_OFFLINE_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+interface NormalizedEncounterSyncItem extends EncounterSyncItem {
+  decoded: { value: Record<string, unknown>; raw: Buffer };
+}
 
 class SyncRejection extends Error {
   public readonly code: RejectionCode;
@@ -129,59 +132,6 @@ function ensureConsistency(
   }
 }
 
-async function resolveReferralTarget(
-  tx: Prisma.TransactionClient,
-  fromFacility: {
-    facility_id: string;
-    tier_level: string;
-    upazila: string;
-    district: string;
-  },
-): Promise<{ facility_id: string } | null> {
-  const index = FACILITY_LADDER.indexOf(fromFacility.tier_level as (typeof FACILITY_LADDER)[number]);
-
-  let fallback: { facility_id: string } | null = null;
-
-  for (const tier of FACILITY_LADDER.slice(index + 1)) {
-    const candidates = await tx.facility.findMany({
-      where: {
-        tier_level: tier,
-        is_active: true,
-        facility_id: { not: fromFacility.facility_id },
-      },
-      select: { facility_id: true, upazila: true, district: true },
-    });
-
-    if (candidates.length === 0) continue;
-
-    // Prefer the same upazila, then the same district, then any facility in the tier.
-    const preferred =
-      candidates.find((candidate) => candidate.upazila === fromFacility.upazila) ??
-      candidates.find((candidate) => candidate.district === fromFacility.district) ??
-      candidates[0]!;
-
-    const ordered = [preferred, ...candidates.filter((c) => c.facility_id !== preferred.facility_id)];
-    const staffed = await tx.user.findMany({
-      where: {
-        role: 'DOCTOR',
-        is_active: true,
-        facility_id: { in: ordered.map((candidate) => candidate.facility_id) },
-      },
-      select: { facility_id: true },
-      distinct: ['facility_id'],
-    });
-    const staffedFacilityIds = new Set(staffed.map((row) => row.facility_id));
-
-    // Route to a facility that actually has an active doctor so referrals do not strand.
-    for (const candidate of ordered) {
-      if (staffedFacilityIds.has(candidate.facility_id)) return candidate;
-      if (!fallback) fallback = candidate;
-    }
-  }
-
-  return fallback;
-}
-
 function buildAlertPayload(
   encounterId: string,
   patientId: string,
@@ -205,7 +155,7 @@ function buildAlertPayload(
 }
 
 async function verifyAndPersist(
-  item: EncounterSyncItem,
+  item: NormalizedEncounterSyncItem,
   actor: AuthenticatedUser,
 ): Promise<SyncItemResult> {
   let device = await prisma.edgeDevice.findUnique({ where: { device_id: item.device_id } });
@@ -237,16 +187,7 @@ async function verifyAndPersist(
     }
   }
 
-  let decoded;
-  try {
-    decoded = decodeCborPayload(item.cbor_payload_b64);
-  } catch (error) {
-    throw new SyncRejection(
-      'INVALID_PAYLOAD',
-      error instanceof Error ? error.message : 'Unable to decode CBOR payload',
-      device.device_id,
-    );
-  }
+  const decoded = item.decoded;
 
   const computedDigest = sha256Hex(decoded.raw);
   if (computedDigest !== item.payload_sha256_hex.toLowerCase()) {
@@ -294,10 +235,18 @@ async function verifyAndPersist(
 
   if (actor.role !== 'ADMIN') {
     if (actor.facilityId !== payload.facility_id) {
-      throw new AppError(403, 'You may only submit encounters for your own facility');
+      throw new SyncRejection(
+        'INVALID_PAYLOAD',
+        'Payload facility_id does not match authenticated user facility',
+        device.device_id,
+      );
     }
     if (payload.chw_user_id !== actor.userId) {
-      throw new AppError(403, 'Encounters must be submitted under the authenticated CHW account');
+      throw new SyncRejection(
+        'INVALID_PAYLOAD',
+        'Payload chw_user_id does not match authenticated CHW account',
+        device.device_id,
+      );
     }
   }
 
@@ -354,75 +303,18 @@ async function verifyAndPersist(
     : walkInPhoneRaw;
   const hasValidPhone = /^\+8801[3-9]\d{8}$/.test(normalizedPhone);
 
-  let patient = await prisma.patient.findUnique({ where: { patient_id: payload.patient_id } });
-
-  if (!patient && hasValidPhone) {
-    patient = await prisma.patient.findFirst({ where: { phone_e164: normalizedPhone } });
-  }
-
-  if (!patient) {
-    const facilityInfo = await prisma.facility.findUnique({
-      where: { facility_id: payload.facility_id },
-      select: { upazila: true },
-    });
-    const rawSex = pickText('patient_sex', 'sex').toUpperCase();
-    const walkInSex =
-      rawSex === 'MALE' || rawSex === 'M'
-        ? 'MALE'
-        : rawSex === 'FEMALE' || rawSex === 'F'
-          ? 'FEMALE'
-          : rawSex === 'OTHER' || rawSex === 'O'
-            ? 'OTHER'
-            : 'UNKNOWN';
-    const rawDob = pickText('patient_dob', 'date_of_birth');
-    const parsedDob =
-      rawDob && /^\d{4}-\d{2}-\d{2}/.test(rawDob)
-        ? new Date(`${rawDob.slice(0, 10)}T00:00:00.000Z`)
-        : null;
-    const rawAgeVal = rawPayload.patient_age ?? rawPayload.age_years ?? rawPayload.age;
-    const rawAgeNum =
-      typeof rawAgeVal === 'number'
-        ? rawAgeVal
-        : typeof rawAgeVal === 'bigint'
-          ? Number(rawAgeVal)
-          : typeof rawAgeVal === 'string' && rawAgeVal.trim() !== ''
-            ? Number(rawAgeVal.trim())
-            : NaN;
-    const walkInDob =
-      parsedDob && !Number.isNaN(parsedDob.getTime())
-        ? parsedDob
-        : Number.isInteger(rawAgeNum) && rawAgeNum >= 0 && rawAgeNum <= 125
-          ? new Date(Date.UTC(new Date().getUTCFullYear() - rawAgeNum, 0, 1))
-          : new Date('0001-01-01T00:00:00.000Z'); // sentinel: age unknown, not a real birth date
-    const walkInVillage = normalizeVillageName(pickText('village_name', 'village'));
-    const targetPatientId = payload.patient_id || crypto.randomUUID();
-    const nextIdx = (await prisma.patient.count()) + 1;
-    const indexedName = `Patient #${String(nextIdx).padStart(3, '0')}`;
-    const fallbackPhone = `+88017${Math.floor(10000000 + Math.random() * 89999999)}`;
-
-    patient = await prisma.patient.create({
-      data: {
-        patient_id: targetPatientId,
-        full_name: walkInName || indexedName,
-        date_of_birth: walkInDob,
-        sex: walkInSex as never,
-        phone_e164: hasValidPhone ? normalizedPhone : fallbackPhone,
-        village_name: walkInVillage,
-        upazila: facilityInfo?.upazila ?? 'Char Rajibpur',
-        phone_ownership: 'PERSONAL',
-        sms_consent: false,
-        registered_by_user_id: payload.chw_user_id,
-        registered_facility_id: payload.facility_id,
-      },
-    });
-  }
-  if (!patient) {
-    throw new SyncRejection('INVALID_PAYLOAD', 'Patient referenced by the encounter does not exist', device.device_id);
-  }
+  const existingPatient = await prisma.patient.findUnique({ where: { patient_id: payload.patient_id } });
 
   if (payload.card_id) {
+    if (!existingPatient) {
+      throw new SyncRejection(
+        'INVALID_PAYLOAD',
+        'Card cannot be attached to an unregistered walk-in patient',
+        device.device_id,
+      );
+    }
     const card = await prisma.patientCard.findUnique({ where: { card_id: payload.card_id } });
-    if (!card || card.patient_id !== patient.patient_id) {
+    if (!card || card.patient_id !== existingPatient.patient_id) {
       throw new SyncRejection('INVALID_PAYLOAD', 'Card does not belong to the encounter patient', device.device_id);
     }
     if (card.card_status !== 'ACTIVE') {
@@ -453,12 +345,16 @@ async function verifyAndPersist(
   }
 
   const refCode = generateOpaqueRefCode();
+  const smsLanguage = (existingPatient?.sms_language ?? 'BN') as 'BN' | 'EN';
+  const smsConsent = existingPatient
+    ? existingPatient.sms_consent && existingPatient.phone_ownership !== 'NONE'
+    : false;
   let smsSegmentCount = 1;
   if (news2.tier === 'RED') {
     try {
       const content = await resolveSmsContent({
         templateCode: 'REFERRAL_URGENT',
-        language: patient.sms_language,
+        language: smsLanguage,
         refCode,
       });
       smsSegmentCount = content.segmentCount;
@@ -467,12 +363,64 @@ async function verifyAndPersist(
     }
   }
 
-  const smsConsent = patient.sms_consent && patient.phone_ownership !== 'NONE';
-
   const persisted = await prisma.$transaction(async (tx) => {
     const facility = await tx.facility.findUnique({ where: { facility_id: payload.facility_id } });
     if (!facility) {
       throw new SyncRejection('INVALID_PAYLOAD', 'Facility referenced by the encounter does not exist', device.device_id);
+    }
+
+    let patient = existingPatient;
+    if (!patient) {
+      const rawSex = pickText('patient_sex', 'sex').toUpperCase();
+      const walkInSex =
+        rawSex === 'MALE' || rawSex === 'M'
+          ? 'MALE'
+          : rawSex === 'FEMALE' || rawSex === 'F'
+            ? 'FEMALE'
+            : rawSex === 'OTHER' || rawSex === 'O'
+              ? 'OTHER'
+              : 'UNKNOWN';
+      const rawDob = pickText('patient_dob', 'date_of_birth');
+      const parsedDob =
+        rawDob && /^\d{4}-\d{2}-\d{2}/.test(rawDob)
+          ? new Date(`${rawDob.slice(0, 10)}T00:00:00.000Z`)
+          : null;
+      const rawAgeVal = rawPayload.patient_age ?? rawPayload.age_years ?? rawPayload.age;
+      const rawAgeNum =
+        typeof rawAgeVal === 'number'
+          ? rawAgeVal
+          : typeof rawAgeVal === 'bigint'
+            ? Number(rawAgeVal)
+            : typeof rawAgeVal === 'string' && rawAgeVal.trim() !== ''
+              ? Number(rawAgeVal.trim())
+              : NaN;
+      const walkInDob =
+        parsedDob && !Number.isNaN(parsedDob.getTime())
+          ? parsedDob
+          : Number.isInteger(rawAgeNum) && rawAgeNum >= 0 && rawAgeNum <= 125
+            ? new Date(Date.UTC(new Date().getUTCFullYear() - rawAgeNum, 0, 1))
+            : new Date('0001-01-01T00:00:00.000Z'); // sentinel: age unknown, not a real birth date
+      const walkInVillage = normalizeVillageName(pickText('village_name', 'village'));
+      const targetPatientId = payload.patient_id;
+      const nextIdx = (await tx.patient.count()) + 1;
+      const indexedName = `Patient #${String(nextIdx).padStart(3, '0')}`;
+      const fallbackPhone = `+88017${Math.floor(10000000 + Math.random() * 89999999)}`;
+
+      patient = await tx.patient.create({
+        data: {
+          patient_id: targetPatientId,
+          full_name: walkInName || indexedName,
+          date_of_birth: walkInDob,
+          sex: walkInSex as never,
+          phone_e164: hasValidPhone ? normalizedPhone : fallbackPhone,
+          village_name: walkInVillage,
+          upazila: facility.upazila ?? 'Char Rajibpur',
+          phone_ownership: hasValidPhone ? 'PERSONAL' : 'NONE',
+          sms_consent: false,
+          registered_by_user_id: payload.chw_user_id,
+          registered_facility_id: payload.facility_id,
+        },
+      });
     }
 
     const encounter = await tx.encounter.create({
@@ -491,7 +439,7 @@ async function verifyAndPersist(
         cbor_payload_b64: item.cbor_payload_b64,
         payload_sha256_hex: item.payload_sha256_hex.toLowerCase(),
         ecdsa_sig_raw_hex: item.ecdsa_sig_raw_hex.toLowerCase(),
-        signature_verified: true,
+        signature_verified: signatureValid,
         vitals: {
           create: {
             spo2_pct: payload.vitals.spo2_pct,
@@ -538,6 +486,7 @@ async function verifyAndPersist(
           encounter_id: encounter.encounter_id,
           triggered_by_user_id: actor.userId,
           template_code: 'REFERRAL_URGENT',
+          language: patient.sms_language,
           recipient_phone_hash: hashRecipientPhone(patient.phone_e164),
           masked_phone_preview: maskPhonePreview(patient.phone_e164),
           opaque_ref_code: refCode,
@@ -551,13 +500,13 @@ async function verifyAndPersist(
       smsLogId = smsLog.sms_log_id;
     }
 
-    return { encounter, referral, smsLogId };
+    return { encounter, referral, smsLogId, patientId: patient.patient_id };
   });
 
   if (news2.tier === 'RED') {
     const alert = buildAlertPayload(
       persisted.encounter.encounter_id,
-      payload.patient_id,
+      persisted.patientId,
       payload.facility_id,
       news2,
       payload.recorded_at_rtc,
@@ -571,8 +520,11 @@ async function verifyAndPersist(
       ),
     );
     for (const facilityId of alertFacilities) {
-      wsManager.broadcastTriageAlert(facilityId, alert);
-      await publishRedAlert({ ...alert, facilityId });
+      const facilityAlert = { ...alert, facilityId };
+      const published = await publishRedAlert(facilityAlert);
+      if (!published) {
+        wsManager.broadcastTriageAlert(facilityId, facilityAlert);
+      }
     }
 
     if (persisted.smsLogId && smsConsent) {
@@ -590,7 +542,7 @@ async function verifyAndPersist(
   };
 }
 
-function normalizeSyncItem(raw: EncounterSyncItemInput): EncounterSyncItem {
+function normalizeSyncItem(raw: EncounterSyncItemInput): NormalizedEncounterSyncItem {
   const encounterId = raw.encounter_id ?? raw.uuid;
   const cbor = raw.cbor_payload_b64 ?? raw.cbor_b64;
   if (!encounterId) throw new SyncRejection('INVALID_PAYLOAD', 'Encounter uuid is required');
@@ -636,6 +588,7 @@ function normalizeSyncItem(raw: EncounterSyncItemInput): EncounterSyncItem {
     ecdsa_sig_raw_hex: signatureHex,
     recorded_at_rtc: recordedAt,
     ruleset_id: rulesetId,
+    decoded,
   };
 }
 
@@ -645,7 +598,7 @@ async function processEncounterItem(
   clientIp?: string,
 ): Promise<SyncItemResult> {
   const fallbackUuid = raw.encounter_id ?? raw.uuid ?? 'unknown';
-  let item: EncounterSyncItem;
+  let item: NormalizedEncounterSyncItem;
   try {
     item = normalizeSyncItem(raw);
   } catch (error) {
@@ -840,6 +793,20 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
   const since = query.since;
   const limit = query.limit;
 
+  const hasAllEntityCursors =
+    query.sincePatients !== undefined &&
+    query.sinceCards !== undefined &&
+    query.sinceEncounters !== undefined &&
+    query.sinceReferrals !== undefined &&
+    query.sincePrescriptions !== undefined;
+
+  if (since > 0n && !hasAllEntityCursors) {
+    throw new AppError(
+      422,
+      'Per-entity cursors (since_patients, since_cards, since_encounters, since_referrals, since_prescriptions) are required when since > 0',
+    );
+  }
+
   const sincePatients = query.sincePatients ?? since;
   const sinceCards = query.sinceCards ?? since;
   const sinceEncounters = query.sinceEncounters ?? since;
@@ -851,6 +818,26 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
       where: { sync_seq: { gt: sincePatients }, registered_facility_id: facilityId },
       orderBy: { sync_seq: 'asc' },
       take: limit,
+      select: {
+        patient_id: true,
+        full_name: true,
+        date_of_birth: true,
+        sex: true,
+        blood_group: true,
+        phone_e164: true,
+        village_name: true,
+        upazila: true,
+        emergency_contact_phone: true,
+        sms_consent: true,
+        phone_ownership: true,
+        sms_language: true,
+        user_id: true,
+        registered_by_user_id: true,
+        registered_facility_id: true,
+        created_at: true,
+        updated_at: true,
+        sync_seq: true,
+      },
     }),
     prisma.patientCard.findMany({
       where: { sync_seq: { gt: sinceCards }, patient: { registered_facility_id: facilityId } },
@@ -913,14 +900,22 @@ export async function pullDelta(query: PullQuery, actor: AuthenticatedUser): Pro
   if (referrals.length === limit) hitLimits.push(cursorReferrals);
   if (prescriptions.length === limit) hitLimits.push(cursorPrescriptions);
 
-  const maxCursor = [cursorPatients, cursorCards, cursorEncounters, cursorReferrals, cursorPrescriptions]
-    .reduce((max, value) => (value > max ? value : max), since);
-
-  // A single compatible cursor must never pass unread rows in any entity, so use
-  // the lowest page boundary that was actually saturated by the limit.
+  // Independent per-table sequences cannot be compared directly; use the
+  // minimum cursor across all entities as a safe lower bound for legacy clients.
+  const entityCursors = [
+    cursorPatients,
+    cursorCards,
+    cursorEncounters,
+    cursorReferrals,
+    cursorPrescriptions,
+  ];
+  const minCursor = entityCursors.reduce(
+    (min, value) => (value < min ? value : min),
+    entityCursors[0]!,
+  );
   const safeCursor = hitLimits.length > 0
     ? hitLimits.reduce((min, value) => (value < min ? value : min), hitLimits[0]!)
-    : maxCursor;
+    : minCursor;
 
   const mapRow = <T extends { sync_seq: bigint }>(row: T): T & { sync_seq: string } => ({
     ...row,
@@ -1053,6 +1048,50 @@ export async function listAuditLogs(
       targetRecordId: row.target_record_id,
       metadataJsonb: (row.metadata_jsonb ?? null) as Record<string, unknown> | null,
       occurredAt: row.occurred_at,
+    })),
+    meta: { total, page: query.page, limit: query.limit },
+  };
+}
+
+export async function listGatewayRejections(
+  query: ListGatewayRejectionsQueryInput,
+): Promise<{
+  data: {
+    rejectionId: string;
+    deviceId: string | null;
+    encounterUuid: string;
+    rejectionReason: string;
+    rawPayloadHash: string;
+    clientIp: string | null;
+    rejectedAt: Date;
+  }[];
+  meta: { total: number; page: number; limit: number };
+}> {
+  const where: Prisma.GatewayRejectionWhereInput = {};
+  if (query.reason) where.rejection_reason = query.reason;
+  if (query.facilityId) {
+    where.device = { assigned_facility_id: query.facilityId };
+  }
+
+  const [rows, total] = await prisma.$transaction([
+    prisma.gatewayRejection.findMany({
+      where,
+      orderBy: { rejected_at: 'desc' },
+      skip: (query.page - 1) * query.limit,
+      take: query.limit,
+    }),
+    prisma.gatewayRejection.count({ where }),
+  ]);
+
+  return {
+    data: rows.map((row) => ({
+      rejectionId: row.rejection_id,
+      deviceId: row.device_id,
+      encounterUuid: row.encounter_uuid,
+      rejectionReason: row.rejection_reason,
+      rawPayloadHash: row.raw_payload_hash,
+      clientIp: row.client_ip,
+      rejectedAt: row.rejected_at,
     })),
     meta: { total, page: query.page, limit: query.limit },
   };

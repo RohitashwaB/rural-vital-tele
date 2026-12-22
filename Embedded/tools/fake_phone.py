@@ -24,6 +24,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import struct
 import sys
 import time
@@ -64,7 +65,7 @@ CHR_CONTEXT = u128(0xFFF0)
 # wire lengths (must match system_contracts.h static_asserts)
 LEN_TIME_SYNC = 8
 LEN_MEASURE_CTRL = 1
-LEN_LIVE_VITALS = 5
+LEN_LIVE_VITALS = 10
 LEN_MANUAL_INPUTS = 7
 LEN_CARD_WRITE = 16
 LEN_GLUCOSE = 4
@@ -208,7 +209,7 @@ class MockTransport:
                     for sqi, temp in seq:
                         if CHR_LIVE_VITALS in self.notify_cbs:
                             self.notify_cbs[CHR_LIVE_VITALS](
-                                struct.pack("<BBHB", 98, 72, temp, sqi))
+                                struct.pack("<BBHBHHB", 98, 72, temp, sqi, 120, 80, 0))
                         await asyncio.sleep(self.vitals_interval)
                 except asyncio.CancelledError:
                     pass
@@ -335,7 +336,22 @@ async def upload_with_retry(upload_fn, label, interval=30.0, max_attempts=0):
         await asyncio.sleep(interval)
 
 
-def backend_upload_fn(base_url, encounter_id, cbor, sig, ruleset_id, decoded):
+def backend_login(base_url, identifier, password):
+    req = urllib.request.Request(
+        f"{base_url}/auth/login",
+        method="POST",
+        data=json.dumps({"identifier": identifier, "password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(r.read().decode())
+    token = (data.get("data") or {}).get("accessToken") or (data.get("data") or {}).get("access_token")
+    if not token:
+        raise ValueError("login response missing accessToken")
+    return token
+
+
+def backend_upload_fn(base_url, encounter_id, cbor, sig, ruleset_id, decoded, auth_token=None):
     item = {
         "encounter_id": encounter_id,
         "device_id": (decoded or {}).get("device_id", ""),
@@ -345,12 +361,15 @@ def backend_upload_fn(base_url, encounter_id, cbor, sig, ruleset_id, decoded):
         "recorded_at_rtc": (decoded or {}).get("recorded_at_rtc", ""),
         "ruleset_id": ruleset_id,
     }
+    headers = {"Content-Type": "application/json"}
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
 
     async def _post():
         req = urllib.request.Request(
             f"{base_url}/sync/push", method="POST",
             data=json.dumps({"encounters": [item]}).encode(),
-            headers={"Content-Type": "application/json"})
+            headers=headers)
         def _do():
             with urllib.request.urlopen(req, timeout=20) as r:
                 return r.status, r.read()[:200]
@@ -372,10 +391,14 @@ async def run_session(transport, args, upload_fn_factory):
     proto_err = []
 
     def on_live(data):
-        if len(data) != LEN_LIVE_VITALS:
-            log(f"LiveVitals bad len {len(data)} (expected 5), dropped")
+        if len(data) == 10:
+            spo2, hr, temp_x10, sqi, _sbp, _dbp, _bp_src = struct.unpack("<BBHBHHB", data)
+        elif len(data) == 5:
+            spo2, hr, temp_x10, sqi = struct.unpack("<BBHB", data)
+        else:
+            log(f"LiveVitals bad len {len(data)} (expected 5 or 10), dropped")
             return
-        live_q.put_nowait(struct.unpack("<BBHB", data))
+        live_q.put_nowait((spo2, hr, temp_x10, sqi))
 
     def on_record(chunk):
         try:
@@ -561,9 +584,14 @@ async def main_async(args):
     log(f"connecting to {device.address} (service 0xFFE0)...")
     transport = BleTransport(device)
 
+    auth_token = args.token or os.environ.get("RVT_AUTH_TOKEN")
+    if not auth_token and not args.no_upload and args.identifier and args.password:
+        auth_token = await asyncio.to_thread(backend_login, args.backend, args.identifier, args.password)
+        log("authenticated with backend for /sync/push")
+
     def factory(encounter_id, cbor, sig, decoded):
         return backend_upload_fn(args.backend, encounter_id, cbor, sig,
-                                 args.ruleset, decoded)
+                                 args.ruleset, decoded, auth_token=auth_token)
 
     return await run_session(transport, args, factory)
 
@@ -588,6 +616,12 @@ def build_parser():
     ap.add_argument("--encounter-id", default=None,
                     help="override encounter_id for Ack (else decoded from CBOR)")
     ap.add_argument("--backend", default="http://localhost:4000/api/v1")
+    ap.add_argument("--token", default=None,
+                    help="Bearer access token for /sync/push (or set RVT_AUTH_TOKEN)")
+    ap.add_argument("--identifier", default=None,
+                    help="Login identifier for automatic /auth/login before upload")
+    ap.add_argument("--password", default=None,
+                    help="Login password for automatic /auth/login before upload")
     ap.add_argument("--no-upload", action="store_true",
                     help="stop after record transfer (no upload, no Ack)")
     ap.add_argument("--upload-retry-interval", type=float, default=30.0,

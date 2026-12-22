@@ -52,13 +52,7 @@ export function LoginForm() {
         password: data.password,
       });
 
-      // Cookies (rv_access_token, rv_refresh_token, rv_user) are persisted by
-      // authApi.login. Mirror to localStorage for the offline shell.
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('rv_user', JSON.stringify(response.user));
-        window.localStorage.setItem('rv_access_token', response.accessToken);
-      }
-
+      // Auth tokens are stored in HttpOnly cookies set by the backend.
       const roleRoute =
         response.user.role === 'ADMIN'
           ? '/admin'

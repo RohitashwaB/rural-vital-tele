@@ -41,6 +41,9 @@ export interface ReferralView {
     villageName: string;
     upazila: string;
     phoneE164: string;
+    smsConsent: boolean;
+    phoneOwnership: 'PERSONAL' | 'SHARED_HOUSEHOLD' | 'NONE';
+    smsLanguage: 'BN' | 'EN';
   };
   fromFacility: { facilityId: string; name: string; tierLevel: string };
   toFacility: { facilityId: string; name: string; tierLevel: string };
@@ -51,6 +54,8 @@ export interface ReferralView {
   overrideReason: string | null;
   status: ReferralStatusName;
   news2TotalScore: number;
+  signatureVerified: boolean;
+  deviceId: string;
   referredAt: Date;
   seenAt: Date | null;
   resolvedAt: Date | null;

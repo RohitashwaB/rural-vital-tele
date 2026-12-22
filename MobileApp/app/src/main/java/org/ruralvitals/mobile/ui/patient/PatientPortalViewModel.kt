@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.ruralvitals.mobile.data.crypto.CanonicalEncounterCbor
 import org.ruralvitals.mobile.data.local.AppDatabase
 import org.ruralvitals.mobile.data.local.ClinicalOrdersStore
+import org.ruralvitals.mobile.data.local.EncounterSyncStatus
 import org.ruralvitals.mobile.data.local.NearbyHealthcareProvider
 import org.ruralvitals.mobile.data.local.PatientRegistrationProfile
 import org.ruralvitals.mobile.data.local.SavedPrescription
@@ -30,6 +32,7 @@ import org.ruralvitals.mobile.data.remote.PrescriptionView
 import org.ruralvitals.mobile.data.remote.RegisterPatientRequest
 import org.ruralvitals.mobile.data.remote.RuralVitalsApi
 import org.ruralvitals.mobile.data.remote.UpdatePatientRequest
+import org.ruralvitals.mobile.data.repository.AuthRepository
 import org.ruralvitals.mobile.data.security.ClinicalRole
 import org.ruralvitals.mobile.data.security.SessionTokenStore
 import org.ruralvitals.mobile.domain.model.TriageTier
@@ -45,9 +48,19 @@ data class PatientCheckupRecord(
     val news2Score: Int,
     val patientName: String,
     val routedDoctorLabel: String,
-    val isSynced: Boolean,
+    val syncStatus: Int = EncounterSyncStatus.PENDING,
     val telemetry: CanonicalEncounterCbor?
-)
+) {
+    val isSynced: Boolean
+        get() = syncStatus == EncounterSyncStatus.SYNCED || syncStatus == EncounterSyncStatus.DUPLICATE
+
+    val syncStatusLabel: String
+        get() = when (syncStatus) {
+            EncounterSyncStatus.SYNCED, EncounterSyncStatus.DUPLICATE -> "Synced"
+            EncounterSyncStatus.REJECTED -> "Rejected (Quarantined)"
+            else -> "Pending"
+        }
+}
 
 data class PatientRegistrationFormState(
     val fullName: String = "",
@@ -154,11 +167,14 @@ class PatientPortalViewModel @Inject constructor(
     private val ordersStore: ClinicalOrdersStore,
     private val pdfGenerator: PrescriptionPdfGenerator,
     private val api: RuralVitalsApi,
-    private val tokenStore: SessionTokenStore
+    private val tokenStore: SessionTokenStore,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     @OptIn(ExperimentalSerializationApi::class)
     private val cbor = Cbor { ignoreUnknownKeys = true }
+
+    private val resolvedRemotePatientId = MutableStateFlow<String?>(null)
 
     private val _uiState = MutableStateFlow(PatientPortalUiState())
     val uiState: StateFlow<PatientPortalUiState> = _uiState.asStateFlow()
@@ -198,7 +214,18 @@ class PatientPortalViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            ordersStore.prescriptions.collectLatest { rxList ->
+            combine(
+                ordersStore.patientProfile,
+                resolvedRemotePatientId,
+                ordersStore.prescriptions
+            ) { profile, remoteId, rxList ->
+                val activePatientId = profile?.patientId?.takeIf { it.isNotBlank() } ?: remoteId
+                if (activePatientId == null) {
+                    emptyList()
+                } else {
+                    rxList.filter { it.patientId == activePatientId }
+                }
+            }.collectLatest { rxList ->
                 _uiState.update { state ->
                     state.copy(
                         allPrescriptions = rxList,
@@ -210,7 +237,18 @@ class PatientPortalViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            db.encounterDao().observeAll().collectLatest { entities ->
+            combine(
+                ordersStore.patientProfile,
+                resolvedRemotePatientId,
+                db.encounterDao().observeAll()
+            ) { profile, remoteId, entities ->
+                val activePatientId = profile?.patientId?.takeIf { it.isNotBlank() } ?: remoteId
+                if (activePatientId == null) {
+                    emptyList()
+                } else {
+                    entities.filter { it.patientId == activePatientId }
+                }
+            }.collectLatest { entities ->
                 val routings = ordersStore.routings.value
                 val records = entities.map { enc ->
                     val parsedCbor = enc.cborPayloadB64?.takeIf { it.isNotBlank() }?.let { b64 ->
@@ -235,7 +273,7 @@ class PatientPortalViewModel @Inject constructor(
                         news2Score = enc.news2TotalScore,
                         patientName = resolvedName,
                         routedDoctorLabel = route?.let { "${it.routedDoctorName} (${it.routedDoctorId})" } ?: "Clinic Physician",
-                        isSynced = enc.synced,
+                        syncStatus = enc.syncStatus,
                         telemetry = parsedCbor
                     )
                 }
@@ -463,12 +501,11 @@ class PatientPortalViewModel @Inject constructor(
             val token = tokenStore.getAccessToken()
             val hasLiveSession = !token.isNullOrBlank() && token != "offline-local-session"
             if (!hasLiveSession) {
-                val rxCount = ordersStore.prescriptions.value.size
                 _uiState.update { state ->
                     state.copy(
                         isRefreshing = false,
                         syncError = null,
-                        syncStatusBanner = "Offline view • $rxCount prescription(s), ${state.allCheckups.size} checkup(s). Sign in to sync."
+                        syncStatusBanner = "Offline view • ${state.allPrescriptions.size} prescription(s), ${state.allCheckups.size} checkup(s). Sign in to sync."
                     )
                 }
                 return@launch
@@ -482,13 +519,22 @@ class PatientPortalViewModel @Inject constructor(
             if (rxRes?.isSuccessful == true) {
                 val mapped = rxRes.body()?.data.orEmpty().map { mapRemotePrescription(it) }
                 ordersStore.upsertRemotePrescriptions(mapped)
-                val totalRx = ordersStore.prescriptions.value.size
+                if (mapped.isNotEmpty() && resolvedRemotePatientId.value == null) {
+                    resolvedRemotePatientId.value = mapped.first().patientId.takeIf { it.isNotBlank() }
+                }
+                val activePatientId = _uiState.value.registeredProfile?.patientId?.takeIf { it.isNotBlank() }
+                    ?: resolvedRemotePatientId.value
+                val filteredRx = if (activePatientId == null) {
+                    emptyList()
+                } else {
+                    ordersStore.prescriptions.value.filter { it.patientId == activePatientId }
+                }
                 _uiState.update { state ->
                     state.copy(
                         isRefreshing = false,
-                        allPrescriptions = ordersStore.prescriptions.value,
+                        allPrescriptions = filteredRx,
                         syncError = null,
-                        syncStatusBanner = "Synced • $totalRx prescription(s), ${state.allCheckups.size} checkup(s)"
+                        syncStatusBanner = "Synced • ${filteredRx.size} prescription(s), ${state.allCheckups.size} checkup(s)"
                     )
                 }
             } else {
@@ -498,15 +544,22 @@ class PatientPortalViewModel @Inject constructor(
                     rxRes.code() == 404 -> "No server patient profile linked yet"
                     else -> "HTTP ${rxRes.code()}"
                 }
-                val totalRx = ordersStore.prescriptions.value.size
                 _uiState.update { state ->
                     state.copy(
                         isRefreshing = false,
                         syncError = "Sync paused ($reason)",
-                        syncStatusBanner = "Showing $totalRx local prescription(s)"
+                        syncStatusBanner = "Showing ${state.allPrescriptions.size} local prescription(s)"
                     )
                 }
             }
+        }
+    }
+
+    fun logout(onLoggedOut: () -> Unit) {
+        viewModelScope.launch {
+            authRepository.logout()
+            resolvedRemotePatientId.value = null
+            onLoggedOut()
         }
     }
 

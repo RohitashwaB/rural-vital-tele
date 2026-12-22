@@ -128,6 +128,9 @@ export interface Referral {
     villageName: string;
     upazila: string;
     phoneE164: string;
+    smsConsent?: boolean;
+    phoneOwnership?: 'PERSONAL' | 'SHARED_HOUSEHOLD' | 'NONE';
+    smsLanguage?: 'BN' | 'EN';
   };
   fromFacility: {
     facilityId: string;
@@ -146,6 +149,8 @@ export interface Referral {
   overrideReason: string | null;
   status: 'OPEN' | 'IN_CONSULTATION' | 'COMPLETED' | 'REASSIGNED' | 'CANCELLED';
   news2TotalScore: number;
+  signatureVerified?: boolean;
+  deviceId?: string;
   referredAt: string;
   seenAt: string | null;
   resolvedAt: string | null;
@@ -259,7 +264,7 @@ export interface WSAlertMessage {
   event?: 'NEW_RED_REFERRAL';
   encounterId?: string;
   patientId?: string;
-  tier?: 'RED';
+  tier?: 'RED' | 'YELLOW' | 'GREEN';
   news2TotalScore?: number;
   news2_score?: number;
   triggeredParams?: { param: string; label: string; value: number; subscore: number }[];

@@ -26,7 +26,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           id={inputId}
           className={cn(
             'w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-md text-white placeholder-slate-500',
-            'focus:outline-none focus:ring-2 focus:ring-deep-teal focus:border-transparent',
+            'focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent',
             'disabled:opacity-50 disabled:cursor-not-allowed',
             'transition-colors',
             error && 'border-news2-red focus:ring-news2-red',
@@ -75,7 +75,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
           id={textareaId}
           className={cn(
             'w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-md text-white placeholder-slate-500',
-            'focus:outline-none focus:ring-2 focus:ring-deep-teal focus:border-transparent',
+            'focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent',
             'disabled:opacity-50 disabled:cursor-not-allowed',
             'transition-colors resize-y min-h-[80px]',
             error && 'border-news2-red focus:ring-news2-red',
@@ -126,7 +126,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           id={selectId}
           className={cn(
             'w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-md text-white',
-            'focus:outline-none focus:ring-2 focus:ring-deep-teal focus:border-transparent',
+            'focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent',
             'disabled:opacity-50 disabled:cursor-not-allowed',
             'transition-colors appearance-none bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2716%27 height=%2716%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%2364748B%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M6 9l6 6 6-6%27/%3E%3C/svg%3E")] bg-right-3 bg-no-repeat pr-10',
             error && 'border-news2-red focus:ring-news2-red',

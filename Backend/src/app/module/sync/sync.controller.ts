@@ -3,7 +3,7 @@ import { requireUser } from '../../middleware/checkAuth';
 import { catchAsync } from '../../utils/catchAsync';
 import { sendResponse } from '../../utils/sendResponse';
 import * as syncService from './sync.service';
-import type { ListAuditLogsQueryInput } from './sync.validation';
+import type { ListAuditLogsQueryInput, ListGatewayRejectionsQueryInput } from './sync.validation';
 
 export const push = catchAsync(async (req: Request, res: Response) => {
   const actor = requireUser(req);
@@ -74,6 +74,18 @@ export const listAuditLogs = catchAsync(async (req: Request, res: Response) => {
   sendResponse(res, {
     statusCode: 200,
     message: 'Audit logs retrieved',
-    data: result,
+    data: result.data,
+    meta: result.meta,
+  });
+});
+
+export const listGatewayRejections = catchAsync(async (req: Request, res: Response) => {
+  const query = req.query as unknown as ListGatewayRejectionsQueryInput;
+  const result = await syncService.listGatewayRejections(query);
+  sendResponse(res, {
+    statusCode: 200,
+    message: 'Gateway rejections retrieved',
+    data: result.data,
+    meta: result.meta,
   });
 });

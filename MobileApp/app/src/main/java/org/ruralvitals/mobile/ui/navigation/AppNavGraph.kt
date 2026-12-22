@@ -28,6 +28,13 @@ enum class AppRoute {
 @Composable
 fun RuralVitalsNavHost() {
     val navController = rememberNavController()
+    val navigateToLogin: () -> Unit = {
+        navController.navigate(AppRoute.LOGIN.name) {
+            popUpTo(navController.graph.id) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize()) {
         NavHost(navController = navController, startDestination = AppRoute.LOGIN.name) {
             composable(AppRoute.LOGIN.name) {
@@ -35,7 +42,10 @@ fun RuralVitalsNavHost() {
                 LoginScreen(
                     viewModel = viewModel,
                     onOpenPatientPortal = {
-                        navController.navigate(AppRoute.PATIENT_PORTAL.name) { launchSingleTop = true }
+                        navController.navigate(AppRoute.PATIENT_PORTAL.name) {
+                            popUpTo(AppRoute.LOGIN.name) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     },
                     onAuthenticated = { role ->
                         val destination = when (role) {
@@ -44,6 +54,7 @@ fun RuralVitalsNavHost() {
                             ClinicalRole.PATIENT -> AppRoute.PATIENT_PORTAL.name
                         }
                         navController.navigate(destination) {
+                            popUpTo(AppRoute.LOGIN.name) { inclusive = true }
                             launchSingleTop = true
                         }
                     }
@@ -51,17 +62,24 @@ fun RuralVitalsNavHost() {
             }
             composable(AppRoute.CHW_TRIAGE.name) {
                 val viewModel: ChwTriageViewModel = hiltViewModel()
-                ChwTriageScreen(viewModel = viewModel)
+                ChwTriageScreen(
+                    viewModel = viewModel,
+                    onLogout = navigateToLogin
+                )
             }
             composable(AppRoute.DOCTOR_WORKBENCH.name) {
                 val viewModel: DoctorWorkbenchViewModel = hiltViewModel()
-                DoctorWorkbenchScreen(viewModel = viewModel)
+                DoctorWorkbenchScreen(
+                    viewModel = viewModel,
+                    onLogout = navigateToLogin
+                )
             }
             composable(AppRoute.PATIENT_PORTAL.name) {
                 val viewModel: PatientPortalViewModel = hiltViewModel()
                 PatientPortalScreen(
                     viewModel = viewModel,
-                    onBackToLanding = { navController.popBackStack() }
+                    onBackToLanding = navigateToLogin,
+                    onLogout = navigateToLogin
                 )
             }
         }

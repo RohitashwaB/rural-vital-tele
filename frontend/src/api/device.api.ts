@@ -15,7 +15,7 @@ export const deviceApi = {
     };
     const keys = raw.keys ?? raw.data?.keys ?? [];
     const revokedKids = raw.revoked_kids ?? raw.data?.revoked_kids ?? [];
-    await cacheJWKS(keys);
+    await cacheJWKS(keys, revokedKids);
     return { keys, revoked_kids: revokedKids };
   },
 
@@ -31,7 +31,4 @@ export const deviceApi = {
 
   listDevices: (params?: { status?: 'ACTIVE' | 'SUSPENDED' | 'REVOKED'; facilityId?: string; page?: number; limit?: number }) =>
     apiClient.get<Device[]>('/devices', { params }),
-
-  verifyPayload: (deviceId: string, cborPayload: string, signature: string, payloadSha256?: string) =>
-    apiClient.post<{ valid: boolean; digest: string; deviceStatus: string; revokedAt: string | null; reason?: string }>('/verify', { device_id: deviceId, cbor_payload_b64: cborPayload, ecdsa_sig_raw_hex: signature, payload_sha256_hex: payloadSha256 }),
 };

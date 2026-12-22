@@ -110,13 +110,15 @@ export async function enqueueSmsDispatch(smsLogId: string): Promise<void> {
   }
 }
 
-export async function publishRedAlert(payload: unknown): Promise<void> {
+export async function publishRedAlert(payload: unknown): Promise<boolean> {
   if (!isRedisReady()) await connectRedis();
-  if (!isRedisReady()) return;
+  if (!isRedisReady()) return false;
   try {
-    await redis.publish(RED_ALERT_CHANNEL, JSON.stringify(payload));
+    const receivers = await redis.publish(RED_ALERT_CHANNEL, JSON.stringify(payload));
+    return receivers > 0;
   } catch (error) {
     logRedisError('publish', error);
+    return false;
   }
 }
 

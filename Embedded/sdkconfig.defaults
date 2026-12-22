@@ -39,8 +39,9 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # CONFIG_PARTITION_TABLE_SINGLE_APP is not set
 
-# NVS encryption at rest — DISABLED for dev (no nvs_keys partition in factory builds)
-# Enable only when a dedicated nvs_keys partition is provisioned and keys are injected.
+# NVS encryption at rest — DISABLED for dev (use `pio run -e esp32_prod` with
+# sdkconfig.prod.defaults to enable CONFIG_SECURE_FLASH_ENC_ENABLED +
+# CONFIG_NVS_ENCRYPTION for provisioned production hardware).
 # CONFIG_NVS_ENCRYPTION is not set
 # CONFIG_NVS_SECURITY_KEY is not set
 

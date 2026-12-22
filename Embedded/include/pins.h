@@ -58,7 +58,7 @@
 #define RVT_PIN_SPI_MISO GPIO_NUM_19
 #define RVT_PIN_SPI_CLK GPIO_NUM_18
 #define RVT_PIN_SPI_CS GPIO_NUM_5
-#define RVT_PIN_PN532_IRQ GPIO_NUM_4   /* shared with 1-Wire GPIO4; re-check if both used */
+#define RVT_PIN_PN532_IRQ GPIO_NUM_27  /* distinct from 1-Wire GPIO4; RTC-capable EXT0 */
 #define RVT_PN532_I2C_ADDR 0x24        /* compile-gated skeleton only */
 
 /* ---- Status / user ---- */

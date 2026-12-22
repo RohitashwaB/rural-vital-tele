@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { getAccessToken } from '@/lib/apiClient';
 import type { ReferralSummary, WSAlertMessage } from '@/types';
 
 const WS_BASE = process.env['NEXT_PUBLIC_WS_URL'] ?? '';
@@ -19,14 +18,26 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const reconnectAttempts = useRef(0);
+  const intentionalCloseRef = useRef(false);
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState<WSAlertMessage | null>(null);
 
   const connect = useCallback(() => {
     if (!enabled || !facilityId || !WS_BASE) return;
 
-    const token = getAccessToken() ?? '';
-    const wsUrl = `${WS_BASE}/alerts/${facilityId}${token ? `?token=${token}` : ''}`;
+    intentionalCloseRef.current = false;
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = undefined;
+    }
+    if (wsRef.current) {
+      const stale = wsRef.current;
+      stale.onclose = null;
+      stale.close();
+      wsRef.current = null;
+    }
+
+    const wsUrl = `${WS_BASE}/alerts/${facilityId}`;
 
     try {
       const ws = new WebSocket(wsUrl);
@@ -44,6 +55,48 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
           setLastMessage(message);
 
           switch (message.type) {
+            case 'TRIAGE_ALERT': {
+              const tier = message.tier ?? 'RED';
+              if (tier === 'RED') {
+                const referral: ReferralSummary = message.referral ?? {
+                  referralId: message.referralId ?? message.referral_id ?? message.encounterId ?? '',
+                  encounterId: message.encounterId ?? '',
+                  patientId: message.patientId ?? message.patient_id ?? '',
+                  patient: {
+                    fullName: 'Critical Patient',
+                    ageYears: null,
+                    sex: 'UNKNOWN',
+                    villageName: '',
+                    upazila: '',
+                    phoneE164: '',
+                  },
+                  fromFacility: {
+                    facilityId: message.facilityId ?? facilityId,
+                    name: 'Referring Facility',
+                    tierLevel: '',
+                  },
+                  toFacility: {
+                    facilityId,
+                    name: '',
+                    tierLevel: '',
+                  },
+                  assignedDoctorId: null,
+                  assignedDoctorName: null,
+                  initialTier: 'RED',
+                  effectiveTier: 'RED',
+                  overrideReason: null,
+                  status: 'OPEN',
+                  news2TotalScore: message.news2TotalScore ?? message.news2_score ?? 0,
+                  referredAt: message.recordedAt ?? message.emittedAt ?? new Date().toISOString(),
+                  seenAt: null,
+                  resolvedAt: null,
+                  syncSeq: '0',
+                };
+                onRedAlert?.(referral);
+              }
+              void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
+              break;
+            }
             case 'RED_ALERT':
               if (message.referral) {
                 onRedAlert?.(message.referral);
@@ -56,7 +109,7 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
               break;
             case 'QUEUE_UPDATE':
               onQueueUpdate?.(message.queue ?? []);
-              queryClient.setQueryData(['referral-queue'], { referrals: message.queue ?? [], total: (message.queue?.length ?? 0) });
+              void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
               break;
             case 'SYNC_COMPLETE':
               void queryClient.invalidateQueries({ queryKey: ['referral-queue'] });
@@ -74,7 +127,7 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
         setIsConnected(false);
         console.log('[WS] Disconnected, scheduling reconnect...');
 
-        if (enabled) {
+        if (!intentionalCloseRef.current && enabled) {
           const delay = Math.min(1000 * 2 ** reconnectAttempts.current, 30000);
           reconnectAttempts.current += 1;
           reconnectTimeoutRef.current = setTimeout(connect, delay);
@@ -91,8 +144,10 @@ export function useRedAlertSocket({ facilityId, onRedAlert, onQueueUpdate, enabl
   }, [facilityId, enabled, onRedAlert, onQueueUpdate, queryClient]);
 
   const disconnect = useCallback(() => {
+    intentionalCloseRef.current = true;
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = undefined;
     }
     if (wsRef.current) {
       wsRef.current.close();

@@ -124,6 +124,7 @@ fun SyncStatusTopBar(
     onDoctorChipClick: (() -> Unit)? = null,
     triageTier: TriageTier? = null,
     news2Score: Int? = null,
+    onLogoutClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -170,6 +171,23 @@ fun SyncStatusTopBar(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+                if (onLogoutClick != null) {
+                    FilledTonalButton(
+                        onClick = onLogoutClick,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Text(
+                            text = "Logout",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 

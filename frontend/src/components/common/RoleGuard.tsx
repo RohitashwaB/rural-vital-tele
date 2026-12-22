@@ -28,7 +28,7 @@ export function RoleGuard({ children, allowedRoles, fallback }: RoleGuardProps) 
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-clinical-slate">
+      <div className="min-h-screen flex items-center justify-center bg-slate-900">
         <Spinner size="lg" />
       </div>
     );

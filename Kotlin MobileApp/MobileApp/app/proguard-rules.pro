@@ -1,2 +1,0 @@
--keep class org.ruralvitals.mobile.data.remote.** { *; }
--keepattributes *Annotation*

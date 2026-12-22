@@ -78,11 +78,46 @@ function getDB(): Promise<IDBPDatabase<OfflineDBSchema>> {
   return dbPromise;
 }
 
-export async function cacheJWKS(keys: JsonWebKey[]): Promise<void> {
+export function mergeJwksRevocations(
+  keys: JsonWebKey[],
+  serverRevokedKids: string[] = [],
+  existing?: Pick<JWKSEntry, 'revokedKids' | 'revokedAt'> | null,
+): { revokedKids: string[]; revokedAt: Record<string, number> } {
+  const revokedSet = new Set<string>([...(existing?.revokedKids ?? []), ...serverRevokedKids]);
+  const revokedAt: Record<string, number> = { ...(existing?.revokedAt ?? {}) };
+
+  for (const key of keys) {
+    const meta = key as JsonWebKey & { kid?: string; status?: string; revoked_at?: string | null };
+    if (meta.kid && meta.status === 'REVOKED') {
+      revokedSet.add(meta.kid);
+      if (meta.revoked_at) {
+        const parsed = Date.parse(meta.revoked_at);
+        if (Number.isFinite(parsed)) {
+          revokedAt[meta.kid] = parsed;
+        }
+      }
+    }
+  }
+
+  for (const kid of revokedSet) {
+    if (revokedAt[kid] === undefined) {
+      revokedAt[kid] = 0;
+    }
+  }
+
+  return {
+    revokedKids: [...revokedSet],
+    revokedAt,
+  };
+}
+
+export async function cacheJWKS(
+  keys: JsonWebKey[],
+  serverRevokedKids: string[] = [],
+): Promise<void> {
   const db = await getDB();
   const existing = await db.get('jwks', JWKS_KEY);
-  const revokedKids = existing?.revokedKids ?? [];
-  const revokedAt = existing?.revokedAt ?? {};
+  const { revokedKids, revokedAt } = mergeJwksRevocations(keys, serverRevokedKids, existing);
 
   await db.put('jwks', {
     keys,

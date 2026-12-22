@@ -51,31 +51,22 @@ static const char *TAG = "app_main";
 static const char *CLI_PROMPT __attribute__((unused)) = "rvt> ";
 
 static StaticTask_t   tcb_sensor;
+#if NFC_ENABLED
 static StaticTask_t   tcb_nfc;
+#endif
 static StaticTask_t   tcb_supervisor;
 static StaticTask_t   tcb_rec;
 static StaticTask_t   tcb_cli;
 
 static StackType_t    stack_sensor[RVT_STACK_SZ_SENSOR / sizeof(StackType_t)];
+#if NFC_ENABLED
 static StackType_t    stack_nfc[RVT_STACK_SZ_NFC / sizeof(StackType_t)];
+#endif
 static StackType_t    stack_supervisor[3072 / sizeof(StackType_t)];
 static StackType_t    stack_rec[RVT_STACK_SZ_REC / sizeof(StackType_t)];
 static StackType_t    stack_cli[RVT_STACK_SZ_CLI / sizeof(StackType_t)];
 
-/* Queues */
-static StaticQueue_t  q_vitals_cb;
-static uint8_t        q_vitals_buf[sizeof(VitalsFrame_t) * 4];
-static QueueHandle_t  q_vitals;
-
-static StaticQueue_t  q_nfc_cb;
-static uint8_t        q_nfc_buf[sizeof(ActiveEncounter_t) * 2];
-static QueueHandle_t  q_nfc;
-
 /* Semaphores / mutexes */
-static StaticSemaphore_t  mtx_nvs_cb;
-static SemaphoreHandle_t  mtx_nvs;
-static StaticSemaphore_t  mtx_ble_cb;
-static SemaphoreHandle_t  mtx_ble;
 static StaticSemaphore_t  sem_rec_cb;
 static SemaphoreHandle_t  sem_rec;   /* GATT CardWrite -> RecordTask */
 static StaticSemaphore_t  mtx_enc_cb;
@@ -233,7 +224,9 @@ static inline bool rvt_sjf_push_and_notify(uint64_t id, rvt_sjf_job_type_t type,
  * Forward declarations.
  *--------------------------------------------------------------------------*/
 void rvt_sensor_task(void *pv);
+#if NFC_ENABLED
 void rvt_nfc_task(void *pv);
+#endif
 void rvt_triage_task(void *pv);
 void rvt_record_task(void *pv);
 void rvt_supervisor_task(void *pv);
@@ -242,34 +235,26 @@ void rvt_cli_task(void *pv);
 static void rvt_fill_ids(ActiveEncounter_t *enc);
 
 /*--------------------------------------------------------------------------
- * GPIO ISR: MAX30102 INT -> vTaskNotifyGiveFromISR (wakes SensorTask).
- *--------------------------------------------------------------------------*/
-static TaskHandle_t g_sensor_task_handle = NULL;
-
-static void IRAM_ATTR rvt_gpio_isr_handler(void *arg)
-{
-    (void)arg;
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    TaskHandle_t h = g_sensor_task_handle;
-    if ((uintptr_t)h >= 0x3FFB0000U && (uintptr_t)h < 0x3FFE0000U) {
-        vTaskNotifyGiveFromISR(h, &xHigherPriorityTaskWoken);
-        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-    }
-}
-
-/*--------------------------------------------------------------------------
  * Deep-sleep power manager.
  *--------------------------------------------------------------------------*/
 static void rvt_power_manager_init(void)
 {
+#if NFC_ENABLED
     esp_sleep_enable_ext0_wakeup(RVT_PIN_PN532_IRQ, 1);
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
     ESP_LOGI(TAG, "Deep-sleep configured; EXT0 wakeup on GPIO %d", RVT_PIN_PN532_IRQ);
+#else
+    ESP_LOGI(TAG, "Deep-sleep EXT0 wakeup disabled (NFC_ENABLED=0)");
+#endif
 }
 
 static void rvt_enter_deep_sleep(void)
 {
+#if NFC_ENABLED
     ESP_LOGW(TAG, "Entering deep sleep; wakeup via EXT0 GPIO %d", RVT_PIN_PN532_IRQ);
+#else
+    ESP_LOGW(TAG, "Entering deep sleep (no EXT0 NFC wakeup)");
+#endif
     xEventGroupClearBits(eg_power, RVT_EVT_SLEEP_REQ | RVT_EVT_WAKE_SRC_EXT0);
     esp_deep_sleep_start();
 }
@@ -505,14 +490,23 @@ static void rvt_enc_slot_release(const ActiveEncounter_t *enc)
     }
 }
 
+static void rvt_enc_slot_release_locked(const ActiveEncounter_t *enc)
+{
+    xSemaphoreTake(mtx_enc, portMAX_DELAY);
+    rvt_enc_slot_release(enc);
+    xSemaphoreGive(mtx_enc);
+}
+
 /*--------------------------------------------------------------------------
  * Build + publish a manual-override encounter. Sets bp_source=MANUAL,
- * recomputes NEWS2, and pushes the sign/journal/uplink job chain.
+ * recomputes NEWS2, and pushes the first stage of the chained SJF pipeline.
  *--------------------------------------------------------------------------*/
 static void rvt_publish_manual_encounter(const VitalsFrame_t *vitals)
 {
+    xSemaphoreTake(mtx_enc, portMAX_DELAY);
     int slot = rvt_enc_slot_acquire();
     if (slot < 0) {
+        xSemaphoreGive(mtx_enc);
         ESP_LOGW(TAG, "Manual override: no free encounter slot, dropped");
         return;
     }
@@ -531,13 +525,20 @@ static void rvt_publish_manual_encounter(const VitalsFrame_t *vitals)
     g_enc_ready[slot] = true;
 
     uint64_t now = esp_timer_get_time();
-        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
-        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_ECDSA_SIGN, now, true, enc);   /* critical */
-        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
-        rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
+    bool pushed = rvt_sjf_push_and_notify(0x1000 | slot, RVT_JOB_CBOR_ENCODE, now, true, enc);
+    if (!pushed) {
+        g_enc_ready[slot] = false;
+        xSemaphoreGive(mtx_enc);
+        ESP_LOGW(TAG, "Manual override: SJF queue full, slot=%d released", slot);
+        return;
+    }
+    g_enc_wr = (uint8_t)((slot + 1) % RVT_ENC_SLOTS);
+    int8_t news2_total = enc->vitals.news2_total;
+    int8_t triage_tier = enc->vitals.triage_tier;
+    xSemaphoreGive(mtx_enc);
 
     ESP_LOGI(TAG, "Manual override published: slot=%d bp_source=MANUAL NEWS2=%d tier=%d",
-             slot, enc->vitals.news2_total, enc->vitals.triage_tier);
+             slot, news2_total, triage_tier);
 }
 
 /*--------------------------------------------------------------------------
@@ -634,7 +635,7 @@ static void rvt_handle_card_write(const uint8_t *pid)
         enc->vitals.rr_bpm, (int8_t)(enc->vitals.spo2_pct_x10 / 10),
         enc->vitals.systolic_bp, enc->vitals.body_temp_c_x10,
         enc->vitals.acvpu, enc->vitals.supplemental_o2,
-        (int8_t)(enc->vitals.hr_bpm_x10 / 10));
+        (int16_t)(enc->vitals.hr_bpm_x10 / 10));
     enc->vitals.news2_total = news2.total_score;
     enc->vitals.triage_tier = (int8_t)news2.tier;
     enc->vitals.triggered_mask = news2.triggered_param_mask;
@@ -656,39 +657,45 @@ void rvt_record_task(void *pv)
     (void)pv;
     for (;;) {
         xSemaphoreTake(sem_rec, portMAX_DELAY);
-        g_rec_prep_pending = false;
-        ActiveEncounter_t *enc = &g_rec_enc;
+        do {
+            ActiveEncounter_t *enc = &g_rec_enc;
 
-        enc->cbor_len = rvt_cbor_encode_encounter(enc, enc->cbor,
-                                                  sizeof(enc->cbor));
-        if (enc->cbor_len <= 0) {
-            ESP_LOGE(TAG, "CardWrite record: CBOR encode failed");
-            rvt_send_rec_status(RVT_REC_SIGN_FAILED, 0, false);
-            continue;
-        }
-        bool ok = rvt_ecdsa_sign(enc->cbor, enc->cbor_len, enc->sig);
-        enc->signature_verified = ok ? 1 : 0;
-        if (!ok) {
-            ESP_LOGE(TAG, "CardWrite record: ECDSA sign failed");
-            rvt_send_rec_status(RVT_REC_SIGN_FAILED, 0, false);
-            continue;
-        }
-        g_last_signed = *enc;
-        g_last_signed_valid = true;
-        if (rvt_nvs_ring_append_encounter(enc) != ESP_OK) {
-            ESP_LOGW(TAG, "CardWrite record: NVS append warning; continuing 0xFFE7 TX");
-        }
+            int encoded_len = rvt_cbor_encode_encounter(enc, enc->cbor,
+                                                        sizeof(enc->cbor));
+            if (encoded_len <= 0 || encoded_len > (int)sizeof(enc->cbor)) {
+                enc->cbor_len = 0;
+                ESP_LOGE(TAG, "CardWrite record: CBOR encode failed (rc=%d)",
+                         encoded_len);
+                rvt_send_rec_status(RVT_REC_SIGN_FAILED, 0, false);
+                break;
+            }
+            enc->cbor_len = (uint16_t)encoded_len;
+
+            bool ok = rvt_ecdsa_sign(enc->cbor, enc->cbor_len, enc->sig);
+            enc->signature_verified = ok ? 1 : 0;
+            if (!ok) {
+                ESP_LOGE(TAG, "CardWrite record: ECDSA sign failed");
+                rvt_send_rec_status(RVT_REC_SIGN_FAILED, 0, false);
+                break;
+            }
+            g_last_signed = *enc;
+            g_last_signed_valid = true;
+            if (rvt_nvs_ring_append_encounter(enc) != ESP_OK) {
+                ESP_LOGW(TAG, "CardWrite record: NVS append warning; continuing 0xFFE7 TX");
+            }
 #if NFC_ENABLED
-        const uint8_t status = RVT_REC_OK;
+            const uint8_t status = RVT_REC_OK;
 #else
-        const uint8_t status = RVT_REC_OK_NO_NFC; /* NFC dud: always 0x04 */
+            const uint8_t status = RVT_REC_OK_NO_NFC; /* NFC dud: always 0x04 */
 #endif
-        if (!rvt_gatt_send_record(status, 0, false, enc->cbor,
-                                  (uint16_t)enc->cbor_len, enc->sig)) {
-            ESP_LOGW(TAG, "CardWrite record: TX queue failed; encounter "
-                     "stays in outbox for the supervisor/phone retry");
-        }
-        rvt_flush_ctx_nvs_if_dirty();
+            if (!rvt_gatt_send_record(status, 0, false, enc->cbor,
+                                      enc->cbor_len, enc->sig)) {
+                ESP_LOGW(TAG, "CardWrite record: TX queue failed; encounter "
+                         "stays in outbox for the supervisor/phone retry");
+            }
+            rvt_flush_ctx_nvs_if_dirty();
+        } while (0);
+        g_rec_prep_pending = false;
     }
 }
 
@@ -810,6 +817,11 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+#if CONFIG_NVS_ENCRYPTION
+    ESP_LOGI(TAG, "NVS initialized with encryption enabled");
+#else
+    ESP_LOGW(TAG, "NVS initialized WITHOUT encryption (dev build; use esp32_prod for production)");
+#endif
 
     /* 2. Boot-loop guard (RTC_NOINIT). */
     {
@@ -850,20 +862,11 @@ void app_main(void)
     ESP_LOGI(TAG, "UTC epoch base = %u", g_rtc_epoch_base);
 
     /* 4. Static synchronization primitives */
-    mtx_nvs = xSemaphoreCreateMutexStatic(&mtx_nvs_cb);
-    mtx_ble = xSemaphoreCreateMutexStatic(&mtx_ble_cb);
     mtx_enc = xSemaphoreCreateMutexStatic(&mtx_enc_cb);
     sem_rec = xSemaphoreCreateBinaryStatic(&sem_rec_cb);
     eg_power = xEventGroupCreateStatic(&eg_power_cb);
 
-    /* 5. Static queues */
-    q_vitals = xQueueCreateStatic(sizeof(q_vitals_buf) / sizeof(VitalsFrame_t),
-                                  sizeof(VitalsFrame_t), q_vitals_buf, &q_vitals_cb);
-    q_nfc = xQueueCreateStatic(sizeof(q_nfc_buf) / sizeof(ActiveEncounter_t),
-                               sizeof(ActiveEncounter_t), q_nfc_buf, &q_nfc_cb);
-
-    /* 6. Configure MAX30102 INT pin safely (FIFO is polled at 1 Hz in SensorTask) */
-    (void)rvt_gpio_isr_handler;
+    /* 5. Configure MAX30102 INT pin safely (FIFO is polled at 1 Hz in SensorTask) */
     gpio_config_t io_conf = {
         .pin_bit_mask = 1ULL << RVT_PIN_MAX30102_INT,
         .mode = GPIO_MODE_INPUT,
@@ -916,13 +919,15 @@ void app_main(void)
     }
 
     /* 12. Pin tasks to cores. */
-    g_sensor_task_handle = xTaskCreateStaticPinnedToCore(
+    xTaskCreateStaticPinnedToCore(
         rvt_sensor_task, "SensorTask", RVT_STACK_SZ_SENSOR, NULL, 5,
         stack_sensor, &tcb_sensor, 1);
 
+#if NFC_ENABLED
     xTaskCreateStaticPinnedToCore(
         rvt_nfc_task, "NFCTask", RVT_STACK_SZ_NFC, NULL, 4,
         stack_nfc, &tcb_nfc, 1);
+#endif
 
     xTaskCreate(rvt_triage_task, "TriageTask", RVT_STACK_SZ_TRIAGE, NULL, 3, &g_triage_task_handle);
 
@@ -1007,7 +1012,7 @@ void rvt_sensor_task(void *pv)
             rvt_news2_result_t n2 = rvt_news2_score(
                 v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10), v.systolic_bp,
                 v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
-                (int8_t)(v.hr_bpm_x10 / 10));
+                (int16_t)(v.hr_bpm_x10 / 10));
             v.news2_total    = n2.total_score;
             v.triage_tier    = (int8_t)n2.tier;
             v.triggered_mask = n2.triggered_param_mask;
@@ -1020,7 +1025,7 @@ void rvt_sensor_task(void *pv)
             rvt_news2_result_t n2_ecg = rvt_news2_score(
                 v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10), v.systolic_bp,
                 v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
-                (int8_t)(v.hr_bpm_x10 / 10));
+                (int16_t)(v.hr_bpm_x10 / 10));
             v.news2_total    = n2_ecg.total_score;
             v.triage_tier    = (int8_t)n2_ecg.tier;
             v.triggered_mask = n2_ecg.triggered_param_mask;
@@ -1034,40 +1039,13 @@ void rvt_sensor_task(void *pv)
             continue;
         }
 
-        xSemaphoreTake(mtx_enc, portMAX_DELAY);
-        int slot = rvt_enc_slot_acquire();
-        if (slot < 0) {
-            ESP_LOGW(TAG, "Sensor: both encounter slots busy, dropping sample");
-            xSemaphoreGive(mtx_enc);
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            continue;
-        }
-        ActiveEncounter_t *enc = &g_enc[slot];
-        memset(enc, 0, sizeof(*enc));
-        rvt_fill_ids(enc);
-        enc->recorded_at_rtc = rvt_utc_now();
-        enc->vitals = v;
-        enc->cbor_len = 0;
-        memset(enc->cbor, 0, sizeof(enc->cbor));
-        memset(enc->sig, 0, sizeof(enc->sig));
-        enc->signature_verified = 0;
-        enc->synced = 0;
-        g_enc_ready[slot] = true;
-
-        uint64_t now = esp_timer_get_time();
-        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_CBOR_ENCODE, now, false, enc);
-        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_ECDSA_SIGN, now, false, enc);
-        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_JOURNAL_COMMIT, now, false, enc);
-        rvt_sjf_push_and_notify(0x2000 | slot, RVT_JOB_UPLINK_BATCH, now, false, enc);
-        g_enc_wr = (uint8_t)((slot + 1) % RVT_ENC_SLOTS);
-        xSemaphoreGive(mtx_enc);
-
-        /* Notify BLE with live vitals */
+        /* Notify BLE with live vitals (0xFFE4) and triage result (0xFFE6) directly.
+         * ECDSA signing runs only on explicit 0xFFE7 CardWrite or CLI manual commit. */
         {
             LiveVitals_t lv;
             memset(&lv, 0, sizeof(lv));
-            lv.spo2_pct_x10   = v.spo2_pct_x10;
-            lv.hr_bpm_x10     = v.hr_bpm_x10;
+            lv.spo2_pct_x10    = v.spo2_pct_x10;
+            lv.hr_bpm_x10      = v.hr_bpm_x10;
             lv.body_temp_c_x10 = v.body_temp_c_x10;
             lv.systolic_bp     = v.systolic_bp;
             lv.diastolic_bp    = v.diastolic_bp;
@@ -1079,6 +1057,13 @@ void rvt_sensor_task(void *pv)
             lv.news2_total     = v.news2_total;
             lv.triage_tier     = v.triage_tier;
             rvt_gatt_notify_live_vitals(&lv);
+
+            TriageResult_t triage;
+            memset(&triage, 0, sizeof(triage));
+            triage.news2_total = v.news2_total;
+            triage.triage_tier = v.triage_tier;
+            triage.triggered_param_mask = v.triggered_mask;
+            rvt_gatt_notify_triage_result(&triage);
         }
 
         /* Notify BLE with ECG status (0xFFEC, 1 Hz) + 250 Hz batched ECG frames (0xFFE9) */
@@ -1157,13 +1142,26 @@ void rvt_triage_task(void *pv)
             switch (job.type) {
             case RVT_JOB_CBOR_ENCODE: {
                 ActiveEncounter_t *enc = (ActiveEncounter_t *)job.payload_ref;
-                enc->cbor_len = rvt_cbor_encode_encounter(enc, enc->cbor,
-                                                          sizeof(enc->cbor));
+                int encoded_len = rvt_cbor_encode_encounter(enc, enc->cbor,
+                                                            sizeof(enc->cbor));
+                if (encoded_len <= 0 || encoded_len > (int)sizeof(enc->cbor)) {
+                    enc->cbor_len = 0;
+                    ESP_LOGE(TAG, "CBOR encode failed (rc=%d), releasing slot", encoded_len);
+                    rvt_enc_slot_release_locked(enc);
+                } else {
+                    enc->cbor_len = (uint16_t)encoded_len;
+                    if (!rvt_sjf_push_and_notify(job.id, RVT_JOB_ECDSA_SIGN,
+                                                 esp_timer_get_time(), job.critical != 0, enc)) {
+                        ESP_LOGW(TAG, "SJF queue full pushing ECDSA_SIGN, releasing slot");
+                        rvt_enc_slot_release_locked(enc);
+                    }
+                }
                 break;
             }
             case RVT_JOB_ECDSA_SIGN: {
                 ActiveEncounter_t *enc = (ActiveEncounter_t *)job.payload_ref;
                 bool ok = enc->cbor_len > 0 &&
+                          enc->cbor_len <= sizeof(enc->cbor) &&
                           rvt_ecdsa_sign(enc->cbor, enc->cbor_len, enc->sig);
                 enc->signature_verified = ok ? 1 : 0;
                 if (ok) {
@@ -1173,12 +1171,22 @@ void rvt_triage_task(void *pv)
                     ESP_LOGE(TAG, "ECDSA sign failed (cbor_len=%u)",
                              enc->cbor_len);
                 }
+                if (!rvt_sjf_push_and_notify(job.id, RVT_JOB_JOURNAL_COMMIT,
+                                             esp_timer_get_time(), job.critical != 0, enc)) {
+                    ESP_LOGW(TAG, "SJF queue full pushing JOURNAL_COMMIT, releasing slot");
+                    rvt_enc_slot_release_locked(enc);
+                }
                 break;
             }
             case RVT_JOB_JOURNAL_COMMIT: {
                 /* Background 1 Hz telemetry stays in RAM (g_last_signed); only
                  * explicit 0xFFE7 CardWrite encounters commit to the outbox. */
-                (void)job.payload_ref;
+                ActiveEncounter_t *enc = (ActiveEncounter_t *)job.payload_ref;
+                if (!rvt_sjf_push_and_notify(job.id, RVT_JOB_UPLINK_BATCH,
+                                             esp_timer_get_time(), job.critical != 0, enc)) {
+                    ESP_LOGW(TAG, "SJF queue full pushing UPLINK_BATCH, releasing slot");
+                    rvt_enc_slot_release_locked(enc);
+                }
                 break;
             }
             case RVT_JOB_UPLINK_BATCH: {
@@ -1191,9 +1199,7 @@ void rvt_triage_task(void *pv)
                 /* Notify only: records leave the outbox solely on the
                  * phone Ack (0xFFEF), never on notification delivery. */
                 rvt_gatt_notify_triage_result(&triage);
-                xSemaphoreTake(mtx_enc, portMAX_DELAY);
-                rvt_enc_slot_release(enc);
-                xSemaphoreGive(mtx_enc);
+                rvt_enc_slot_release_locked(enc);
                 break;
             }
             default:
@@ -1218,17 +1224,19 @@ void rvt_triage_task(void *pv)
     }
 }
 
+#if NFC_ENABLED
 /*--------------------------------------------------------------------------
- * NFCTask (Core 1, P4): NFC card write — DUD mode (NFC_ENABLED=0).
+ * NFCTask (Core 1, P4): NFC card write.
  *--------------------------------------------------------------------------*/
 void rvt_nfc_task(void *pv)
 {
     (void)pv;
-    ESP_LOGW(TAG, "NFCTask running in DUD mode (NFC_ENABLED=0)");
+    ESP_LOGW(TAG, "NFCTask running");
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
+#endif
 
 /*--------------------------------------------------------------------------
  * SupervisorTask (Core 0, P6): 30 s outbox retry supervisor.
@@ -1245,29 +1253,26 @@ void rvt_supervisor_task(void *pv)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_RETRY_INTERVAL_MS));
         rvt_gatt_set_self_test_mask(rvt_self_test_mask());
-        ActiveEncounter_t pend[8];
-        size_t n = rvt_nvs_ring_read_pending(pend, 8);
+        static ActiveEncounter_t pend;
+        size_t n = rvt_nvs_ring_pending_count();
         if (n == 0) continue;
+        if (rvt_nvs_ring_read_pending(&pend, 1) == 0) continue;
 
-        uint32_t cursor = n > 0 ? *(uint32_t *)pend[0].encounter_id.bytes : 0;
-        bool any_pending = false;
-
-        for (size_t i = 0; i < n; i++) {
-            TriageResult_t triage;
-            memset(&triage, 0, sizeof(triage));
-            triage.news2_total = pend[i].vitals.news2_total;
-            triage.triage_tier = pend[i].vitals.triage_tier;
-            triage.triggered_param_mask = pend[i].vitals.triggered_mask;
-            /* Re-notify only; synced solely via phone Ack (0xFFEF). */
-            rvt_gatt_notify_triage_result(&triage);
-            any_pending = true;
-        }
+        uint32_t cursor = 0;
+        memcpy(&cursor, pend.encounter_id.bytes, sizeof(cursor));
+        TriageResult_t triage;
+        memset(&triage, 0, sizeof(triage));
+        triage.news2_total = pend.vitals.news2_total;
+        triage.triage_tier = pend.vitals.triage_tier;
+        triage.triggered_param_mask = pend.vitals.triggered_mask;
+        /* Re-notify only; synced solely via phone Ack (0xFFEF). */
+        rvt_gatt_notify_triage_result(&triage);
 
         if (!rvt_gatt_is_connected()) {
             rvt_nvs_error_log_append(RVT_SUBSYS_BLE, RVT_ERR_DISCONNECTED, cursor);
             ESP_LOGW(TAG, "Supervisor: BLE disconnected, %u pending, cursor=%08lx",
                      (unsigned)n, (unsigned long)cursor);
-        } else if (any_pending) {
+        } else {
             ESP_LOGI(TAG, "Supervisor: %u records awaiting phone Ack/upload, cursor=%08lx",
                      (unsigned)n, (unsigned long)cursor);
         }
@@ -1330,8 +1335,7 @@ static void rvt_cli_status(void)
         }
     }
 
-    ActiveEncounter_t pend[8];
-    size_t np = rvt_nvs_ring_read_pending(pend, 8);
+    size_t np = rvt_nvs_ring_pending_count();
     snprintf(line, sizeof(line), "outbox: pending=%u", (unsigned)np);
     cli_println(line);
     rvt_error_log_entry_t el[8];
@@ -1381,8 +1385,7 @@ static void rvt_cli_selftest(void)
 
 static void rvt_cli_outbox(void)
 {
-    ActiveEncounter_t pend[8];
-    size_t np = rvt_nvs_ring_read_pending(pend, 8);
+    size_t np = rvt_nvs_ring_pending_count();
     char line[160];
     snprintf(line, sizeof(line), "outbox: pending=%u", (unsigned)np);
     cli_println(line);
@@ -1459,7 +1462,7 @@ static void rvt_cli_manual(int sbp, int dbp, int hr, int spo2, int temp_x10,
 
     rvt_news2_result_t news2 = rvt_news2_score(v.rr_bpm, (int8_t)(v.spo2_pct_x10 / 10),
         v.systolic_bp, v.body_temp_c_x10, v.acvpu, v.supplemental_o2,
-        (int8_t)(v.hr_bpm_x10 / 10));
+        (int16_t)(v.hr_bpm_x10 / 10));
     v.news2_total = news2.total_score;
     v.triage_tier = (int8_t)news2.tier;
     v.triggered_mask = news2.triggered_param_mask;
@@ -1796,7 +1799,7 @@ esp_err_t rvt_auto_read_vitals(VitalsFrame_t *vitals)
     vitals->bp_source = RVT_BP_SOURCE_BLE_GATT;
 
     rvt_news2_result_t news2 = rvt_news2_score(rr, (int8_t)(spo2_x10 / 10), sbp, temp_x10,
-        acvpu, supplemental_o2, (int8_t)(hr_x10 / 10));
+        acvpu, supplemental_o2, (int16_t)(hr_x10 / 10));
     vitals->news2_total = news2.total_score;
     vitals->triage_tier = (int8_t)news2.tier;
     vitals->triggered_mask = news2.triggered_param_mask;

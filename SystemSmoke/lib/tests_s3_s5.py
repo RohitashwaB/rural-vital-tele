@@ -138,7 +138,17 @@ def build_s3_s5(ctx, run_id, root_repo, b_env, seed_val, record_finding):
         chw = ctx["CAREGIVER"]["access"]
         p1 = req("GET", "/sync/pull", token=chw, params={"since": "0", "limit": 50}, test_id="T37").json()["data"]
         cur = str(p1.get("next_cursor") or p1.get("nextCursor") or "999999")
-        p2 = req("GET", "/sync/pull", token=chw, params={"since": cur, "limit": 50}, test_id="T37").json()["data"]
+        c = p1.get("cursors") or {}
+        params2 = {
+            "since": cur,
+            "limit": 50,
+            "since_patients": c.get("patients", cur),
+            "since_cards": c.get("cards", cur),
+            "since_encounters": c.get("encounters", cur),
+            "since_referrals": c.get("referrals", cur),
+            "since_prescriptions": c.get("prescriptions", cur),
+        }
+        p2 = req("GET", "/sync/pull", token=chw, params=params2, test_id="T37").json()["data"]
         assert len(p2.get("encounters", [])) == 0
         return "PASS", f"Delta sync cursor={cur} returned 0 stale duplicates"
 
@@ -241,14 +251,25 @@ def build_s3_s5(ctx, run_id, root_repo, b_env, seed_val, record_finding):
 
     def t45():
         chw = ctx["CAREGIVER"]["access"]; seen = set(); cursor = "0"; pages = 0
+        entity_cursors = None
         while True:
-            d = req("GET", "/sync/pull", token=chw, params={"since": cursor, "limit": 100}, test_id="T45").json()["data"]
+            params = {"since": cursor, "limit": 100}
+            if entity_cursors is not None:
+                params.update({
+                    "since_patients": entity_cursors.get("patients", cursor),
+                    "since_cards": entity_cursors.get("cards", cursor),
+                    "since_encounters": entity_cursors.get("encounters", cursor),
+                    "since_referrals": entity_cursors.get("referrals", cursor),
+                    "since_prescriptions": entity_cursors.get("prescriptions", cursor),
+                })
+            d = req("GET", "/sync/pull", token=chw, params=params, test_id="T45").json()["data"]
             encs = d.get("encounters", []); pages += 1
             for e in encs:
                 eid = e["encounter_id"]
                 assert eid not in seen
                 seen.add(eid)
             if len(encs) < 100: break
+            entity_cursors = d.get("cursors") or {}
             cursor = str(d.get("next_cursor") or max(int(e["sync_seq"]) for e in encs))
         assert len(seen) >= 1000
         return "PASS", f"Paginated {len(seen)} unique encounters across {pages} pages"
@@ -256,10 +277,18 @@ def build_s3_s5(ctx, run_id, root_repo, b_env, seed_val, record_finding):
     def t46():
         pid_file = os.path.join(SMOKE_DIR, "test_backend.pid")
         if os.path.exists(pid_file):
-            os.kill(int(open(pid_file).read().strip()), 15)
-            time.sleep(1)
+            try:
+                old_pid = int(open(pid_file).read().strip())
+                os.kill(old_pid, 15)
+            except (ProcessLookupError, ValueError):
+                pass
+        subprocess.run(["fuser", "-k", "4001/tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
         env = {**os.environ, **b_env, "PORT": "4001", "DATABASE_URL": "postgresql://postgres:postgres@localhost:5435/rural_vital?schema=public", "REDIS_URL": "redis://localhost:6380"}
-        p = subprocess.Popen(["npx", "tsx", "src/server.ts"], cwd=os.path.join(root_repo, "Backend"), env=env, stdout=open(os.path.join(SMOKE_DIR, "test_backend.log"), "a"), stderr=subprocess.STDOUT)
+        backend_dir = os.path.join(root_repo, "Backend")
+        tsx_bin = os.path.join(backend_dir, "node_modules", ".bin", "tsx")
+        cmd = [tsx_bin, "src/server.ts"] if os.path.exists(tsx_bin) else ["npx", "tsx", "src/server.ts"]
+        p = subprocess.Popen(cmd, cwd=backend_dir, env=env, stdout=open(os.path.join(SMOKE_DIR, "test_backend.log"), "a"), stderr=subprocess.STDOUT)
         open(pid_file, "w").write(str(p.pid))
         for _ in range(30):
             try:

@@ -36,12 +36,12 @@ class LoginViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(
         run {
-            val savedCreds = tokenStore.getSavedCredentials()
+            val savedIdentifier = tokenStore.getSavedIdentifier()
             val cachedSession = authRepository.getCachedValidSession()
                 ?.takeIf { it.accessToken != "offline-local-session" }
             LoginUiState(
-                identifier = savedCreds?.first.orEmpty(),
-                password = savedCreds?.second.orEmpty(),
+                identifier = savedIdentifier.orEmpty(),
+                password = "",
                 rememberCredentials = true,
                 savedSession = cachedSession
             )
@@ -60,7 +60,7 @@ class LoginViewModel @Inject constructor(
     fun onRememberCredentialsChanged(enabled: Boolean) {
         _uiState.update { it.copy(rememberCredentials = enabled) }
         if (!enabled) {
-            tokenStore.clearSavedCredentials()
+            tokenStore.clearSavedIdentifier()
         }
     }
 
@@ -74,7 +74,7 @@ class LoginViewModel @Inject constructor(
     }
 
     fun forgetSavedLogin() {
-        tokenStore.clearSavedCredentials()
+        tokenStore.clearSavedIdentifier()
         tokenStore.clearSession()
         _uiState.update {
             it.copy(
@@ -85,6 +85,10 @@ class LoginViewModel @Inject constructor(
                 errorMessage = null
             )
         }
+    }
+
+    fun onNavigationHandled() {
+        _uiState.update { it.copy(authenticatedSession = null) }
     }
 
     fun launchRoleWorkspace(role: ClinicalRole) {
@@ -153,9 +157,9 @@ class LoginViewModel @Inject constructor(
             when (val outcome = authRepository.login(current.identifier, current.password)) {
                 is AuthOutcome.Authenticated -> {
                     if (current.rememberCredentials) {
-                        tokenStore.saveCredentials(current.identifier, current.password)
+                        tokenStore.saveSavedIdentifier(current.identifier)
                     } else {
-                        tokenStore.clearSavedCredentials()
+                        tokenStore.clearSavedIdentifier()
                     }
                     _uiState.update {
                         it.copy(

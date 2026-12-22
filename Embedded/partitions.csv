@@ -1,7 +1,7 @@
 # Custom flash partition table for rural_vitals_edge
 # Name,   Type, SubType, Offset,  Size, Flags
-nvs,      data, nvs,     ,        24K,
-nvs_keys, data, nvs_keys,        , 4K,
+nvs,      data, nvs,     ,        96K,
+nvs_keys, data, nvs_keys,        , 4K, encrypted
 otadata,  data, ota,     ,        8K,
 phy_init, data, phy,     ,        4K,
 ota_0,    app,  ota_0,   ,        1536K,

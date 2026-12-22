@@ -131,3 +131,23 @@ export const listAuditLogsValidation = {
 };
 
 export type ListAuditLogsQueryInput = z.infer<typeof listAuditLogsValidation.query>;
+
+const rejectionReasonEnum = z.enum([
+  'INVALID_ECDSA_SIG',
+  'REVOKED_DEVICE',
+  'STALE_RULESET',
+  'CLOCK_SKEW',
+  'SCORE_MISMATCH',
+  'INVALID_PAYLOAD',
+]);
+
+export const listGatewayRejectionsValidation = {
+  query: z.object({
+    facilityId: z.string().uuid().optional(),
+    reason: rejectionReasonEnum.optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(500).default(50),
+  }),
+};
+
+export type ListGatewayRejectionsQueryInput = z.infer<typeof listGatewayRejectionsValidation.query>;

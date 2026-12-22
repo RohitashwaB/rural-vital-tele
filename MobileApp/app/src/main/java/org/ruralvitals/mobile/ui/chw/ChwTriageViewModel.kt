@@ -19,6 +19,7 @@ import org.ruralvitals.mobile.data.remote.RuralVitalsApi
 import org.ruralvitals.mobile.data.local.ClinicalOrdersStore
 import org.ruralvitals.mobile.data.local.DoctorDirectoryEntry
 import org.ruralvitals.mobile.data.local.EncounterRoutingRecord
+import org.ruralvitals.mobile.data.repository.AuthRepository
 import org.ruralvitals.mobile.data.repository.OutboxRepository
 import org.ruralvitals.mobile.data.security.SessionTokenStore
 import org.ruralvitals.mobile.domain.model.News2Inputs
@@ -88,6 +89,7 @@ class ChwTriageViewModel @Inject constructor(
     private val nfcManager: NfcCardManager,
     private val news2Engine: DeterministicNews2Engine,
     private val outboxRepository: OutboxRepository,
+    private val authRepository: AuthRepository,
     private val ordersStore: ClinicalOrdersStore,
     private val api: RuralVitalsApi,
     private val tokenStore: SessionTokenStore
@@ -402,12 +404,12 @@ class ChwTriageViewModel @Inject constructor(
         if (query.isEmpty()) return
         viewModelScope.launch {
             val allRes = runCatching { api.listPatients(cardUid = null) }.getOrNull()
-            val allPatients = allRes?.body()?.data?.data.orEmpty()
+            val allPatients = allRes?.body()?.data.orEmpty()
             val normalizedPhone = if (query.startsWith("01")) "+88$query" else query
             val match = allPatients.firstOrNull { p ->
                 p.patientId.equals(query, ignoreCase = true) ||
                     p.phoneE164.equals(normalizedPhone, ignoreCase = true)
-            } ?: runCatching { api.listPatients(cardUid = query) }.getOrNull()?.body()?.data?.data?.firstOrNull()
+            } ?: runCatching { api.listPatients(cardUid = query) }.getOrNull()?.body()?.data?.firstOrNull()
 
             if (match != null) {
                 _uiState.update {
@@ -636,14 +638,14 @@ class ChwTriageViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true, statusBanner = "Re-queuing quarantined records...") }
             val requeued = outboxRepository.requeueQuarantined()
-            val summary = outboxRepository.pushPendingEncountersNow { id ->
+            val outcome = outboxRepository.pushPendingEncountersNow { id ->
                 bleManager.sendRecordAck(id)
             }
             outboxRepository.pullServerDeltas()
             _uiState.update {
                 it.copy(
                     isSyncing = false,
-                    statusBanner = "Requeued $requeued • $summary"
+                    statusBanner = "Requeued $requeued • ${outcome.summary}"
                 )
             }
         }
@@ -659,12 +661,19 @@ class ChwTriageViewModel @Inject constructor(
     fun triggerManualSync() {
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true, statusBanner = "Syncing outbox with backend...") }
-            val summary = outboxRepository.pushPendingEncountersNow { id ->
+            val outcome = outboxRepository.pushPendingEncountersNow { id ->
                 bleManager.sendRecordAck(id)
             }
             outboxRepository.pullServerDeltas()
             outboxRepository.enqueueImmediateSync()
-            _uiState.update { it.copy(isSyncing = false, statusBanner = summary) }
+            _uiState.update { it.copy(isSyncing = false, statusBanner = outcome.summary) }
+        }
+    }
+
+    fun logout(onLoggedOut: () -> Unit) {
+        viewModelScope.launch {
+            authRepository.logout()
+            onLoggedOut()
         }
     }
 }

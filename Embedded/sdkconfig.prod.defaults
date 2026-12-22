@@ -1,0 +1,62 @@
+# Production defaults for rural_vitals_edge (ESP32 Dual-Core FreeRTOS)
+# Build with: pio run -e esp32_prod
+# NOTE: Enabling flash encryption burns eFuses on first boot — only flash onto
+# provisioned production units with a secure nvs_keys partition.
+
+# FreeRTOS tick rate 1000 Hz (1 ms resolution)
+CONFIG_FREERTOS_HZ=1000
+
+# Static FreeRTOS allocation (no dynamic task/queue/semaphore heap)
+CONFIG_FREERTOS_STATIC_ALLOCATION=y
+
+# ESP32 dual-core SMP
+CONFIG_FREERTOS_UNICORE=n
+CONFIG_FREERTOS_NUMBER_OF_CORES=2
+
+# NimBLE controller + host (BLE GATT 0xFFE0 server)
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_GAP_DEVICE_NAME="RVT-Edge"
+
+# Flash size (ESP32 DevKitC v4 = 4MB)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# 400 kHz I2C master
+CONFIG_I2C_MASTER=y
+
+# Hardware-accelerated mbedTLS SHA (ECC/MPI not in classic ESP32 hw)
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240
+CONFIG_MBEDTLS_HARDWARE_SHA=y
+CONFIG_MBEDTLS_HARDWARE_MPI=y
+CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
+
+# Partition table (custom CSV with OTA + 96K nvs + encrypted nvs_keys)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Flash + NVS encryption at rest (required for production firmware)
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+CONFIG_NVS_ENCRYPTION=y
+
+# Power management — DISABLED for classic ESP32 (use deep sleep only)
+# CONFIG_PM_ENABLE is not set
+
+# Logging level (production = Warn)
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+CONFIG_BTDM_CTRL_HLI=n
+
+# Reduce RF calibration/TX current spike to prevent 3.3V brownout
+CONFIG_ESP_PHY_REDUCE_TX_POWER=y
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
+
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=5120
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=12
+CONFIG_BT_NIMBLE_MAX_BONDS=2

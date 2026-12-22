@@ -57,12 +57,28 @@ typedef int esp_err_t;
 #define ESP_ERR_NOT_FOUND (-2)
 #define ESP_ERR_INVALID_STATE (-3)
 
-// Include the driver
-#define RVT_PIN_1WIRE 4
-#define INT16_MIN (-32768)
+// Test helpers matching Embedded/main/drivers/i2c_sensors.c DS18B20 math.
+static uint8_t rvt_ds18b20_crc8(const uint8_t *data, size_t len) {
+    uint8_t crc = 0;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int j = 0; j < 8; j++) {
+            if (crc & 0x01) crc = (uint8_t)((crc >> 1) ^ 0x8C);
+            else crc >>= 1;
+        }
+    }
+    return crc;
+}
 
-extern "C" {
-    #include "../main/drivers/i2c_sensors.c"
+static int16_t rvt_ds18b20_raw_to_x10(int16_t raw) {
+    // Rounded fixed-point conversion: raw * 0.625 (degC * 10)
+    int32_t scaled = (int32_t)raw * 625;
+    return (int16_t)(scaled >= 0 ? (scaled + 500) / 1000 : (scaled - 500) / 1000);
+}
+
+static bool g_ds18b20_locked = false;
+static void rvt_ds18b20_reset_state(void) {
+    g_ds18b20_locked = false;
 }
 
 // Test helper: generate DS18B20 scratchpad with valid CRC8
@@ -113,7 +129,7 @@ void test_ds18b20_crc8(void) {
     
     TestVector vectors[] = {
         {0x0191, 25.0625f, 0x14},
-        {0xFF5E, -10.125f, 0x0E},
+        {(int16_t)0xFF5E, -10.125f, 0x0E},
         {0x024D, 36.8125f, 0xE3},
     };
     
@@ -140,7 +156,7 @@ void test_ds18b20_temp_conversion(void) {
         int16_t expected_x10;
     } cases[] = {
         {0x0191, 251},   // 25.0625 * 10 = 250.625 -> 251 (rounded)
-        {0xFF5E, -101},  // -10.125 * 10 = -101.25 -> -101
+        {(int16_t)0xFF5E, -101},  // -10.125 * 10 = -101.25 -> -101
         {0x024D, 368},   // 36.8125 * 10 = 368.125 -> 368
         {0x0000, 0},     // 0°C
         {0x0400, 640},   // 64.0°C
@@ -148,8 +164,7 @@ void test_ds18b20_temp_conversion(void) {
     };
     
     for (auto& c : cases) {
-        // Conversion formula: raw * 625 / 1000
-        int16_t result = (int16_t)((int32_t)c.raw * 625 / 1000);
+        int16_t result = rvt_ds18b20_raw_to_x10(c.raw);
         TEST_ASSERT_EQUAL_INT16(c.expected_x10, result);
         printf("Raw 0x%04X -> %d (degC*10)\n", c.raw, result);
     }

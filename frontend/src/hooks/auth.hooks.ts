@@ -36,7 +36,8 @@ export function useLogout() {
 export function useCurrentUser(): { user: User | null; isLoading: boolean; error: Error | null } {
   const { data: user, isLoading, error } = useQuery({
     queryKey: ['user'],
-    queryFn: () => authApi.getCurrentUser(),
+    queryFn: () => authApi.fetchCurrentUser(),
+    initialData: () => authApi.getCurrentUser() ?? undefined,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });

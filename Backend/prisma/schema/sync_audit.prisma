@@ -66,6 +66,7 @@ model SmsDispatchLog {
   prescription_id      String?           @db.Uuid
   triggered_by_user_id String            @db.Uuid
   template_code        String            @db.VarChar(48)
+  language             SmsLanguage       @default(BN)
   recipient_phone_hash String            @db.VarChar(64)
   masked_phone_preview String            @db.VarChar(20)
   opaque_ref_code      String            @db.VarChar(32)

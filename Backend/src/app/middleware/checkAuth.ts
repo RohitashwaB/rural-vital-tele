@@ -2,6 +2,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { config } from '../config';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/AppError';
+import { ACCESS_COOKIE_NAME, parseCookieHeader } from '../utils/cookies';
 import { verifyAccessToken, type RoleName } from '../utils/jwt';
 
 export interface AuthenticatedUser {
@@ -43,14 +44,13 @@ export const checkAuth = (...allowedRoles: RoleName[]): RequestHandler => {
   return (req: Request, _res: Response, next: NextFunction) => {
     void (async () => {
       const header = req.headers.authorization;
-      if (!header || !header.startsWith('Bearer ')) {
-        next(new AppError(401, 'Authorization header with Bearer token is required'));
-        return;
-      }
-
-      const token = header.slice('Bearer '.length).trim();
+      const bearerToken = header?.startsWith('Bearer ')
+        ? header.slice('Bearer '.length).trim()
+        : '';
+      const cookieToken = parseCookieHeader(req.headers.cookie)[ACCESS_COOKIE_NAME] ?? '';
+      const token = bearerToken || cookieToken;
       if (!token) {
-        next(new AppError(401, 'Bearer token is empty'));
+        next(new AppError(401, 'Authentication token is required'));
         return;
       }
 
