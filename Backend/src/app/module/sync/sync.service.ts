@@ -344,164 +344,182 @@ async function verifyAndPersist(
     );
   }
 
+  const facility = await prisma.facility.findUnique({ where: { facility_id: payload.facility_id } });
+  if (!facility) {
+    throw new SyncRejection('INVALID_PAYLOAD', 'Facility referenced by the encounter does not exist', device.device_id);
+  }
+
   const refCode = generateOpaqueRefCode();
   const smsLanguage = (existingPatient?.sms_language ?? 'BN') as 'BN' | 'EN';
   const smsConsent = existingPatient
     ? existingPatient.sms_consent && existingPatient.phone_ownership !== 'NONE'
     : false;
-  let smsSegmentCount = 1;
-  if (news2.tier === 'RED') {
-    try {
-      const content = await resolveSmsContent({
-        templateCode: 'REFERRAL_URGENT',
-        language: smsLanguage,
-        refCode,
-      });
-      smsSegmentCount = content.segmentCount;
-    } catch {
-      smsSegmentCount = 1;
-    }
+  const [target, smsSegmentCount] = await Promise.all([
+    resolveReferralTarget(prisma, facility),
+    (async () => {
+      if (news2.tier !== 'RED') return 1;
+      try {
+        const content = await resolveSmsContent({
+          templateCode: 'REFERRAL_URGENT',
+          language: smsLanguage,
+          refCode,
+        });
+        return content.segmentCount;
+      } catch {
+        return 1;
+      }
+    })(),
+  ]);
+
+  let walkInFields: {
+    sex: string;
+    dateOfBirth: Date;
+    villageName: string;
+    fallbackPhone: string;
+  } | null = null;
+  if (!existingPatient) {
+    const rawSex = pickText('patient_sex', 'sex').toUpperCase();
+    const walkInSex =
+      rawSex === 'MALE' || rawSex === 'M'
+        ? 'MALE'
+        : rawSex === 'FEMALE' || rawSex === 'F'
+          ? 'FEMALE'
+          : rawSex === 'OTHER' || rawSex === 'O'
+            ? 'OTHER'
+            : 'UNKNOWN';
+    const rawDob = pickText('patient_dob', 'date_of_birth');
+    const parsedDob =
+      rawDob && /^\d{4}-\d{2}-\d{2}/.test(rawDob)
+        ? new Date(`${rawDob.slice(0, 10)}T00:00:00.000Z`)
+        : null;
+    const rawAgeVal = rawPayload.patient_age ?? rawPayload.age_years ?? rawPayload.age;
+    const rawAgeNum =
+      typeof rawAgeVal === 'number'
+        ? rawAgeVal
+        : typeof rawAgeVal === 'bigint'
+          ? Number(rawAgeVal)
+          : typeof rawAgeVal === 'string' && rawAgeVal.trim() !== ''
+            ? Number(rawAgeVal.trim())
+            : NaN;
+    const walkInDob =
+      parsedDob && !Number.isNaN(parsedDob.getTime())
+        ? parsedDob
+        : Number.isInteger(rawAgeNum) && rawAgeNum >= 0 && rawAgeNum <= 125
+          ? new Date(Date.UTC(new Date().getUTCFullYear() - rawAgeNum, 0, 1))
+          : new Date('0001-01-01T00:00:00.000Z'); // sentinel: age unknown, not a real birth date
+    walkInFields = {
+      sex: walkInSex,
+      dateOfBirth: walkInDob,
+      villageName: normalizeVillageName(pickText('village_name', 'village')),
+      fallbackPhone: `+88017${Math.floor(10000000 + Math.random() * 89999999)}`,
+    };
   }
 
-  const persisted = await prisma.$transaction(async (tx) => {
-    const facility = await tx.facility.findUnique({ where: { facility_id: payload.facility_id } });
-    if (!facility) {
-      throw new SyncRejection('INVALID_PAYLOAD', 'Facility referenced by the encounter does not exist', device.device_id);
-    }
+  const persisted = await prisma.$transaction(
+    async (tx) => {
+      let patient = existingPatient;
+      if (!patient) {
+        const fields = walkInFields!;
+        const resolvedName =
+          walkInName || `Patient #${String((await tx.patient.count()) + 1).padStart(3, '0')}`;
 
-    let patient = existingPatient;
-    if (!patient) {
-      const rawSex = pickText('patient_sex', 'sex').toUpperCase();
-      const walkInSex =
-        rawSex === 'MALE' || rawSex === 'M'
-          ? 'MALE'
-          : rawSex === 'FEMALE' || rawSex === 'F'
-            ? 'FEMALE'
-            : rawSex === 'OTHER' || rawSex === 'O'
-              ? 'OTHER'
-              : 'UNKNOWN';
-      const rawDob = pickText('patient_dob', 'date_of_birth');
-      const parsedDob =
-        rawDob && /^\d{4}-\d{2}-\d{2}/.test(rawDob)
-          ? new Date(`${rawDob.slice(0, 10)}T00:00:00.000Z`)
-          : null;
-      const rawAgeVal = rawPayload.patient_age ?? rawPayload.age_years ?? rawPayload.age;
-      const rawAgeNum =
-        typeof rawAgeVal === 'number'
-          ? rawAgeVal
-          : typeof rawAgeVal === 'bigint'
-            ? Number(rawAgeVal)
-            : typeof rawAgeVal === 'string' && rawAgeVal.trim() !== ''
-              ? Number(rawAgeVal.trim())
-              : NaN;
-      const walkInDob =
-        parsedDob && !Number.isNaN(parsedDob.getTime())
-          ? parsedDob
-          : Number.isInteger(rawAgeNum) && rawAgeNum >= 0 && rawAgeNum <= 125
-            ? new Date(Date.UTC(new Date().getUTCFullYear() - rawAgeNum, 0, 1))
-            : new Date('0001-01-01T00:00:00.000Z'); // sentinel: age unknown, not a real birth date
-      const walkInVillage = normalizeVillageName(pickText('village_name', 'village'));
-      const targetPatientId = payload.patient_id;
-      const nextIdx = (await tx.patient.count()) + 1;
-      const indexedName = `Patient #${String(nextIdx).padStart(3, '0')}`;
-      const fallbackPhone = `+88017${Math.floor(10000000 + Math.random() * 89999999)}`;
-
-      patient = await tx.patient.create({
-        data: {
-          patient_id: targetPatientId,
-          full_name: walkInName || indexedName,
-          date_of_birth: walkInDob,
-          sex: walkInSex as never,
-          phone_e164: hasValidPhone ? normalizedPhone : fallbackPhone,
-          village_name: walkInVillage,
-          upazila: facility.upazila ?? 'Char Rajibpur',
-          phone_ownership: hasValidPhone ? 'PERSONAL' : 'NONE',
-          sms_consent: false,
-          registered_by_user_id: payload.chw_user_id,
-          registered_facility_id: payload.facility_id,
-        },
-      });
-    }
-
-    const encounter = await tx.encounter.create({
-      data: {
-        encounter_id: payload.encounter_id as string,
-        patient_id: patient.patient_id,
-        card_id: payload.card_id ?? null,
-        device_id: device.device_id,
-        chw_user_id: payload.chw_user_id,
-        facility_id: payload.facility_id,
-        ruleset_id: effectiveRulesetId,
-        recorded_at_rtc: payload.recorded_at_rtc,
-        news2_total_score: news2.totalScore,
-        triage_tier: news2.tier,
-        triggered_params: news2.triggeredParams as unknown as never,
-        cbor_payload_b64: item.cbor_payload_b64,
-        payload_sha256_hex: item.payload_sha256_hex.toLowerCase(),
-        ecdsa_sig_raw_hex: item.ecdsa_sig_raw_hex.toLowerCase(),
-        signature_verified: signatureValid,
-        vitals: {
-          create: {
-            spo2_pct: payload.vitals.spo2_pct,
-            heart_rate_bpm: payload.vitals.heart_rate_bpm,
-            body_temp_c: payload.vitals.body_temp_c,
-            systolic_bp_mmhg: payload.vitals.systolic_bp_mmhg,
-            diastolic_bp_mmhg: payload.vitals.diastolic_bp_mmhg,
-            bp_source: payload.vitals.bp_source,
-            signal_quality_idx: payload.vitals.signal_quality_idx,
-            measured_at: payload.vitals.measured_at,
+        patient = await tx.patient.create({
+          data: {
+            patient_id: payload.patient_id,
+            full_name: resolvedName,
+            date_of_birth: fields.dateOfBirth,
+            sex: fields.sex as never,
+            phone_e164: hasValidPhone ? normalizedPhone : fields.fallbackPhone,
+            village_name: fields.villageName,
+            upazila: facility.upazila ?? 'Char Rajibpur',
+            phone_ownership: hasValidPhone ? 'PERSONAL' : 'NONE',
+            sms_consent: false,
+            registered_by_user_id: payload.chw_user_id,
+            registered_facility_id: payload.facility_id,
           },
-        },
-        news2: {
-          create: {
-            respiratory_rate_bpm: payload.news2_inputs.respiratory_rate_bpm,
-            supplemental_oxygen: payload.news2_inputs.supplemental_oxygen,
-            consciousness_acvpu: payload.news2_inputs.consciousness_acvpu,
-            ...news2.subscores,
-          },
-        },
-      },
-    });
+        });
+      }
 
-    const target = await resolveReferralTarget(tx, facility);
-    const referral = await tx.referral.create({
-      data: {
-        encounter_id: encounter.encounter_id,
-        patient_id: patient.patient_id,
-        from_facility_id: payload.facility_id,
-        to_facility_id: target?.facility_id ?? payload.facility_id,
-        initial_tier: news2.tier,
-        effective_tier: news2.tier,
-        status: 'OPEN',
-        override_reason: news2.tier === 'GREEN' ? 'ROUTINE_GREEN_REVIEW' : (target ? null : 'NO_UPPER_TIER_AVAILABLE'),
-      },
-      select: { referral_id: true, to_facility_id: true },
-    });
-
-    let smsLogId: string | null = null;
-    if (news2.tier === 'RED') {
-      const smsLog = await tx.smsDispatchLog.create({
+      const encounter = await tx.encounter.create({
         data: {
+          encounter_id: payload.encounter_id as string,
           patient_id: patient.patient_id,
-          encounter_id: encounter.encounter_id,
-          triggered_by_user_id: actor.userId,
-          template_code: 'REFERRAL_URGENT',
-          language: patient.sms_language,
-          recipient_phone_hash: hashRecipientPhone(patient.phone_e164),
-          masked_phone_preview: maskPhonePreview(patient.phone_e164),
-          opaque_ref_code: refCode,
-          gateway_provider: config.sms.enabled ? 'BTRC_GATEWAY' : 'SIMULATED',
-          segment_count: smsSegmentCount,
-          delivery_status: smsConsent ? 'QUEUED' : 'BLOCKED_NO_CONSENT',
-          failure_reason: smsConsent ? null : 'Patient has not granted SMS consent',
+          card_id: payload.card_id ?? null,
+          device_id: device.device_id,
+          chw_user_id: payload.chw_user_id,
+          facility_id: payload.facility_id,
+          ruleset_id: effectiveRulesetId,
+          recorded_at_rtc: payload.recorded_at_rtc,
+          news2_total_score: news2.totalScore,
+          triage_tier: news2.tier,
+          triggered_params: news2.triggeredParams as unknown as never,
+          cbor_payload_b64: item.cbor_payload_b64,
+          payload_sha256_hex: item.payload_sha256_hex.toLowerCase(),
+          ecdsa_sig_raw_hex: item.ecdsa_sig_raw_hex.toLowerCase(),
+          signature_verified: signatureValid,
+          vitals: {
+            create: {
+              spo2_pct: payload.vitals.spo2_pct,
+              heart_rate_bpm: payload.vitals.heart_rate_bpm,
+              body_temp_c: payload.vitals.body_temp_c,
+              systolic_bp_mmhg: payload.vitals.systolic_bp_mmhg,
+              diastolic_bp_mmhg: payload.vitals.diastolic_bp_mmhg,
+              bp_source: payload.vitals.bp_source,
+              signal_quality_idx: payload.vitals.signal_quality_idx,
+              measured_at: payload.vitals.measured_at,
+            },
+          },
+          news2: {
+            create: {
+              respiratory_rate_bpm: payload.news2_inputs.respiratory_rate_bpm,
+              supplemental_oxygen: payload.news2_inputs.supplemental_oxygen,
+              consciousness_acvpu: payload.news2_inputs.consciousness_acvpu,
+              ...news2.subscores,
+            },
+          },
         },
-        select: { sms_log_id: true, delivery_status: true },
       });
-      smsLogId = smsLog.sms_log_id;
-    }
 
-    return { encounter, referral, smsLogId, patientId: patient.patient_id };
-  });
+      const referral = await tx.referral.create({
+        data: {
+          encounter_id: encounter.encounter_id,
+          patient_id: patient.patient_id,
+          from_facility_id: payload.facility_id,
+          to_facility_id: target?.facility_id ?? payload.facility_id,
+          initial_tier: news2.tier,
+          effective_tier: news2.tier,
+          status: 'OPEN',
+          override_reason: news2.tier === 'GREEN' ? 'ROUTINE_GREEN_REVIEW' : (target ? null : 'NO_UPPER_TIER_AVAILABLE'),
+        },
+        select: { referral_id: true, to_facility_id: true },
+      });
+
+      let smsLogId: string | null = null;
+      if (news2.tier === 'RED') {
+        const smsLog = await tx.smsDispatchLog.create({
+          data: {
+            patient_id: patient.patient_id,
+            encounter_id: encounter.encounter_id,
+            triggered_by_user_id: actor.userId,
+            template_code: 'REFERRAL_URGENT',
+            language: patient.sms_language,
+            recipient_phone_hash: hashRecipientPhone(patient.phone_e164),
+            masked_phone_preview: maskPhonePreview(patient.phone_e164),
+            opaque_ref_code: refCode,
+            gateway_provider: config.sms.enabled ? 'BTRC_GATEWAY' : 'SIMULATED',
+            segment_count: smsSegmentCount,
+            delivery_status: smsConsent ? 'QUEUED' : 'BLOCKED_NO_CONSENT',
+            failure_reason: smsConsent ? null : 'Patient has not granted SMS consent',
+          },
+          select: { sms_log_id: true, delivery_status: true },
+        });
+        smsLogId = smsLog.sms_log_id;
+      }
+
+      return { encounter, referral, smsLogId, patientId: patient.patient_id };
+    },
+    { maxWait: 10000, timeout: 15000 },
+  );
 
   if (news2.tier === 'RED') {
     const alert = buildAlertPayload(

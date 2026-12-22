@@ -9,6 +9,10 @@ export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
     log: config.isProduction ? ['warn', 'error'] : ['warn', 'error'],
+    transactionOptions: {
+      maxWait: 10000,
+      timeout: 15000,
+    },
   });
 
 globalForPrisma.prisma = prisma;

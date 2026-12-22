@@ -183,6 +183,8 @@ test('pushEncounters isolates auth mismatch per item and emits patient.patient_i
   const origEncFind = prisma.encounter.findUnique;
   const origRulesetFind = prisma.triageRuleset.findFirst;
   const origPatientFindUnique = prisma.patient.findUnique;
+  const origFacilityFindUnique = prisma.facility.findUnique;
+  const origFacilityFindMany = prisma.facility.findMany;
   const origRejCreate = prisma.gatewayRejection.create;
   const origBatchCreate = prisma.syncBatch.create;
   const origTx = prisma.$transaction;
@@ -192,6 +194,7 @@ test('pushEncounters isolates auth mismatch per item and emits patient.patient_i
   const broadcastedPatientIds: string[] = [];
   let batchRecord: Record<string, unknown> | null = null;
   let createdWalkInInTx = false;
+  let capturedTxOptions: unknown;
 
   (prisma.edgeDevice as { findUnique: unknown }).findUnique = async () => ({
     device_id: DEV_ID,
@@ -207,6 +210,13 @@ test('pushEncounters isolates auth mismatch per item and emits patient.patient_i
     thresholds_jsonb: { redScoreThreshold: 7, yellowScoreThreshold: 5, singleParamRed: true },
   });
   (prisma.patient as { findUnique: unknown }).findUnique = async () => null;
+  (prisma.facility as { findUnique: unknown }).findUnique = async () => ({
+    facility_id: FAC_A,
+    tier_level: 'VILLAGE_CC',
+    upazila: 'Char Rajibpur',
+    district: 'Kurigram',
+  });
+  (prisma.facility as { findMany: unknown }).findMany = async () => [];
   (prisma.gatewayRejection as { create: unknown }).create = async () => ({});
   (prisma.smsTemplate as { findFirst: unknown }).findFirst = async () => null;
   (prisma.syncBatch as { create: unknown }).create = async (args: { data: Record<string, unknown> }) => {
@@ -221,17 +231,10 @@ test('pushEncounters isolates auth mismatch per item and emits patient.patient_i
   };
   (prisma as { $transaction: unknown }).$transaction = async (
     fn: (tx: Record<string, unknown>) => Promise<unknown>,
+    opts?: unknown,
   ) => {
+    capturedTxOptions = opts;
     const tx = {
-      facility: {
-        findUnique: async () => ({
-          facility_id: FAC_A,
-          tier_level: 'VILLAGE_CC',
-          upazila: 'Char Rajibpur',
-          district: 'Kurigram',
-        }),
-        findMany: async () => [],
-      },
       patient: {
         count: async () => 5,
         create: async (args: { data: { patient_id: string } }) => {
@@ -286,6 +289,7 @@ test('pushEncounters isolates auth mismatch per item and emits patient.patient_i
     assert.equal(res.counts.rejected, 1);
     assert.equal(res.rejected[0]?.reason, 'INVALID_PAYLOAD');
     assert.equal(createdWalkInInTx, true, 'walk-in patient must be created inside $transaction');
+    assert.deepEqual(capturedTxOptions, { maxWait: 10000, timeout: 15000 });
     assert.ok(batchRecord, 'SyncBatch must be recorded even when one item fails auth');
     assert.ok(
       broadcastedPatientIds.includes(PAT_EXISTING),
@@ -298,6 +302,8 @@ test('pushEncounters isolates auth mismatch per item and emits patient.patient_i
     prisma.encounter.findUnique = origEncFind;
     prisma.triageRuleset.findFirst = origRulesetFind;
     prisma.patient.findUnique = origPatientFindUnique;
+    prisma.facility.findUnique = origFacilityFindUnique;
+    prisma.facility.findMany = origFacilityFindMany;
     prisma.gatewayRejection.create = origRejCreate;
     prisma.syncBatch.create = origBatchCreate;
     prisma.$transaction = origTx;
