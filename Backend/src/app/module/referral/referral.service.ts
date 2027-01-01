@@ -410,15 +410,31 @@ export async function updateReferral(
       return toReferralView(updated as unknown as ReferralRecord);
     }
     case 'REASSIGN': {
-      const doctorId = input.assigned_doctor_id!;
       const targetFacilityId = input.to_facility_id ?? referral.to_facility_id;
-      await resolveDoctor(doctorId, targetFacilityId);
-      data.assigned_doctor_id = doctorId;
-      if (input.to_facility_id && input.to_facility_id !== referral.to_facility_id) {
+      const isFacilityTransfer = Boolean(
+        input.to_facility_id && input.to_facility_id !== referral.to_facility_id,
+      );
+      if (input.assigned_doctor_id) {
+        await resolveDoctor(input.assigned_doctor_id, targetFacilityId);
+        data.assigned_doctor_id = input.assigned_doctor_id;
+        data.status = 'REASSIGNED';
+        data.seen_at = referral.seen_at ?? new Date();
+      } else {
+        if (!isFacilityTransfer) {
+          throw new AppError(422, 'Select a doctor or a different facility to reassign');
+        }
+        const facility = await prisma.facility.findUnique({
+          where: { facility_id: targetFacilityId },
+          select: { facility_id: true },
+        });
+        if (!facility) throw new AppError(404, 'Target facility not found');
+        // Facility-only transfers land unassigned in the receiving facility's OPEN queue.
+        data.assigned_doctor_id = null;
+        data.status = 'OPEN';
+      }
+      if (isFacilityTransfer) {
         data.to_facility_id = input.to_facility_id;
       }
-      data.status = 'REASSIGNED';
-      data.seen_at = referral.seen_at ?? new Date();
       if (input.reason) {
         data.override_reason = input.reason;
       }

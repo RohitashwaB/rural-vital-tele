@@ -1,4 +1,3 @@
-export * from './auth.api';
 export * from './user.api';
 export * from './device.api';
 export * from './ruleset.api';

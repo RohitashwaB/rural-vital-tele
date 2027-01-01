@@ -7,6 +7,7 @@ import { redis } from '../src/app/lib/redis';
 import { wsManager } from '../src/app/lib/websocket';
 import { pushEncounters, pullDelta } from '../src/app/module/sync/sync.service';
 import { listReferrals, updateReferral } from '../src/app/module/referral/referral.service';
+import { updateReferralValidation } from '../src/app/module/referral/referral.validation';
 import { listPrescriptions } from '../src/app/module/prescription/prescription.service';
 import { processSmsLog } from '../src/app/utils/smsGateway';
 import type { AuthenticatedUser } from '../src/app/middleware/checkAuth';
@@ -463,6 +464,97 @@ test('updateReferral ASSIGN uses conditional updateMany optimistic lock and thro
     prisma.referral.findUnique = origFindUnique;
     prisma.user.findUnique = origUserFind;
     prisma.referral.updateMany = origUpdateMany;
+  }
+});
+
+test('updateReferral allows facility-only REASSIGN to OPEN queue and rejects same-facility no-op', async () => {
+  const FAC_DIST = '00000000-0000-4000-8000-00000000000c';
+  assert.equal(updateReferralValidation.body.safeParse({ action: 'REASSIGN', to_facility_id: FAC_DIST }).success, true);
+  assert.equal(updateReferralValidation.body.safeParse({ action: 'REASSIGN' }).success, false);
+  assert.equal(updateReferralValidation.body.safeParse({ action: 'ASSIGN', to_facility_id: FAC_DIST }).success, false);
+
+  const origFindUnique = prisma.referral.findUnique;
+  const origFacilityFind = prisma.facility.findUnique;
+  const origUpdate = prisma.referral.update;
+
+  let capturedData: Record<string, unknown> | undefined;
+  const now = new Date('2026-12-30T00:00:00Z');
+  (prisma.referral as { findUnique: unknown }).findUnique = async () => ({
+    referral_id: REF_ID,
+    to_facility_id: FAC_UHC,
+    from_facility_id: FAC_A,
+    assigned_doctor_id: DOC_A,
+    status: 'IN_CONSULTATION',
+    seen_at: now,
+  });
+  (prisma.facility as { findUnique: unknown }).findUnique = async () => ({
+    facility_id: FAC_DIST,
+  });
+  (prisma.referral as { update: unknown }).update = async (args: { data: Record<string, unknown> }) => {
+    capturedData = args.data;
+    return {
+      referral_id: REF_ID,
+      encounter_id: '00000000-0000-4000-8000-0000000000f1',
+      patient_id: PAT_EXISTING,
+      initial_tier: 'RED',
+      effective_tier: 'RED',
+      override_reason: 'Escalate to district',
+      status: 'OPEN',
+      referred_at: now,
+      seen_at: now,
+      resolved_at: null,
+      sync_seq: BigInt(1),
+      assigned_doctor_id: null,
+      encounter: {
+        encounter_id: '00000000-0000-4000-8000-0000000000f1',
+        news2_total_score: 7,
+        triage_tier: 'RED',
+        recorded_at_rtc: now,
+        signature_verified: true,
+        device_id: DEV_ID,
+        vitals: null,
+        news2: null,
+      },
+      patient: {
+        patient_id: PAT_EXISTING,
+        full_name: 'Patient X',
+        date_of_birth: new Date('1990-01-01T00:00:00Z'),
+        sex: 'FEMALE',
+        phone_e164: '+8801700000000',
+        village_name: 'Village',
+        upazila: 'Upazila',
+        sms_consent: false,
+        phone_ownership: 'NONE',
+        sms_language: 'BN',
+      },
+      fromFacility: { facility_id: FAC_A, name: 'CC', tier_level: 'VILLAGE_CC' },
+      toFacility: { facility_id: FAC_DIST, name: 'District', tier_level: 'DISTRICT_HOSPITAL' },
+      doctor: null,
+    };
+  };
+
+  const actor = makeActor({ role: 'DOCTOR', facilityId: FAC_UHC, userId: DOC_A });
+  try {
+    await updateReferral(
+      REF_ID,
+      { action: 'REASSIGN', to_facility_id: FAC_DIST, reason: 'Escalate to district' },
+      actor,
+    );
+    assert.deepEqual(capturedData, {
+      assigned_doctor_id: null,
+      status: 'OPEN',
+      to_facility_id: FAC_DIST,
+      override_reason: 'Escalate to district',
+    });
+
+    await assert.rejects(
+      () => updateReferral(REF_ID, { action: 'REASSIGN', to_facility_id: FAC_UHC }, actor),
+      (err: { statusCode?: number }) => err.statusCode === 422,
+    );
+  } finally {
+    prisma.referral.findUnique = origFindUnique;
+    prisma.facility.findUnique = origFacilityFind;
+    prisma.referral.update = origUpdate;
   }
 });
 

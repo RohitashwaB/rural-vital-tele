@@ -39,11 +39,18 @@ export const updateReferralValidation = {
       override_reason: z.string().trim().min(3).max(500).optional(),
     })
     .superRefine((value, ctx) => {
-      if ((value.action === 'ASSIGN' || value.action === 'REASSIGN') && !value.assigned_doctor_id) {
+      if (value.action === 'ASSIGN' && !value.assigned_doctor_id) {
         ctx.addIssue({
           code: 'custom',
           path: ['assigned_doctor_id'],
-          message: 'assigned_doctor_id is required for ASSIGN/REASSIGN',
+          message: 'assigned_doctor_id is required for ASSIGN',
+        });
+      }
+      if (value.action === 'REASSIGN' && !value.assigned_doctor_id && !value.to_facility_id) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['assigned_doctor_id'],
+          message: 'assigned_doctor_id or to_facility_id is required for REASSIGN',
         });
       }
       if (value.action === 'OVERRIDE_TIER') {

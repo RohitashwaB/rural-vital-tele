@@ -92,11 +92,17 @@ function formatQueueTiming(referral: ReferralSummary): string {
 
 export default function DoctorPatientRollPage() {
   const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('OPEN');
   const { user } = useCurrentUser();
   const facilityId = user?.facilityId ?? '';
+  // shortcut: caps queue at backend max 100 rows without pagination; add page controls if a facility exceeds 100 active referrals
   const { data: queueData, isLoading } = useReferralQueue(
-    { facilityId: facilityId || undefined },
+    {
+      facilityId: facilityId || undefined,
+      status: statusFilter === 'ALL' ? undefined : statusFilter,
+      tier: tierFilter === 'ALL' ? undefined : tierFilter,
+      limit: 100,
+    },
     { enabled: !!facilityId },
   );
 

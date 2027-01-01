@@ -13,12 +13,13 @@ interface SmsDispatchDrawerProps {
   onOpenChange: (open: boolean) => void;
   templates: SmsTemplate[];
   patientId: string;
+  encounterId?: string;
   referralId?: string;
   prescriptionId?: string;
   onDispatch: (data: { patientId: string; encounterId?: string; prescriptionId?: string; templateCode: string; language?: 'BN' | 'EN' }) => Promise<void>;
 }
 
-export function SmsDispatchDrawer({ open, onOpenChange, templates, patientId, referralId, prescriptionId, onDispatch }: SmsDispatchDrawerProps) {
+export function SmsDispatchDrawer({ open, onOpenChange, templates, patientId, encounterId, referralId, prescriptionId, onDispatch }: SmsDispatchDrawerProps) {
   const [selectedTemplateCode, setSelectedTemplateCode] = useState<string>('');
   const [selectedLanguage, setSelectedLanguage] = useState<'BN' | 'EN'>('BN');
   const [sending, setSending] = useState(false);
@@ -39,7 +40,7 @@ export function SmsDispatchDrawer({ open, onOpenChange, templates, patientId, re
     try {
       await onDispatch({
         patientId,
-        encounterId: referralId,
+        encounterId,
         prescriptionId,
         templateCode: selectedTemplate.templateCode,
         language: selectedLanguage,

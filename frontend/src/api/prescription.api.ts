@@ -1,12 +1,44 @@
-import { apiClient } from '@/lib/apiClient';
+import { apiClient, ApiError } from '../lib/apiClient';
+import { cacheFormulary, getCachedFormulary } from '../lib/offlineJwksCache';
 import type { FormularyDrug, Prescription } from '@/types';
-import { cacheFormulary, type DrugFormulary } from '@/lib/offlineJwksCache';
 
 export const prescriptionApi = {
-  getFormulary: async (params?: { search?: string; essentialOnly?: boolean }) => {
-    const data = await apiClient.get<FormularyDrug[]>('/formulary', { params });
-    await cacheFormulary(data as unknown as DrugFormulary[]);
-    return data;
+  getFormulary: async (
+    params?: { search?: string; essentialOnly?: boolean },
+    cacheDeps?: {
+      cache?: (drugs: FormularyDrug[]) => Promise<void>;
+      getCached?: () => Promise<FormularyDrug[] | null>;
+    },
+  ): Promise<FormularyDrug[]> => {
+    const saveCache = cacheDeps?.cache ?? cacheFormulary;
+    const readCache = cacheDeps?.getCached ?? getCachedFormulary;
+    const isFiltered = Boolean(params?.search || params?.essentialOnly);
+
+    try {
+      const data = await apiClient.get<FormularyDrug[]>('/formulary', { params });
+      if (!isFiltered) {
+        await saveCache(data).catch(() => undefined);
+      }
+      return data;
+    } catch (err) {
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        throw err;
+      }
+      const cached = await readCache().catch(() => null);
+      if (!cached || cached.length === 0) {
+        throw err;
+      }
+      const q = params?.search?.trim().toLowerCase();
+      return cached.filter((drug) => {
+        if (params?.essentialOnly && !drug.isEssentialList) return false;
+        if (!q) return true;
+        return (
+          drug.genericName.toLowerCase().includes(q) ||
+          drug.name.toLowerCase().includes(q) ||
+          (drug.brandExample ?? '').toLowerCase().includes(q)
+        );
+      });
+    }
   },
 
   createPrescription: (data: {

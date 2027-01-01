@@ -11,6 +11,7 @@ import { useRedAlertSocket } from '@/hooks/useRedAlertSocket';
 import { useReferralCount } from '@/hooks/referral.hooks';
 import { useState, useCallback, useEffect } from 'react';
 import type { ReferralSummary } from '@/types';
+import { resolveCardScanAction, type VerificationResult } from '@/lib/webCryptoVerifier';
 
 interface NavItem {
   href: string;
@@ -51,20 +52,14 @@ export default function DoctorLayout({
   // Uses `useReferralCount` which reads `meta.total` from `GET /referrals/count`.
   const personalBadgeCount = countLoading ? 0 : (countData?.count ?? 0);
 
-  const handleCardVerified = useCallback((result: { valid: boolean; patientId?: string; referralId?: string; payload?: unknown }) => {
+  const handleCardVerified = useCallback((result: VerificationResult) => {
     setScanBanner(null);
-    if (!result.valid) {
-      setScanBanner({ message: 'Card verification failed', type: 'error' });
-      return;
-    }
-    if (result.referralId) {
-      router.push(`/doctor/referrals/${result.referralId}`);
-      setScannerOpen(false);
-    } else if (result.patientId) {
-      router.push(`/doctor/patients/${result.patientId}`);
+    const action = resolveCardScanAction(result);
+    if (action.kind === 'navigate') {
+      router.push(action.path);
       setScannerOpen(false);
     } else {
-      setScanBanner({ message: 'Card verified but no patient/referral match found', type: 'error' });
+      setScanBanner({ message: action.message, type: 'error' });
     }
   }, [router]);
 

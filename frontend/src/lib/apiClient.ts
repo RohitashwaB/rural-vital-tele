@@ -27,10 +27,6 @@ interface ApiEnvelope<T> {
 let refreshPromise: Promise<LoginResponse> | null = null;
 let cachedUser: User | null = null;
 
-function getAccessToken(): string | null {
-  return null;
-}
-
 function clearClientSession(): void {
   cachedUser = null;
 }
@@ -229,4 +225,4 @@ export const authApi = {
   },
 };
 
-export { API_BASE, type User, getAccessToken, type LoginRequest, type LoginResponse, type RefreshRequest, type RefreshResponse, type LogoutRequest };
+export { API_BASE, type User, type LoginRequest, type LoginResponse, type RefreshRequest, type RefreshResponse, type LogoutRequest };

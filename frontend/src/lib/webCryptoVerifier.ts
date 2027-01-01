@@ -283,25 +283,7 @@ export async function verifyCborCardPayload(
   }
 }
 
-/**
- * NEWS2 Scoring - Exact match to STITCH_SOURCE_OF_TRUTH v1.0 threshold matrix
- * 
- * Score >= 5 => RED, 1-4 => YELLOW, 0 => GREEN
- * 
- * Thresholds (from spec):
- * | Parameter | RED (3) | YELLOW (1-2) | GREEN (0) |
- * |-----------|---------|--------------|-----------|
- * | SpO₂ (%)  | ≤91     | 92-93        | ≥94       |
- * | HR (bpm)  | ≤40 or ≥131 | 41-50 or 111-130 | 51-110 |
- * | Temp (°C) | ≤35.0 or ≥39.1 | 35.1-36.0 or 38.1-39.0 | 36.1-38.0 |
- * | BP Sys    | ≤90 or ≥220 | 91-100 or 200-219 | 101-199 |
- * | RR        | ≤8 or ≥25 | 9-11 or 21-24 | 12-20 |
- * | ACVPU     | U       | V, P         | A, C      |
- * | O₂ Therapy| Yes     | —            | No        |
- */
-export function calculateNews2Score(vitals: Vitals): number {
-  let score = 0;
-
+function getNews2Subscores(vitals: Vitals): number[] {
   const spo2 = vitals.spo2 ?? vitals.spo2_pct;
   const hr = vitals.hr ?? vitals.heart_rate_bpm;
   const temp = vitals.temp ?? vitals.body_temp_c;
@@ -310,46 +292,73 @@ export function calculateNews2Score(vitals: Vitals): number {
   const acvpu = vitals.acvpu ?? 'A';
   const o2Therapy = vitals.o2Therapy ?? false;
 
-  // SpO₂: RED ≤91 (3), YELLOW 92-93 (1), GREEN ≥94 (0)
-  if (spo2 <= 91) score += 3;
-  else if (spo2 <= 93) score += 1;
-  // ≥94 => +0 (GREEN)
+  // SpO₂: ≤91 (3), 92-93 (2), 94-95 (1), ≥96 (0)
+  const spo2Score = spo2 <= 91 ? 3 : spo2 <= 93 ? 2 : spo2 <= 95 ? 1 : 0;
 
-  // HR: RED ≤40 or ≥131 (3), YELLOW 41-50 or 111-130 (2), GREEN 51-110 (0)
-  if (hr <= 40 || hr >= 131) score += 3;
-  else if ((hr >= 41 && hr <= 50) || (hr >= 111 && hr <= 130)) score += 2;
-  // 51-110 => +0 (GREEN)
+  // HR: ≤40 (3), 41-50 (1), 51-90 (0), 91-110 (1), 111-130 (2), ≥131 (3)
+  const hrScore =
+    hr <= 40 ? 3 : hr <= 50 ? 1 : hr <= 90 ? 0 : hr <= 110 ? 1 : hr <= 130 ? 2 : 3;
 
-  // Temp: RED ≤35.0 or ≥39.1 (3), YELLOW 35.1-36.0 or 38.1-39.0 (1), GREEN 36.1-38.0 (0)
-  if (temp <= 35.0 || temp >= 39.1) score += 3;
-  else if ((temp >= 35.1 && temp <= 36.0) || (temp >= 38.1 && temp <= 39.0)) score += 1;
-  // 36.1-38.0 => +0 (GREEN)
+  // Temp: ≤35.0 (3), 35.1-36.0 (1), 36.1-38.0 (0), 38.1-39.0 (1), ≥39.1 (2)
+  const tempScore =
+    temp <= 35.0 ? 3 : temp <= 36.0 ? 1 : temp <= 38.0 ? 0 : temp <= 39.0 ? 1 : 2;
 
-  // BP Sys: RED ≤90 or ≥220 (3), YELLOW 91-100 or 200-219 (2), GREEN 101-199 (0)
-  if (bpSys <= 90 || bpSys >= 220) score += 3;
-  else if ((bpSys >= 91 && bpSys <= 100) || (bpSys >= 200 && bpSys <= 219)) score += 2;
-  // 101-199 => +0 (GREEN)
+  // BP Sys: ≤90 (3), 91-100 (2), 101-110 (1), 111-219 (0), ≥220 (3)
+  const bpSysScore =
+    bpSys <= 90 ? 3 : bpSys <= 100 ? 2 : bpSys <= 110 ? 1 : bpSys <= 219 ? 0 : 3;
 
-  // RR: RED ≤8 or ≥25 (3), YELLOW 9-11 or 21-24 (2), GREEN 12-20 (0)
-  if (rr <= 8 || rr >= 25) score += 3;
-  else if ((rr >= 9 && rr <= 11) || (rr >= 21 && rr <= 24)) score += 2;
-  // 12-20 => +0 (GREEN)
+  // RR: ≤8 (3), 9-11 (1), 12-20 (0), 21-24 (2), ≥25 (3)
+  const rrScore = rr <= 8 ? 3 : rr <= 11 ? 1 : rr <= 20 ? 0 : rr <= 24 ? 2 : 3;
 
-  // ACVPU: RED U (3), YELLOW V/P (2), GREEN A/C (0)
-  if (acvpu === 'U') score += 3;
-  else if (acvpu === 'V' || acvpu === 'P') score += 2;
-  // A, C => +0 (GREEN)
+  // ACVPU: A (0), any non-alert state C/V/P/U (3)
+  const acvpuScore = acvpu !== 'A' ? 3 : 0;
 
-  // O₂ Therapy: RED Yes (2), GREEN No (0)
-  if (o2Therapy) score += 2;
+  // Supplemental O₂: Yes (2), No (0)
+  const o2Score = o2Therapy ? 2 : 0;
 
-  return score;
+  return [spo2Score, hrScore, tempScore, bpSysScore, rrScore, acvpuScore, o2Score];
 }
 
-export function getNews2Tier(score: number): 'RED' | 'YELLOW' | 'GREEN' {
-  if (score >= 5) return 'RED';
-  if (score >= 1) return 'YELLOW';
+/**
+ * NEWS2 scoring aligned with Backend/src/app/utils/news2Engine.ts:
+ * - Score >= 7 or any single parameter score === 3 => RED
+ * - Score 5-6 => YELLOW
+ * - Score 0-4 => GREEN
+ */
+export function calculateNews2Score(vitals: Vitals): number {
+  return getNews2Subscores(vitals).reduce((sum, s) => sum + s, 0);
+}
+
+export function getNews2Tier(
+  scoreOrVitals: number | Vitals,
+  hasSingleParamScore3 = false,
+): 'RED' | 'YELLOW' | 'GREEN' {
+  if (typeof scoreOrVitals !== 'number') {
+    const subscores = getNews2Subscores(scoreOrVitals);
+    const total = subscores.reduce((sum, s) => sum + s, 0);
+    const anyCritical = subscores.some((s) => s >= 3);
+    if (total >= 7 || anyCritical) return 'RED';
+    if (total >= 5) return 'YELLOW';
+    return 'GREEN';
+  }
+  if (scoreOrVitals >= 7 || hasSingleParamScore3) return 'RED';
+  if (scoreOrVitals >= 5) return 'YELLOW';
   return 'GREEN';
+}
+
+export type CardScanAction =
+  | { kind: 'navigate'; path: string }
+  | { kind: 'error'; message: string };
+
+export function resolveCardScanAction(result: VerificationResult): CardScanAction {
+  if (!result.valid) {
+    return { kind: 'error', message: result.error || 'Card verification failed' };
+  }
+  const patientId = result.payload?.patient_uid?.trim();
+  if (!patientId) {
+    return { kind: 'error', message: 'Card verified but no patient ID found on card' };
+  }
+  return { kind: 'navigate', path: `/doctor/patients/${encodeURIComponent(patientId)}` };
 }
 
 export function getNews2Color(tier: 'RED' | 'YELLOW' | 'GREEN'): string {

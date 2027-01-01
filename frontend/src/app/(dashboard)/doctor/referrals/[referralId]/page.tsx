@@ -37,6 +37,17 @@ const statusBadgeVariant = (status: string) => {
   }
 };
 
+type ReferralAction = 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
+
+const ACTION_SUCCESS_MESSAGES: Record<ReferralAction, string> = {
+  ASSIGN: 'Referral assigned to you.',
+  REASSIGN: 'Referral reassigned successfully.',
+  MARK_SEEN: 'Referral marked in consultation.',
+  OVERRIDE_TIER: 'Clinical tier updated.',
+  COMPLETE: 'Referral marked completed.',
+  CANCEL: 'Referral cancelled.',
+};
+
 const inputClass =
   'min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container';
 
@@ -80,15 +91,13 @@ export default function DoctorReferralPage({ params }: { params: { referralId: s
     setReassignDoctorId('');
   }, [reassignFacilityId]);
 
-  const handleAction = async (
-    action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL',
-  ) => {
+  const handleAction = async (action: ReferralAction) => {
     if (!r) return;
     setActionLoading(action);
     setAssignmentAlert(null);
     try {
       const data: {
-        action: 'ASSIGN' | 'REASSIGN' | 'MARK_SEEN' | 'OVERRIDE_TIER' | 'COMPLETE' | 'CANCEL';
+        action: ReferralAction;
         assignedDoctorId?: string;
         toFacilityId?: string;
         effectiveTier?: 'RED' | 'YELLOW' | 'GREEN';
@@ -106,8 +115,12 @@ export default function DoctorReferralPage({ params }: { params: { referralId: s
       await updateReferralMutation.mutateAsync({ id: r.referralId, data });
       setAssignmentAlert({
         type: 'success',
-        message: action === 'REASSIGN' ? 'Referral reassigned successfully.' : 'Referral assigned to you.',
+        message: ACTION_SUCCESS_MESSAGES[action],
       });
+      if (action === 'OVERRIDE_TIER') {
+        setOverrideTier('');
+        setOverrideReason('');
+      }
       if (action === 'REASSIGN') {
         setReassignModalOpen(false);
         setReassignDoctorId('');
@@ -595,11 +608,12 @@ export default function DoctorReferralPage({ params }: { params: { referralId: s
         onOpenChange={setSmsDrawerOpen}
         templates={smsTemplates ?? []}
         patientId={r.patientId}
+        encounterId={r.encounterId}
         referralId={r.referralId}
         onDispatch={async (data) => {
           await dispatchSms.mutateAsync({
-            patientId: r.patientId,
-            encounterId: r.encounterId,
+            patientId: data.patientId,
+            encounterId: data.encounterId,
             templateCode: data.templateCode,
             language: data.language,
           });

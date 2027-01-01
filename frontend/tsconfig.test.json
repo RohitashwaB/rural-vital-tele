@@ -16,6 +16,11 @@
   "include": [
     "src/lib/webCryptoVerifier.ts",
     "src/lib/offlineJwksCache.ts",
+    "src/lib/rapidRx.ts",
+    "src/lib/apiClient.ts",
+    "src/api/prescription.api.ts",
+    "src/api/referral.api.ts",
+    "src/middleware.ts",
     "tests/**/*.test.ts"
   ]
 }

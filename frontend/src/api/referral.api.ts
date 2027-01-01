@@ -1,4 +1,4 @@
-import { apiClient } from '@/lib/apiClient';
+import { apiClient } from '../lib/apiClient';
 import type { Referral, ReferralSummary } from '@/types';
 
 export const referralApi = {
@@ -44,5 +44,7 @@ export const referralApi = {
   }),
 
   countReferrals: (params?: { assignedDoctorId?: string }) =>
-    apiClient.get<{ count: number }>('/referrals/count', { params }),
+    apiClient.get<{ count: number }>('/referrals/count', {
+      params: params?.assignedDoctorId ? { assigned_doctor_id: params.assignedDoctorId } : undefined,
+    }),
 };

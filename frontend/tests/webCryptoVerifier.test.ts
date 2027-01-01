@@ -5,8 +5,10 @@ import {
   DEFAULT_MAX_CARD_AGE_MS,
   calculateNews2Score,
   getNews2Tier,
+  resolveCardScanAction,
   verifyCborCardPayload,
   type CborVitals,
+  type VerificationResult,
 } from '../src/lib/webCryptoVerifier';
 
 async function generateSigningFixture(kid = 'esp32-kid-1') {
@@ -145,16 +147,75 @@ test('verifyCborCardPayload enforces key revocation timestamps', async () => {
   assert.equal(accepted.valid, true, accepted.error);
 });
 
-test('calculateNews2Score and getNews2Tier match clinical thresholds', () => {
-  const normal = calculateNews2Score({
-    spo2: 98, hr: 72, temp: 36.8, bpSys: 120, bpDia: 80, rr: 16, acvpu: 'A', o2Therapy: false,
-  } as never);
+test('calculateNews2Score and getNews2Tier match backend news2Engine thresholds', () => {
+  const base = { spo2: 98, hr: 72, temp: 36.8, bpSys: 120, bpDia: 80, rr: 16, acvpu: 'A', o2Therapy: false };
+  const normal = calculateNews2Score(base as never);
   assert.equal(normal, 0);
   assert.equal(getNews2Tier(normal), 'GREEN');
+
+  // Borderline/intermediate bands aligned with news2Engine.ts
+  assert.equal(calculateNews2Score({ ...base, spo2: 95 } as never), 1);
+  assert.equal(calculateNews2Score({ ...base, spo2: 93 } as never), 2);
+  assert.equal(calculateNews2Score({ ...base, temp: 39.2 } as never), 2);
+  assert.equal(calculateNews2Score({ ...base, hr: 95 } as never), 1);
+  assert.equal(calculateNews2Score({ ...base, bpSys: 105 } as never), 1);
+  assert.equal(calculateNews2Score({ ...base, rr: 10 } as never), 1);
+
+  // Confusion scores 3 and escalates to RED via single-parameter rule
+  const confusedVitals = { ...base, acvpu: 'C' } as never;
+  const confused = calculateNews2Score(confusedVitals);
+  assert.equal(confused, 3);
+  assert.equal(getNews2Tier(confused, true), 'RED');
+  assert.equal(getNews2Tier(confusedVitals), 'RED');
+
+  // Aggregate 5-6 without single-param 3 => YELLOW; >= 7 => RED
+  const yellowVitals = { ...base, spo2: 95, hr: 115, temp: 39.2 } as never;
+  const yellow = calculateNews2Score(yellowVitals);
+  assert.equal(yellow, 5);
+  assert.equal(getNews2Tier(yellow), 'YELLOW');
+  assert.equal(getNews2Tier(yellowVitals), 'YELLOW');
 
   const critical = calculateNews2Score({
     spo2: 89, hr: 135, temp: 39.4, bpSys: 85, bpDia: 55, rr: 27, acvpu: 'U', o2Therapy: true,
   } as never);
-  assert.ok(critical >= 5);
+  assert.equal(critical, 19);
   assert.equal(getNews2Tier(critical), 'RED');
+});
+
+test('resolveCardScanAction routes valid patient cards and reports invalid/missing IDs', () => {
+  const baseValid: VerificationResult = {
+    valid: true,
+    verifiedAt: Date.now(),
+    keyId: 'esp32-kid-1',
+    payload: {
+      patient_uid: '  pat/001 2  ',
+      vitals: { spo2: 98, hr: 72, temp: 36.8, bp_sys: 120, bp_dia: 80, rr: 16, acvpu: 'A', o2_therapy: false },
+      timestamp: Math.floor(Date.now() / 1000),
+      kid: 'esp32-kid-1',
+      sig: new Uint8Array(64),
+    },
+  };
+
+  assert.deepEqual(resolveCardScanAction(baseValid), {
+    kind: 'navigate',
+    path: '/doctor/patients/pat%2F001%202',
+  });
+
+  assert.deepEqual(
+    resolveCardScanAction({ valid: false, payload: null, verifiedAt: Date.now(), keyId: '', error: 'Revoked key' }),
+    { kind: 'error', message: 'Revoked key' },
+  );
+
+  assert.deepEqual(
+    resolveCardScanAction({ valid: false, payload: null, verifiedAt: Date.now(), keyId: '' }),
+    { kind: 'error', message: 'Card verification failed' },
+  );
+
+  assert.deepEqual(
+    resolveCardScanAction({
+      ...baseValid,
+      payload: { ...baseValid.payload!, patient_uid: '   ' },
+    }),
+    { kind: 'error', message: 'Card verified but no patient ID found on card' },
+  );
 });

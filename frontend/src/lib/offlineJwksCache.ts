@@ -1,5 +1,6 @@
 import type { DBSchema, IDBPDatabase } from 'idb';
 import { openDB } from 'idb';
+import type { FormularyDrug } from '@/types';
 
 interface JWKSEntry {
   keys: JsonWebKey[];
@@ -9,27 +10,8 @@ interface JWKSEntry {
 }
 
 interface FormularyEntry {
-  drugs: DrugFormulary[];
+  drugs: FormularyDrug[];
   fetchedAt: number;
-}
-
-interface DrugFormulary {
-  id: string;
-  name: string;
-  generic_name: string;
-  strength: string;
-  form: string;
-  category: string;
-  bnf_code: string;
-}
-
-interface MutationEntry {
-  id: string;
-  type: 'create' | 'update' | 'delete';
-  endpoint: string;
-  payload: unknown;
-  timestamp: number;
-  retries: number;
 }
 
 interface OfflineDBSchema extends DBSchema {
@@ -40,11 +22,6 @@ interface OfflineDBSchema extends DBSchema {
   formulary: {
     key: string;
     value: FormularyEntry;
-  };
-  mutations: {
-    key: string;
-    value: MutationEntry;
-    indexes: { 'by-timestamp': number };
   };
 }
 
@@ -67,10 +44,6 @@ function getDB(): Promise<IDBPDatabase<OfflineDBSchema>> {
         }
         if (!db.objectStoreNames.contains('formulary')) {
           db.createObjectStore('formulary');
-        }
-        if (!db.objectStoreNames.contains('mutations')) {
-          const store = db.createObjectStore('mutations', { keyPath: 'id' });
-          store.createIndex('by-timestamp', 'timestamp');
         }
       },
     });
@@ -156,7 +129,7 @@ export async function isKeyRevoked(kid: string): Promise<boolean> {
   return entry?.revokedKids.includes(kid) ?? false;
 }
 
-export async function cacheFormulary(drugs: DrugFormulary[]): Promise<void> {
+export async function cacheFormulary(drugs: FormularyDrug[]): Promise<void> {
   const db = await getDB();
   await db.put('formulary', {
     drugs,
@@ -164,7 +137,7 @@ export async function cacheFormulary(drugs: DrugFormulary[]): Promise<void> {
   }, FORMULARY_KEY);
 }
 
-export async function getCachedFormulary(): Promise<DrugFormulary[] | null> {
+export async function getCachedFormulary(): Promise<FormularyDrug[] | null> {
   const db = await getDB();
   const entry = await db.get('formulary', FORMULARY_KEY);
   if (!entry) return null;
@@ -176,48 +149,10 @@ export async function getCachedFormulary(): Promise<DrugFormulary[] | null> {
   return entry.drugs;
 }
 
-export async function queueMutation(
-  type: MutationEntry['type'],
-  endpoint: string,
-  payload: unknown
-): Promise<string> {
-  const db = await getDB();
-  const id = crypto.randomUUID();
-  await db.add('mutations', {
-    id,
-    type,
-    endpoint,
-    payload,
-    timestamp: Date.now(),
-    retries: 0,
-  });
-  return id;
-}
-
-export async function getPendingMutations(): Promise<MutationEntry[]> {
-  const db = await getDB();
-  return db.getAllFromIndex('mutations', 'by-timestamp');
-}
-
-export async function incrementMutationRetries(id: string): Promise<void> {
-  const db = await getDB();
-  const mutation = await db.get('mutations', id);
-  if (mutation) {
-    mutation.retries += 1;
-    await db.put('mutations', mutation);
-  }
-}
-
-export async function removeMutation(id: string): Promise<void> {
-  const db = await getDB();
-  await db.delete('mutations', id);
-}
-
 export async function clearAllCache(): Promise<void> {
   const db = await getDB();
   await db.clear('jwks');
   await db.clear('formulary');
-  await db.clear('mutations');
 }
 
-export type { JWKSEntry, FormularyEntry, DrugFormulary, MutationEntry };
+export type { JWKSEntry, FormularyEntry };

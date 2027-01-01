@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Send, CheckCircle, LogOut, ArrowLeft } from 'lucide-react';
+import { LogOut, ArrowLeft } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,23 +19,10 @@ const SHIFT_OPTIONS: { value: ShiftStatus; label: string }[] = [
   { value: 'OFF', label: 'Off-Shift' },
 ];
 
-const ADMIN_TOPICS = [
-  'Hardware / Card Reader Issue',
-  'Drug Formulary Request',
-  'Triage Queue / Routing Issue',
-  'General Support',
-];
-
-const inputClass =
-  'min-h-12 px-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container';
-
 export default function DoctorProfilePage() {
   const { user } = useCurrentUser();
   const logoutMutation = useLogout();
   const [shiftStatus, setShiftStatus] = useState<ShiftStatus>('ON_DUTY');
-  const [topic, setTopic] = useState(ADMIN_TOPICS[0]);
-  const [message, setMessage] = useState('');
-  const [sent, setSent] = useState(false);
 
   const doctorId = user?.userId;
   const { data: assignedReferralsRaw, isLoading: referralsLoading } = useReferralQueue(
@@ -43,14 +30,6 @@ export default function DoctorProfilePage() {
     { enabled: !!doctorId },
   );
   const assignedReferrals: ReferralSummary[] = assignedReferralsRaw?.data ?? [];
-
-  const handleSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!message.trim()) return;
-    // No admin escalation endpoint is exposed by the backend; surface local confirmation only.
-    setSent(true);
-    setMessage('');
-  };
 
   const facilityName = user?.facilityName ?? 'Assigned Facility';
 
@@ -184,59 +163,18 @@ export default function DoctorProfilePage() {
         </Card>
       </div>
 
-      {/* Message to Admin Support */}
+      {/* Admin Support Contact */}
       <section
         aria-labelledby="admin-support-heading"
-        className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md"
+        className="bg-surface-lowest border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-sm"
       >
         <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
-          <div className="flex flex-col gap-gutter-xs">
-            <h3 id="admin-support-heading" className="font-title text-title-lg text-on-surface">Message to Admin Support</h3>
-            <p className="text-body-md text-on-surface-variant">
-              Escalate hardware, formulary, or RTOS triage queue issues directly to Facility Admin.
-            </p>
-          </div>
-          <span className="font-mono text-mono-sm text-primary">Direct Escalation · ADMIN</span>
+          <h3 id="admin-support-heading" className="font-title text-title-lg text-on-surface">Admin Support</h3>
+          <span className="font-mono text-mono-sm text-on-surface-variant">{facilityName}</span>
         </header>
-
-        <form id="admin-msg-form" onSubmit={handleSend} className="flex flex-col gap-gutter-md">
-          <label className="flex flex-col gap-gutter-xs">
-            <span className="font-label text-label-md text-on-surface-variant">Topic</span>
-            <select value={topic} onChange={(e) => setTopic(e.target.value)} className={inputClass}>
-              {ADMIN_TOPICS.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-gutter-xs">
-            <span className="font-label text-label-md text-on-surface-variant">Message</span>
-            <textarea
-              rows={3}
-              placeholder="Describe the issue briefly…"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              className="p-gutter-md bg-surface-lowest text-on-surface border border-outline rounded font-body text-body-md focus:border-primary focus:ring-2 focus:ring-primary-container"
-            />
-          </label>
-
-          {sent && (
-            <div id="admin-msg-feedback" className="bg-primary-container border border-primary rounded p-gutter-md flex items-center gap-gutter-sm">
-              <CheckCircle className="h-5 w-5 text-on-primary-container" />
-              <span className="font-label text-label-lg text-on-primary-container">
-                Escalation noted for Facility Admin ({topic}).
-              </span>
-            </div>
-          )}
-
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={!message.trim()}>
-              <Send className="h-5 w-5 mr-2" /> Send to Admin
-            </Button>
-          </div>
-        </form>
+        <p className="text-body-md text-on-surface-variant">
+          In-app escalation is not available yet. For urgent hardware, card reader, formulary, or triage routing issues, contact your Facility Admin directly.
+        </p>
       </section>
     </div>
   );

@@ -4,13 +4,15 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { Plus, Trash2, Printer, Loader2, CheckCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useFormulary, useCreatePrescription } from '@/hooks/prescription.hooks';
 import { useDispatchSms } from '@/hooks/sms.hooks';
 import { useCurrentUser } from '@/hooks/auth.hooks';
+import { executeRapidRxSubmission, prescriptionSchema, type RapidRxPayload } from '@/lib/rapidRx';
 import type { FormularyDrug } from '@/types';
+
+export type { RapidRxPayload };
 
 const FREQUENCY_OPTIONS = ['1+0+1', '1+1+1', '0+0+1', '1+0+0', '0+1+0'] as const;
 const DURATION_OPTIONS = [3, 5, 7, 14, 30] as const;
@@ -26,29 +28,6 @@ const ROUTE_OPTIONS = [
   { value: 'INHALATION', label: 'Inhalation' },
   { value: 'TOPICAL', label: 'Topical' },
 ] as const;
-
-const medicineSchema = z.object({
-  drugId: z.string().min(1, 'Select a medicine'),
-  dosageSchedule: z.string().min(1),
-  durationDays: z.number().min(1).max(365),
-  mealInstruction: z.string().min(1),
-  route: z.string().min(1),
-});
-
-const prescriptionSchema = z.object({
-  icd10Code: z
-    .string()
-    .trim()
-    .min(1, 'ICD-10 code is required')
-    .regex(/^[A-Za-z][0-9A-Za-z.]*$/, 'Invalid ICD-10 code format'),
-  diagnosisTitle: z.string().trim().min(1, 'Diagnosis title is required'),
-  followUpDate: z.string().optional(),
-  doctorNotes: z.string().optional(),
-  smsNotify: z.boolean().default(false),
-  items: z.array(medicineSchema).min(1, 'Add at least one medicine').max(20),
-});
-
-export type RapidRxPayload = z.infer<typeof prescriptionSchema>;
 
 interface RapidRxFormProps {
   encounterId: string;
@@ -73,7 +52,9 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [prescriptionCreated, setPrescriptionCreated] = useState(false);
-  const [submittedPrescription, setSubmittedPrescription] = useState<{ patientName: string; patientAgeSex: string; diagnosisTitle: string; icd10Code: string; followUpDate: string | undefined; doctorNotes: string | undefined; items: Array<{ drugName: string; dosageSchedule: string; durationDays: number; mealInstruction: string; route: string }> } | null>(null);
+  const [smsError, setSmsError] = useState<string | null>(null);
+  const [smsRetrySucceeded, setSmsRetrySucceeded] = useState(false);
+  const [submittedPrescription, setSubmittedPrescription] = useState<{ prescriptionId: string; prescriptionCode: string; patientName: string; patientAgeSex: string; diagnosisTitle: string; icd10Code: string; followUpDate: string | undefined; doctorNotes: string | undefined; items: Array<{ drugName: string; dosageSchedule: string; durationDays: number; mealInstruction: string; route: string }> } | null>(null);
   const [searchByIndex, setSearchByIndex] = useState<Record<number, string>>({});
   const [activeDrugIndex, setActiveDrugIndex] = useState<number | null>(null);
 
@@ -114,77 +95,82 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
     );
   });
 
+  const handleRetrySms = async () => {
+    setSmsError(null);
+    setSmsRetrySucceeded(false);
+    try {
+      await dispatchSms.mutateAsync({
+        patientId,
+        encounterId,
+        prescriptionId: submittedPrescription?.prescriptionId,
+        templateCode: 'RX_READY',
+        language: smsLanguage,
+      });
+      setSmsRetrySucceeded(true);
+    } catch (e) {
+      setSmsError(e instanceof Error ? e.message : 'Failed to send RX_READY SMS');
+    }
+  };
+
   const onSubmit = async (data: RapidRxPayload) => {
+    if (prescriptionCreated || createPrescription.isPending) return;
     setError(null);
     setFieldErrors({});
-    try {
-      await createPrescription.mutateAsync({
-        encounterId,
-        diagnosis: {
-          icd10Code: data.icd10Code,
-          diagnosisTitle: data.diagnosisTitle,
-          clinicalNotes: data.doctorNotes || undefined,
-          followUpDate: data.followUpDate || undefined,
-        },
-        items: data.items.map((item) => ({
-          drugId: item.drugId,
-          dosageSchedule: item.dosageSchedule,
-          durationDays: item.durationDays,
-          route: item.route,
-          mealInstruction: item.mealInstruction,
-        })),
-        doctorNotes: data.doctorNotes || undefined,
-        validDays: 7,
-      });
+    setSmsError(null);
+    setSmsRetrySucceeded(false);
 
-      setPrescriptionCreated(true);
-      setSubmittedPrescription({
-        patientName: patientName ?? patientId,
-        patientAgeSex: `${patientAge ?? '—'} yrs · ${patientSex ?? '—'}`,
-        diagnosisTitle: data.diagnosisTitle,
-        icd10Code: data.icd10Code,
-        followUpDate: data.followUpDate,
-        doctorNotes: data.doctorNotes || undefined,
-        items: data.items.map((item) => {
-          const drug = getDrug(item.drugId);
-          return {
-            drugName: drug ? `${drug.genericName} · ${strengthLabel(drug)}` : item.drugId,
-            dosageSchedule: item.dosageSchedule,
-            durationDays: item.durationDays,
-            mealInstruction: item.mealInstruction.replace(/_/g, ' '),
-            route: item.route,
-          };
-        }),
-      });
-      if (data.smsNotify && smsConsent) {
-        await dispatchSms.mutateAsync({
-          patientId,
-          encounterId,
-          templateCode: 'RX_READY',
-          language: smsLanguage,
-        });
-      }
-      if (typeof window !== 'undefined') {
-        setTimeout(() => window.print(), 200);
-      }
-    } catch (e) {
-      setPrescriptionCreated(false);
-      if (e && typeof e === 'object' && 'details' in e) {
-        const details = (e as { details?: unknown }).details;
-        if (details && typeof details === 'object' && !Array.isArray(details)) {
-          const parsed: Record<string, string> = {};
-          for (const [key, value] of Object.entries(details)) {
-            if (typeof value === 'string') parsed[key] = value;
-            else if (value && typeof value === 'object') parsed[key] = String(value);
-          }
-          setFieldErrors(parsed);
-        }
-      }
-      setError(e instanceof Error ? e.message : 'Failed to issue prescription');
+    const outcome = await executeRapidRxSubmission({
+      encounterId,
+      patientId,
+      smsConsent,
+      smsLanguage,
+      alreadyCreated: prescriptionCreated,
+      isPending: createPrescription.isPending,
+      data,
+      createPrescription: (input) => createPrescription.mutateAsync(input),
+      dispatchSms: (input) => dispatchSms.mutateAsync(input),
+    });
+
+    if (outcome.status === 'skipped') return;
+    if (outcome.status === 'error') {
+      setFieldErrors(outcome.fieldErrors);
+      setError(outcome.error);
       setTimeout(() => {
         const banner = document.querySelector('.rx-error-banner');
         if (banner) (banner as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 0);
+      return;
+    }
+
+    const { created, smsError: nextSmsError } = outcome;
+    setPrescriptionCreated(true);
+    setSubmittedPrescription({
+      prescriptionId: created.prescriptionId,
+      prescriptionCode: created.prescriptionCode,
+      patientName: patientName ?? patientId,
+      patientAgeSex: `${patientAge ?? '—'} yrs · ${patientSex ?? '—'}`,
+      diagnosisTitle: data.diagnosisTitle,
+      icd10Code: data.icd10Code,
+      followUpDate: data.followUpDate,
+      doctorNotes: data.doctorNotes || undefined,
+      items: data.items.map((item) => {
+        const drug = getDrug(item.drugId);
+        return {
+          drugName: drug ? `${drug.genericName} · ${strengthLabel(drug)}` : item.drugId,
+          dosageSchedule: item.dosageSchedule,
+          durationDays: item.durationDays,
+          mealInstruction: item.mealInstruction.replace(/_/g, ' '),
+          route: item.route,
+        };
+      }),
+    });
+
+    if (nextSmsError) {
+      setSmsError(nextSmsError);
+    }
+
+    if (typeof window !== 'undefined') {
+      setTimeout(() => window.print(), 200);
     }
   };
 
@@ -222,8 +208,41 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
             <p className="font-body text-body-md text-on-surface-variant max-w-sm">
               The prescription has been created successfully and sent to print. The printable slip is shown below.
             </p>
+            {smsError ? (
+              <div
+                role="alert"
+                className="bg-warning-container border border-warning-accent text-on-warning-container rounded-md p-gutter-md flex flex-col items-center gap-gutter-sm max-w-md w-full"
+              >
+                <p className="font-body text-body-md">
+                  Prescription saved, but SMS notification failed: {smsError}
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={dispatchSms.isPending}
+                  onClick={() => void handleRetrySms()}
+                >
+                  Retry SMS
+                </Button>
+              </div>
+            ) : smsRetrySucceeded ? (
+              <p role="status" className="font-label text-label-md text-on-success-container">
+                RX_READY SMS sent.
+              </p>
+            ) : null}
             <div className="flex flex-col sm:flex-row items-center gap-gutter-md mt-gutter-md print:hidden">
-              <Button type="button" variant="outline" onClick={() => { setPrescriptionCreated(false); setSubmittedPrescription(null); onClose(); }}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setPrescriptionCreated(false);
+                  setSubmittedPrescription(null);
+                  setSmsError(null);
+                  setSmsRetrySucceeded(false);
+                  onClose();
+                }}
+              >
                 Done / Back to Patient Roll
               </Button>
               <Button type="button" variant="primary" onClick={() => { setTimeout(() => window.print(), 100); }}>
@@ -500,7 +519,7 @@ export function RapidRxForm({ encounterId, patientId, patientName, patientAge, p
                   <p className="text-sm text-slate-600">Prescription Slip · Issued on {new Date().toLocaleDateString()} {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
                 </div>
                 <div className="text-right">
-                  <p className="font-mono text-sm text-slate-600">RX Ref: <span className="font-bold text-black">{encounterId}</span></p>
+                  <p className="font-mono text-sm text-slate-600">RX Ref: <span className="font-bold text-black">{submittedPrescription?.prescriptionCode ?? encounterId}</span></p>
                 </div>
               </div>
 
